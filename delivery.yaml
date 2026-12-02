@@ -1,0 +1,81 @@
+# PDM 交付契约源 —— 唯一事实来源，改动需过 scripts/contract.py check
+version: 1
+
+project:
+  id: predictive-maintenance
+  key: PDM
+  name: 设备预测性维护平台
+
+repository:
+  provider: github
+  slug: jiageli/pdm-platform
+  cloneUrl: https://github.com/jiageli/pdm-platform.git
+  defaultBranch: main
+  workBranchPrefix: loopforge/
+
+toolchain:
+  go: 1.23.4
+  node: 22.12.0
+  python: 3.11
+
+sandbox:
+  profile: pdm-polyglot-docker-v2
+
+sop:
+  id: pdm-standard-delivery
+  nodes:
+    - preflight
+    - spec
+    - backend
+    - frontend
+    - ai
+    - test
+    - review
+    - accept
+    - deploy
+    - publish
+    - package
+    - deliver
+
+phases:
+  P0-A:
+    title: 基座与主数据
+    doc: docs/requirement/phases/P0-A-foundation.md
+  P0-B:
+    title: 时序接入与告警
+    doc: docs/requirement/phases/P0-B-telemetry-alarm.md
+  P1:
+    title: 业务闭环与 AI
+    doc: docs/requirement/phases/P1-closed-loop-ai.md
+  P2:
+    title: 平台集成与上线
+    doc: docs/requirement/phases/P2-integration-release.md
+
+contract:
+  # 这些路径必须存在，否则 contract.py check 失败
+  requiredPaths:
+    - README.md
+    - AGENTS.md
+    - delivery.yaml
+    - docs/README.md
+    - docs/architecture.md
+    - docs/runbook.md
+    - docs/requirement/overview.md
+    - backend/go.mod
+    - backend/cmd/server/main.go
+    - frontend/package.json
+    - frontend/src/main.js
+    - ai/requirements.txt
+    - ai/app/main.py
+    - deploy/docker-compose.yml
+    - deploy/nginx.conf
+    - deploy/.env.example
+    - deploy/backend.Dockerfile
+    - deploy/ai.Dockerfile
+  scripts:
+    - scripts/contract.py
+    - scripts/ci.sh
+    - scripts/publish.sh
+    - scripts/deploy-server.sh
+    - scripts/package.sh
+    - scripts/healthcheck.sh

@@ -1,0 +1,18 @@
+# 构建产物
+dist/
+backend/bin/
+backend/pdm-server
+frontend/dist/
+frontend/node_modules/
+ai/.venv/
+__pycache__/
+*.pyc
+
+# 本地环境
+.env
+deploy/.env
+
+# 运行数据
+data/
+*.log
+*.zip
