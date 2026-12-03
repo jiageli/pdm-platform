@@ -1,43 +1,27 @@
 #!/usr/bin/env node
-// 最小可执行构建：校验源码存在且非空，产出 dist/index.html 与源码副本。
-// P0-A 之后由 Svelte + Vite 接管，本脚本届时删除。
-import { readFileSync, mkdirSync, writeFileSync, cpSync, existsSync } from 'node:fs'
+// 构建门禁：真实调用 Vite 构建 Svelte 5 应用，保留本文件以兼容仓库契约 requiredPaths。
+import { existsSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '..')
-const srcDir = resolve(root, 'src')
-const distDir = resolve(root, 'dist')
+const viteBin = resolve(root, 'node_modules/vite/bin/vite.js')
 
-const required = ['main.js', 'api.js']
-for (const name of required) {
-  const file = resolve(srcDir, name)
-  if (!existsSync(file)) {
-    console.error(`build FAIL: 缺少 frontend/src/${name}`)
-    process.exit(1)
-  }
-  const text = readFileSync(file, 'utf8')
-  if (text.trim().length === 0) {
-    console.error(`build FAIL: frontend/src/${name} 为空`)
-    process.exit(1)
-  }
+if (!existsSync(viteBin)) {
+  console.error('build FAIL: 未安装依赖，请先执行 npm ci')
+  process.exit(1)
 }
 
-mkdirSync(distDir, { recursive: true })
-cpSync(srcDir, resolve(distDir, 'src'), { recursive: true })
-writeFileSync(resolve(distDir, 'index.html'), `<!doctype html>
-<html lang="zh-CN">
-<head><meta charset="utf-8"><title>PDM</title></head>
-<body><div id="app">PDM 前端骨架</div>
-<script type="module" src="./src/main.js"></script>
-</body></html>
-`)
+const result = spawnSync(process.execPath, [viteBin, 'build'], {
+  cwd: root,
+  stdio: 'inherit',
+  env: { ...process.env, NODE_ENV: 'production' }
+})
 
-writeFileSync(resolve(distDir, 'build.json'), JSON.stringify({
-  builtAt: new Date().toISOString(),
-  sources: required,
-  note: 'P0-A 骨架构建；Svelte 接管后替换'
-}, null, 2) + '\n')
-
-console.log('build OK -> dist/index.html')
+if (result.error) {
+  console.error(`build FAIL: ${result.error.message}`)
+  process.exit(1)
+}
+process.exit(result.status ?? 1)

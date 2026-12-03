@@ -1,19 +1,14 @@
-// PDM 前端骨架入口（零依赖 ESM）。
-import { getHealth } from './api.js'
+// PDM Svelte 5 应用入口。保留 .js 扩展名以兼容 delivery.yaml 的 requiredPaths
+// 与仓库 CI 的 `node --check frontend/src/*.js` 语法门禁。
+import './app.css'
+import { mount } from 'svelte'
+import App from './App.svelte'
 
-export async function bootstrap() {
-  const el = document.getElementById('app')
-  if (!el) return
-  el.textContent = 'PDM 前端骨架已加载，等待 P0-A 接入。'
-  try {
-    const health = await getHealth()
-    el.dataset.health = String(health.status ?? 'UNKNOWN')
-  } catch (err) {
-    el.dataset.health = 'UNREACHABLE'
-    console.error('health check failed:', err)
-  }
+const target = document.getElementById('app')
+
+if (target) {
+  const app = mount(App, { target })
+  window.__PDM_APP__ = app
 }
 
-if (typeof document !== 'undefined') {
-  bootstrap()
-}
+export { App }

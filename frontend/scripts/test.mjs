@@ -1,48 +1,28 @@
 #!/usr/bin/env node
-// 最小真实测试：验证 api.js 的成功路径与错误路径。忽略传入的额外参数（如 --run）。
-import assert from 'node:assert/strict'
-import { getHealth, request } from '../src/api.js'
+// 测试门禁：真实调用 Vitest；兼容 `npm test -- --run` 与 `npm test -- <file>`。
+import { existsSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 
-let passed = 0
-let failed = 0
+const here = dirname(fileURLToPath(import.meta.url))
+const root = resolve(here, '..')
+const vitestBin = resolve(root, 'node_modules/vitest/vitest.mjs')
 
-async function test(name, fn) {
-  try {
-    await fn()
-    passed += 1
-    console.log(`PASS ${name}`)
-  } catch (err) {
-    failed += 1
-    console.error(`FAIL ${name}: ${err?.message || err}`)
-  }
+if (!existsSync(vitestBin)) {
+  console.error('test FAIL: 未安装依赖，请先执行 npm ci')
+  process.exit(1)
 }
 
-await test('getHealth 命中 /api/v1/health 并回传 JSON', async () => {
-  const calls = []
-  globalThis.fetch = async (url, opts) => {
-    calls.push({ url, opts })
-    return { ok: true, status: 200, json: async () => ({ status: 'UP' }) }
-  }
-  const res = await getHealth()
-  assert.equal(res.status, 'UP')
-  assert.equal(calls.length, 1)
-  assert.match(String(calls[0].url), /\/api\/v1\/health$/)
+const forwarded = process.argv.slice(2).filter((arg) => arg !== '--run')
+const result = spawnSync(process.execPath, [vitestBin, 'run', ...forwarded], {
+  cwd: root,
+  stdio: 'inherit',
+  env: { ...process.env, CI: '1' }
 })
 
-await test('非 2xx 抛出带状态码的错误', async () => {
-  globalThis.fetch = async () => ({ ok: false, status: 503, json: async () => ({}) })
-  await assert.rejects(() => request('/api/v1/health'), /HTTP 503/)
-})
-
-await test('request 带上 JSON Content-Type', async () => {
-  let seen = null
-  globalThis.fetch = async (url, opts) => {
-    seen = opts
-    return { ok: true, status: 200, json: async () => ({}) }
-  }
-  await request('/api/v1/x')
-  assert.equal(seen.headers['Content-Type'], 'application/json')
-})
-
-console.log(`\n${passed} passed, ${failed} failed`)
-if (failed > 0) process.exit(1)
+if (result.error) {
+  console.error(`test FAIL: ${result.error.message}`)
+  process.exit(1)
+}
+process.exit(result.status ?? 1)
