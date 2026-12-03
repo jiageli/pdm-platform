@@ -2,7 +2,8 @@
 FROM node:22-bookworm-slim AS build
 WORKDIR /src
 COPY frontend/package*.json ./
-RUN npm install --no-audit --no-fund
+# R-06: 用 npm ci 保证依赖与 lockfile 一致、可复现
+RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
