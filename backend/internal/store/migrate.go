@@ -78,6 +78,10 @@ func (s *Store) migrateSQLite() error {
 		`CREATE UNIQUE INDEX IF NOT EXISTS uk_points_active_sensor ON points(sensor_id) WHERE deleted_at IS NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_equipments_org_deleted ON equipments(org_id, deleted_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_audits_target ON audit_logs(target_type, target_id, created_at)`,
+		// Backfill 000009 ownership for an existing SQLite dev database. MySQL
+		// gets the equivalent UPDATE in migrations/000009_sensor_org.sql.
+		`UPDATE sensors SET org_id = (SELECT org_id FROM equipments WHERE equipments.id = sensors.equipment_id)
+		 WHERE org_id IS NULL AND equipment_id IS NOT NULL`,
 	}
 	for _, stmt := range stmts {
 		if err := db.Exec(stmt).Error; err != nil {

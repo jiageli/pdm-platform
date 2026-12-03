@@ -230,4 +230,31 @@ A22_IP=$(jget '.items[0].ip' "$EVID/a22.json")
 [ "$A22_IP" != "203.0.113.9" ] || fail "a22 forged XFF trusted"
 pass "a22-ip ($A22_IP)"
 
+# A-26 unbound sensor ownership: no cross-organization read/write bypass
+S=$(code "$EVID/a26-param.json" -X POST "$BASE/api/v1/parameters" -H "$AUTH" -H 'Content-Type: application/json' -d '{"paramCode":"A26_P","name":"A26_P","unit":"mm/s","valueType":"FLOAT"}')
+expect_code "$S" 201 a26-param
+S=$(code "$EVID/a26-global.json" -X POST "$BASE/api/v1/sensors" -H "$AUTH" -H 'Content-Type: application/json' -d '{"sensorSn":"A26-GLOBAL","type":"VIBRATION","paramCodes":["A26_P"]}')
+expect_code "$S" 201 a26-global-create
+GLOBAL_SENSOR=$(jget '.id' "$EVID/a26-global.json")
+S=$(code "$EVID/a26-global-get.json" "$BASE/api/v1/sensors/$GLOBAL_SENSOR" -H "Authorization: Bearer $MGR_B_TOKEN")
+expect_code "$S" 403 a26-global-get
+expect_field "$EVID/a26-global-get.json" '.code' FORBIDDEN a26-global-get-code
+S=$(code "$EVID/a26-global-put.json" -X PUT "$BASE/api/v1/sensors/$GLOBAL_SENSOR" -H "Authorization: Bearer $MGR_B_TOKEN" -H 'Content-Type: application/json' -d '{"version":1,"type":"TEMP"}')
+expect_code "$S" 403 a26-global-put
+S=$(code "$EVID/a26-global-delete.json" -X DELETE "$BASE/api/v1/sensors/$GLOBAL_SENSOR" -H "Authorization: Bearer $MGR_B_TOKEN")
+expect_code "$S" 403 a26-global-delete
+
+S=$(code "$EVID/a26-org2.json" -X POST "$BASE/api/v1/sensors" -H "Authorization: Bearer $MGR_A_TOKEN" -H 'Content-Type: application/json' -d '{"sensorSn":"A26-ORG2","type":"VIBRATION","paramCodes":["A26_P"]}')
+expect_code "$S" 201 a26-org2-create
+ORG2_SENSOR=$(jget '.id' "$EVID/a26-org2.json")
+S=$(code "$EVID/a26-org2-get.json" "$BASE/api/v1/sensors/$ORG2_SENSOR" -H "Authorization: Bearer $MGR_A_TOKEN")
+expect_code "$S" 200 a26-org2-get
+S=$(code "$EVID/a26-org2-cross.json" "$BASE/api/v1/sensors/$ORG2_SENSOR" -H "Authorization: Bearer $MGR_B_TOKEN")
+expect_code "$S" 403 a26-org2-cross
+S=$(code "$EVID/a26-org2-list.json" "$BASE/api/v1/sensors?size=200" -H "Authorization: Bearer $MGR_B_TOKEN")
+expect_code "$S" 200 a26-org2-list
+expect_field "$EVID/a26-org2-list.json" '.total' 0 a26-org2-list-total
+S=$(code "$EVID/a26-org2-delete.json" -X DELETE "$BASE/api/v1/sensors/$ORG2_SENSOR" -H "Authorization: Bearer $MGR_A_TOKEN")
+expect_code "$S" 204 a26-org2-delete
+
 echo "ACCEPTANCE_OK"

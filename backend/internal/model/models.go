@@ -164,12 +164,17 @@ type ParameterModel struct {
 func (ParameterModel) TableName() string { return "parameter_models" }
 
 type Sensor struct {
-	ID              ID         `gorm:"primaryKey;autoIncrement" json:"id"`
-	SensorSN        string     `gorm:"size:64;uniqueIndex;not null" json:"sensorSn"`
-	Type            string     `gorm:"size:32;not null" json:"type"`
-	Manufacturer    string     `gorm:"size:128" json:"manufacturer,omitempty"`
-	Model           string     `gorm:"size:64" json:"model,omitempty"`
-	EquipmentID     *ID        `gorm:"index" json:"equipmentId"`
+	ID           ID     `gorm:"primaryKey;autoIncrement" json:"id"`
+	SensorSN     string `gorm:"size:64;uniqueIndex;not null" json:"sensorSn"`
+	Type         string `gorm:"size:32;not null" json:"type"`
+	Manufacturer string `gorm:"size:128" json:"manufacturer,omitempty"`
+	Model        string `gorm:"size:64" json:"model,omitempty"`
+	EquipmentID  *ID    `gorm:"index" json:"equipmentId"`
+	// OrgID is the sensor's data-scope owner. Bound sensors inherit the
+	// equipment organization; unbound sensors belong to their creator's
+	// organization so DEVICE_MANAGER cannot read/write another org's pool.
+	// NULL is reserved for the ADMIN-only global pool.
+	OrgID           *ID        `gorm:"index" json:"-"`
 	InstallPosition string     `gorm:"size:128" json:"installPosition,omitempty"`
 	Status          string     `gorm:"size:16;not null" json:"status"`
 	Version         int        `gorm:"not null;default:1" json:"version"`

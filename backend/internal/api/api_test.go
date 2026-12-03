@@ -11,6 +11,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -656,6 +658,172 @@ func TestClientIPTrustedProxyToggle(t *testing.T) {
 	req.Header.Set("X-Real-IP", "198.51.100.7")
 	if got := a.clientIP(req); got != "198.51.100.7" {
 		t.Fatalf("trusted proxy x-real-ip fallback: %s", got)
+	}
+}
+
+// R-02: an unbound sensor is not a cross-organization shared pool. It belongs
+// to its creator's org (ADMIN-created rows are global and ADMIN-only), and all
+// sensor reads/writes are constrained by org ownership.
+func TestUnboundSensorOwnershipScope(t *testing.T) {
+	e := newTestEnv(t)
+	code, body := e.request(t, http.MethodPost, "/api/v1/parameters", e.tokens["admin"],
+		map[string]any{"paramCode": "UNBOUND_P", "name": "UNBOUND_P", "unit": "mm/s", "valueType": "FLOAT"})
+	if code != 201 {
+		t.Fatalf("create parameter: %d %v", code, body)
+	}
+
+	// ADMIN-created unbound sensor: global pool, invisible/unwritable to managers.
+	code, body = e.request(t, http.MethodPost, "/api/v1/sensors", e.tokens["admin"],
+		map[string]any{"sensorSn": "GLOBAL-S", "type": "VIBRATION", "paramCodes": []string{"UNBOUND_P"}})
+	if code != 201 {
+		t.Fatalf("admin unbound create: %d %v", code, body)
+	}
+	globalID := body["id"].(string)
+	if body["equipmentId"] != nil {
+		t.Fatalf("expected unbound sensor, got %v", body["equipmentId"])
+	}
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodGet, "/api/v1/sensors/" + globalID, nil},
+		{http.MethodPut, "/api/v1/sensors/" + globalID, map[string]any{"version": 1, "type": "TEMP"}},
+		{http.MethodDelete, "/api/v1/sensors/" + globalID, nil},
+	} {
+		code, body = e.request(t, tc.method, tc.path, e.tokens["mgr-b"], tc.body)
+		if code != 403 || body["code"] != "FORBIDDEN" {
+			t.Fatalf("mgr-b %s global unbound sensor: %d %v", tc.method, code, body)
+		}
+	}
+	code, body = e.request(t, http.MethodGet, "/api/v1/sensors?size=200", e.tokens["mgr-b"], nil)
+	if code != 200 || body["total"].(float64) != 0 {
+		t.Fatalf("mgr-b saw global pool: %d %v", code, body)
+	}
+
+	// Non-admin unbound sensor: owned by mgr-a's org (2), not visible to org 3.
+	code, body = e.request(t, http.MethodPost, "/api/v1/sensors", e.tokens["mgr-a"],
+		map[string]any{"sensorSn": "ORG2-S", "type": "VIBRATION", "paramCodes": []string{"UNBOUND_P"}})
+	if code != 201 {
+		t.Fatalf("mgr-a unbound create: %d %v", code, body)
+	}
+	org2ID := body["id"].(string)
+	code, body = e.request(t, http.MethodGet, "/api/v1/sensors/"+org2ID, e.tokens["mgr-a"], nil)
+	if code != 200 {
+		t.Fatalf("mgr-a own unbound read: %d %v", code, body)
+	}
+	code, body = e.request(t, http.MethodGet, "/api/v1/sensors/"+org2ID, e.tokens["mgr-b"], nil)
+	if code != 403 || body["code"] != "FORBIDDEN" {
+		t.Fatalf("mgr-b cross-org unbound read: %d %v", code, body)
+	}
+	code, body = e.request(t, http.MethodPut, "/api/v1/sensors/"+org2ID, e.tokens["mgr-b"],
+		map[string]any{"version": 1, "type": "TEMP"})
+	if code != 403 || body["code"] != "FORBIDDEN" {
+		t.Fatalf("mgr-b cross-org unbound write: %d %v", code, body)
+	}
+	code, body = e.request(t, http.MethodDelete, "/api/v1/sensors/"+org2ID, e.tokens["mgr-b"], nil)
+	if code != 403 || body["code"] != "FORBIDDEN" {
+		t.Fatalf("mgr-b cross-org unbound delete: %d %v", code, body)
+	}
+	code, body = e.request(t, http.MethodGet, "/api/v1/sensors?size=200", e.tokens["mgr-a"], nil)
+	if code != 200 || body["total"].(float64) != 1 {
+		t.Fatalf("mgr-a own list: %d %v", code, body)
+	}
+	code, body = e.request(t, http.MethodGet, "/api/v1/sensors?size=200", e.tokens["mgr-b"], nil)
+	if code != 200 || body["total"].(float64) != 0 {
+		t.Fatalf("mgr-b cross-org list: %d %v", code, body)
+	}
+	code, _ = e.request(t, http.MethodDelete, "/api/v1/sensors/"+org2ID, e.tokens["mgr-a"], nil)
+	if code != 204 {
+		t.Fatalf("mgr-a own unbound delete: %d", code)
+	}
+}
+
+// R-03: deploy/nginx.conf must not turn the edge into a forwarding-header
+// trust boundary. It must overwrite both headers with $remote_addr.
+func TestNginxEdgeDoesNotTrustForwardedHeaders(t *testing.T) {
+	raw, err := os.ReadFile("../../../deploy/nginx.conf")
+	if err != nil {
+		t.Fatalf("read nginx.conf: %v", err)
+	}
+	// Only active directives count; comments may document the exact-CIDR rule.
+	var active []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if i := strings.IndexByte(line, '#'); i >= 0 {
+			line = line[:i]
+		}
+		if strings.TrimSpace(line) != "" {
+			active = append(active, line)
+		}
+	}
+	conf := strings.Join(active, "\n")
+	for _, forbidden := range []string{"set_real_ip_from", "real_ip_header", "real_ip_recursive", "$http_x_forwarded_for"} {
+		if strings.Contains(conf, forbidden) {
+			t.Fatalf("nginx.conf must not trust client forwarding headers, found active directive %q", forbidden)
+		}
+	}
+	for _, required := range []string{
+		"proxy_set_header X-Forwarded-For $remote_addr;",
+		"proxy_set_header X-Real-IP $remote_addr;",
+	} {
+		if !strings.Contains(conf, required) {
+			t.Fatalf("nginx.conf missing edge overwrite: %q", required)
+		}
+	}
+}
+
+// R-03 runtime model: a client sends a forged XFF to the edge; the edge (like
+// nginx without real_ip) overwrites it with the peer address. The backend trusts
+// that proxy address, so the audit row must contain the real client IP rather
+// than the forged value.
+func TestForgedXFFThroughEdgeProxyKeepsRealAuditIP(t *testing.T) {
+	e := newTestEnvWith(t, func(cfg *config.Config) {
+		cfg.TrustedProxies = []string{"127.0.0.1/32"}
+	})
+	target, err := url.Parse(e.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			host = r.RemoteAddr
+		}
+		// nginx.conf: proxy_set_header X-Forwarded-For $remote_addr; and
+		// X-Real-IP $remote_addr; — overwrite, never append.
+		r.Header.Set("X-Forwarded-For", host)
+		r.Header.Set("X-Real-IP", host)
+		proxy.ServeHTTP(w, r)
+	}))
+	defer edge.Close()
+
+	payload, _ := json.Marshal(map[string]any{"code": "R03-EQ", "name": "r03", "type": "PUMP", "orgId": "1"})
+	req, err := http.NewRequest(http.MethodPost, edge.URL+"/api/v1/equipments", bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+e.tokens["admin"])
+	req.Header.Set("X-Forwarded-For", "203.0.113.9")
+	req.Header.Set("X-Real-IP", "203.0.113.8")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 201 {
+		raw, _ := io.ReadAll(resp.Body)
+		t.Fatalf("edge create status=%d body=%s", resp.StatusCode, raw)
+	}
+
+	code, body := e.request(t, http.MethodGet, "/api/v1/audits?action=EQUIPMENT_CREATE&size=1", e.tokens["admin"], nil)
+	if code != 200 {
+		t.Fatalf("audit: %d %v", code, body)
+	}
+	ip := body["items"].([]any)[0].(map[string]any)["ip"].(string)
+	if ip != "127.0.0.1" {
+		t.Fatalf("edge audit ip=%q, want real peer 127.0.0.1 (forged 203.0.113.9 must not leak)", ip)
 	}
 }
 

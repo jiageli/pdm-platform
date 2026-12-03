@@ -31,9 +31,7 @@ func (s *Service) ListSensors(ctx context.Context, p *auth.Principal, f SensorFi
 		return model.Page[model.Sensor]{}, model.NewError(500, model.CodeInternal, "读取数据范围失败")
 	}
 	q := s.Store.DB.WithContext(ctx).Model(&model.Sensor{}).Where("deleted_at IS NULL")
-	if !sc.All {
-		q = q.Where("(equipment_id IS NULL OR equipment_id IN (SELECT id FROM equipments WHERE deleted_at IS NULL AND org_id IN ?))", sc.OrgIDs)
-	}
+	q = applySensorScope(q, sc)
 	if f.EquipmentID != "" {
 		eid, err := model.ParseID(f.EquipmentID)
 		if err != nil {
@@ -60,6 +58,40 @@ func (s *Service) ListSensors(ctx context.Context, p *auth.Principal, f SensorFi
 		return model.Page[model.Sensor]{}, model.NewError(500, model.CodeInternal, "读取传感器关联失败")
 	}
 	return model.Page[model.Sensor]{Items: items, Total: total, Page: page, Size: size}, nil
+}
+
+// applySensorScope always constrains sensor queries with the org ownership
+// column. Unbound sensors are not a shared global pool: they belong to the
+// creator's organization (NULL only for ADMIN-created global rows), so the
+// previous "equipment_id IS NULL means visible to everyone" bypass is gone.
+func applySensorScope(q *gorm.DB, sc Scope) *gorm.DB {
+	if sc.All {
+		return q
+	}
+	if len(sc.OrgIDs) == 0 {
+		return q.Where("1 = 0")
+	}
+	return q.Where("org_id IN ?", sc.OrgIDs)
+}
+
+func (s *Service) sensorExists(ctx context.Context, id model.ID) (bool, error) {
+	var count int64
+	err := s.Store.DB.WithContext(ctx).Model(&model.Sensor{}).
+		Where("id = ? AND deleted_at IS NULL", id).Count(&count).Error
+	return count > 0, err
+}
+
+// sensorScopeMiss converts a scope-filtered miss into 403 when the row exists
+// but is outside the caller's data range, and 404 when it truly does not exist.
+func (s *Service) sensorScopeMiss(ctx context.Context, id model.ID) *model.AppError {
+	exists, err := s.sensorExists(ctx, id)
+	if err != nil {
+		return model.NewError(500, model.CodeInternal, "查询传感器失败")
+	}
+	if exists {
+		return model.Forbidden("无权访问该组织的数据")
+	}
+	return model.NotFound("传感器不存在")
 }
 
 func (s *Service) hydrateSensors(ctx context.Context, items []model.Sensor) error {
@@ -112,25 +144,19 @@ func (s *Service) GetSensor(ctx context.Context, p *auth.Principal, rawID string
 	if aerr != nil {
 		return model.Sensor{}, aerr
 	}
+	sc, err := s.scopeFor(ctx, p)
+	if err != nil {
+		return model.Sensor{}, model.NewError(500, model.CodeInternal, "读取数据范围失败")
+	}
 	var sn model.Sensor
-	err := s.Store.DB.WithContext(ctx).Where("id = ? AND deleted_at IS NULL", id).First(&sn).Error
+	q := s.Store.DB.WithContext(ctx).Where("id = ? AND deleted_at IS NULL", id)
+	q = applySensorScope(q, sc)
+	err = q.First(&sn).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return model.Sensor{}, model.NotFound("传感器不存在")
+		return model.Sensor{}, s.sensorScopeMiss(ctx, id)
 	}
 	if err != nil {
 		return model.Sensor{}, model.NewError(500, model.CodeInternal, "查询传感器失败")
-	}
-	if sn.EquipmentID != nil {
-		sc, err := s.scopeFor(ctx, p)
-		if err != nil {
-			return model.Sensor{}, model.NewError(500, model.CodeInternal, "读取数据范围失败")
-		}
-		var e model.Equipment
-		if err := s.Store.DB.WithContext(ctx).Select("org_id").Where("id = ?", *sn.EquipmentID).First(&e).Error; err == nil {
-			if !sc.Contains(e.OrgID) {
-				return model.Sensor{}, model.Forbidden("无权访问该组织的数据")
-			}
-		}
 	}
 	list := []model.Sensor{sn}
 	if err := s.hydrateSensors(ctx, list); err != nil {
@@ -178,22 +204,22 @@ func (s *Service) validateSensorParams(ctx context.Context, codes []string) ([]s
 	return uniq, nil
 }
 
-func (s *Service) resolveEquipment(ctx context.Context, sc Scope, raw string) (model.ID, *model.AppError) {
+func (s *Service) resolveEquipment(ctx context.Context, sc Scope, raw string) (model.ID, model.ID, *model.AppError) {
 	id, err := model.ParseID(raw)
 	if err != nil {
-		return 0, model.FieldError("equipmentId", "INVALID", "设备 ID 不合法")
+		return 0, 0, model.FieldError("equipmentId", "INVALID", "设备 ID 不合法")
 	}
 	var e model.Equipment
 	if err := s.Store.DB.WithContext(ctx).Where("id = ? AND deleted_at IS NULL", id).First(&e).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return 0, model.FieldError("equipmentId", "NOT_FOUND", "设备不存在")
+			return 0, 0, model.FieldError("equipmentId", "NOT_FOUND", "设备不存在")
 		}
-		return 0, model.NewError(500, model.CodeInternal, "查询设备失败")
+		return 0, 0, model.NewError(500, model.CodeInternal, "查询设备失败")
 	}
 	if !sc.Contains(e.OrgID) {
-		return 0, model.Forbidden("无权操作该组织的数据")
+		return 0, 0, model.Forbidden("无权操作该组织的数据")
 	}
-	return id, nil
+	return id, e.OrgID, nil
 }
 
 func (s *Service) CreateSensor(ctx context.Context, p *auth.Principal, in model.SensorCreate, m Meta) (model.Sensor, *model.AppError) {
@@ -209,12 +235,20 @@ func (s *Service) CreateSensor(ctx context.Context, p *auth.Principal, in model.
 		return model.Sensor{}, aerr
 	}
 	var eqID *model.ID
+	var orgID *model.ID
 	if in.EquipmentID != nil && *in.EquipmentID != "" {
-		id, aerr := s.resolveEquipment(ctx, sc, *in.EquipmentID)
+		id, eqOrg, aerr := s.resolveEquipment(ctx, sc, *in.EquipmentID)
 		if aerr != nil {
 			return model.Sensor{}, aerr
 		}
 		eqID = &id
+		orgID = &eqOrg
+	} else if !p.IsAdmin() {
+		// An unbound sensor created by a non-admin belongs to that user's
+		// organization. Only ADMIN may create rows without an owner, which form
+		// the ADMIN-only global pool.
+		ownOrg := p.OrgID
+		orgID = &ownOrg
 	}
 	var exists int64
 	if err := s.Store.DB.WithContext(ctx).Model(&model.Sensor{}).Where("sensor_sn = ?", in.SensorSN).Count(&exists).Error; err != nil {
@@ -229,7 +263,7 @@ func (s *Service) CreateSensor(ctx context.Context, p *auth.Principal, in model.
 	}
 	sn := model.Sensor{
 		SensorSN: in.SensorSN, Type: in.Type, Manufacturer: in.Manufacturer, Model: in.Model,
-		EquipmentID: eqID, InstallPosition: in.InstallPosition, Status: status, Version: 1,
+		EquipmentID: eqID, OrgID: orgID, InstallPosition: in.InstallPosition, Status: status, Version: 1,
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}
 	if err := s.Store.Tx(ctx, func(tx *gorm.DB) error {
@@ -243,7 +277,7 @@ func (s *Service) CreateSensor(ctx context.Context, p *auth.Principal, in model.
 		}
 		m.Actor = p
 		after := sensorSnapshot(sn, codes)
-		return writeAudit(tx, m, "SENSOR_CREATE", "sensor", sn.ID.String(), nil, nil, after)
+		return writeAudit(tx, m, "SENSOR_CREATE", "sensor", sn.ID.String(), sn.OrgID, nil, after)
 	}); err != nil {
 		if isDuplicate(err) {
 			return model.Sensor{}, model.Duplicated("sensorSn", "传感器编号已存在")
@@ -268,8 +302,8 @@ func (s *Service) sensorParamCodes(ctx context.Context, sensorID model.ID) ([]st
 func sensorSnapshot(sn model.Sensor, codes []string) map[string]any {
 	return map[string]any{
 		"id": sn.ID, "sensorSn": sn.SensorSN, "type": sn.Type, "manufacturer": sn.Manufacturer,
-		"model": sn.Model, "equipmentId": sn.EquipmentID, "installPosition": sn.InstallPosition,
-		"status": sn.Status, "version": sn.Version, "paramCodes": codes,
+		"model": sn.Model, "equipmentId": sn.EquipmentID, "orgId": sn.OrgID,
+		"installPosition": sn.InstallPosition, "status": sn.Status, "version": sn.Version, "paramCodes": codes,
 	}
 }
 
@@ -281,23 +315,19 @@ func (s *Service) UpdateSensor(ctx context.Context, p *auth.Principal, rawID str
 	if in.Version < 1 {
 		return model.Sensor{}, model.FieldError("version", "MIN", "version 必须大于等于 1")
 	}
-	var current model.Sensor
-	err := s.Store.DB.WithContext(ctx).Where("id = ? AND deleted_at IS NULL", id).First(&current).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return model.Sensor{}, model.NotFound("传感器不存在")
-	}
-	if err != nil {
-		return model.Sensor{}, model.NewError(500, model.CodeInternal, "查询传感器失败")
-	}
 	sc, err := s.scopeFor(ctx, p)
 	if err != nil {
 		return model.Sensor{}, model.NewError(500, model.CodeInternal, "读取数据范围失败")
 	}
-	if current.EquipmentID != nil {
-		var e model.Equipment
-		if err := s.Store.DB.WithContext(ctx).Select("org_id").Where("id = ?", *current.EquipmentID).First(&e).Error; err == nil && !sc.Contains(e.OrgID) {
-			return model.Sensor{}, model.Forbidden("无权访问该组织的数据")
-		}
+	var current model.Sensor
+	q := s.Store.DB.WithContext(ctx).Where("id = ? AND deleted_at IS NULL", id)
+	q = applySensorScope(q, sc)
+	err = q.First(&current).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return model.Sensor{}, s.sensorScopeMiss(ctx, id)
+	}
+	if err != nil {
+		return model.Sensor{}, model.NewError(500, model.CodeInternal, "查询传感器失败")
 	}
 	updates := map[string]any{"version": gorm.Expr("version + 1"), "updated_at": time.Now().UTC()}
 	if in.Type != nil {
@@ -314,13 +344,16 @@ func (s *Service) UpdateSensor(ctx context.Context, p *auth.Principal, rawID str
 	}
 	if in.EquipmentID != nil {
 		if *in.EquipmentID == "" {
+			// Unbinding keeps the existing owner, so the sensor does not fall
+			// back into a globally visible pool.
 			updates["equipment_id"] = nil
 		} else {
-			eqID, aerr := s.resolveEquipment(ctx, sc, *in.EquipmentID)
+			eqID, eqOrg, aerr := s.resolveEquipment(ctx, sc, *in.EquipmentID)
 			if aerr != nil {
 				return model.Sensor{}, aerr
 			}
 			updates["equipment_id"] = eqID
+			updates["org_id"] = eqOrg
 		}
 	}
 	if in.InstallPosition != nil {
@@ -349,7 +382,9 @@ func (s *Service) UpdateSensor(ctx context.Context, p *auth.Principal, rawID str
 	}
 	var updated model.Sensor
 	err = s.Store.Tx(ctx, func(tx *gorm.DB) error {
-		res := tx.Model(&model.Sensor{}).Where("id = ? AND version = ? AND deleted_at IS NULL", id, in.Version).Updates(updates)
+		uq := tx.Model(&model.Sensor{}).Where("id = ? AND version = ? AND deleted_at IS NULL", id, in.Version)
+		uq = applySensorScope(uq, sc)
+		res := uq.Updates(updates)
 		if res.Error != nil {
 			return res.Error
 		}
@@ -379,7 +414,7 @@ func (s *Service) UpdateSensor(ctx context.Context, p *auth.Principal, rawID str
 			}
 		}
 		m.Actor = p
-		return writeAudit(tx, m, "SENSOR_UPDATE", "sensor", id.String(), nil, sensorSnapshot(current, currentCodes), sensorSnapshot(updated, codes))
+		return writeAudit(tx, m, "SENSOR_UPDATE", "sensor", id.String(), updated.OrgID, sensorSnapshot(current, currentCodes), sensorSnapshot(updated, codes))
 	})
 	if err != nil {
 		if errors.Is(err, errVersionConflict) {
@@ -408,17 +443,21 @@ func (s *Service) DeleteSensor(ctx context.Context, p *auth.Principal, rawID str
 	var current model.Sensor
 	err = s.Store.Tx(ctx, func(tx *gorm.DB) error {
 		q := tx.Where("id = ? AND deleted_at IS NULL", id)
+		q = applySensorScope(q, sc)
 		if s.Store.IsMySQL() {
 			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
 		}
 		if err := q.First(&current).Error; err != nil {
-			return err
-		}
-		if current.EquipmentID != nil {
-			var e model.Equipment
-			if err := tx.Select("org_id").Where("id = ?", *current.EquipmentID).First(&e).Error; err == nil && !sc.Contains(e.OrgID) {
-				return model.Forbidden("无权访问该组织的数据")
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				var count int64
+				if cerr := tx.Model(&model.Sensor{}).Where("id = ? AND deleted_at IS NULL", id).Count(&count).Error; cerr != nil {
+					return cerr
+				}
+				if count > 0 {
+					return model.Forbidden("无权访问该组织的数据")
+				}
 			}
+			return err
 		}
 		var points []model.Point
 		if err := tx.Where("sensor_id = ? AND deleted_at IS NULL", id).Limit(20).Find(&points).Error; err != nil {
@@ -443,7 +482,7 @@ func (s *Service) DeleteSensor(ctx context.Context, p *auth.Principal, rawID str
 		}
 		current.DeletedAt = &now
 		m.Actor = p
-		return writeAudit(tx, m, "SENSOR_DELETE", "sensor", id.String(), nil, sensorSnapshot(before, codes), sensorSnapshot(current, codes))
+		return writeAudit(tx, m, "SENSOR_DELETE", "sensor", id.String(), current.OrgID, sensorSnapshot(before, codes), sensorSnapshot(current, codes))
 	})
 	if err != nil {
 		var ae *model.AppError
