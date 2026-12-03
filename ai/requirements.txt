@@ -1,6 +1,4 @@
-# P1 阶段 AI 服务依赖。CI 不安装依赖（离线），只校验文件存在与语法。
+# P0-A AI 运行时依赖：仅 health，无模型/检索客户端
+# 测试使用标准库 unittest，不需要 pytest/httpx；PDM_LLM_* 全部为空也可启动。
 fastapi==0.115.6
 uvicorn[standard]==0.34.0
-pydantic==2.10.4
-httpx==0.28.1
-PyYAML==6.0.2

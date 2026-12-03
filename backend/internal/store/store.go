@@ -1,56 +1,131 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"sync"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"time"
+
+	"github.com/glebarez/sqlite"
+	"github.com/redis/go-redis/v9"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"github.com/jiageli/pdm-platform/backend/internal/config"
+	"github.com/jiageli/pdm-platform/backend/internal/model"
 )
 
-// Device 是设备主数据的最小表示（P0-A）。
-type Device struct {
-	ID        string     `json:"id"`
-	OrgID     string     `json:"orgId"`
-	Code      string     `json:"code"`
-	Name      string     `json:"name"`
-	Type      string     `json:"type"`
-	Status    string     `json:"status"`
-	DeletedAt *time.Time `json:"deletedAt,omitempty"`
-}
+const cacheDenyPrefix = "pdm:jwt:deny:"
 
-// Store 是内存实现，用于 P0-A 打通链路；P0-A 后半段替换为 MySQL 实现。
 type Store struct {
-	mu      sync.RWMutex
-	devices map[string]Device
+	DB    *gorm.DB
+	Cache Cache
+	cfg   *config.Config
+	log   *slog.Logger
 }
 
-func New() *Store { return &Store{devices: make(map[string]Device)} }
-
-// Create 写入设备，code 冲突返回错误。
-func (s *Store) Create(d Device) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if d.ID == "" {
-		return errors.New("device id required")
-	}
-	for _, v := range s.devices {
-		if v.Code == d.Code && v.DeletedAt == nil {
-			return fmt.Errorf("device code %q already exists", d.Code)
+func Open(cfg *config.Config, log *slog.Logger) (*Store, error) {
+	var dial gorm.Dialector
+	switch cfg.DBDriver {
+	case "mysql":
+		dsn := cfg.DBDSN
+		dial = mysql.Open(dsn)
+	case "sqlite":
+		dsn := cfg.DBDSN
+		if err := os.MkdirAll(filepath.Dir(dsn), 0o755); err != nil {
+			return nil, fmt.Errorf("create sqlite directory: %w", err)
 		}
+		dial = sqlite.Open(dsn)
+	default:
+		return nil, fmt.Errorf("unsupported db driver %q", cfg.DBDriver)
 	}
-	s.devices[d.ID] = d
-	return nil
+	db, err := gorm.Open(dial, &gorm.Config{
+		Logger:         logger.Default.LogMode(logger.Silent),
+		TranslateError: true,
+		NowFunc:        func() time.Time { return time.Now().UTC() },
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open database: %w", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, err
+	}
+	sqlDB.SetMaxOpenConns(25)
+	sqlDB.SetMaxIdleConns(5)
+	sqlDB.SetConnMaxLifetime(30 * time.Minute)
+
+	var cache Cache
+	if cfg.RedisMode == "redis" {
+		cache = NewRedisCache(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
+		pctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		if err := cache.Ping(pctx); err != nil {
+			log.Warn("redis unavailable at startup", "addr", cfg.RedisAddr, "error", err.Error())
+		}
+		cancel()
+	} else {
+		cache = NewMemoryCache()
+		log.Warn("PDM_REDIS_ADDR is empty: using in-memory cache (development only)")
+	}
+	return &Store{DB: db, Cache: cache, cfg: cfg, log: log}, nil
 }
 
-// List 返回未软删的设备。
-func (s *Store) List() []Device {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]Device, 0, len(s.devices))
-	for _, d := range s.devices {
-		if d.DeletedAt == nil {
-			out = append(out, d)
-		}
+func (s *Store) Close() error {
+	if s.Cache != nil {
+		_ = s.Cache.Close()
 	}
-	return out
+	sqlDB, err := s.DB.DB()
+	if err != nil {
+		return err
+	}
+	return sqlDB.Close()
 }
+
+func (s *Store) PingDB(ctx context.Context) error {
+	sqlDB, err := s.DB.DB()
+	if err != nil {
+		return err
+	}
+	return sqlDB.PingContext(ctx)
+}
+
+func (s *Store) PingCache(ctx context.Context) error {
+	if s.Cache == nil {
+		return errors.New("cache unavailable")
+	}
+	return s.Cache.Ping(ctx)
+}
+
+func (s *Store) Revoke(ctx context.Context, jti string, ttl time.Duration) error {
+	return s.Cache.Set(ctx, cacheDenyPrefix+jti, "1", ttl)
+}
+
+func (s *Store) IsRevoked(ctx context.Context, jti string) (bool, error) {
+	_, err := s.Cache.Get(ctx, cacheDenyPrefix+jti)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, redis.Nil) {
+		return false, nil
+	}
+	// Fail closed: if the denylist is unreachable we cannot prove that a
+	// logged-out token is still valid, so the request must be rejected with
+	// 503 DEPENDENCY_UNAVAILABLE (requirement §5.7, A-25).
+	return false, fmt.Errorf("%w: jwt denylist: %v", model.ErrDependencyUnavailable, err)
+}
+
+func (s *Store) InvalidateOrgCache(ctx context.Context, orgID model.ID) {
+	_ = s.Cache.Delete(ctx, "pdm:org:closure:"+orgID.String())
+}
+
+// Tx runs fn inside a transaction; any error rolls back all writes including
+// audit rows, which is the audit atomicity guarantee of P0-A.
+func (s *Store) Tx(ctx context.Context, fn func(tx *gorm.DB) error) error {
+	return s.DB.WithContext(ctx).Transaction(fn)
+}
+
+func (s *Store) IsMySQL() bool { return s.cfg.DBDriver == "mysql" }

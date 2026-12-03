@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest'
+import { evaluateAccess, matchRoute } from '../router'
+import { safeRedirect } from '../utils/format'
+import { validateThresholdLevels, defaultThresholds } from '../utils/thresholds'
+import { changedKeys } from '../utils/diff'
+import type { Threshold } from '../api/types'
+
+describe('router guard', () => {
+  it('解析动态路由参数', () => {
+    const match = matchRoute('/equipments/42/edit')
+    expect(match.route?.name).toBe('equipment-edit')
+    expect(match.params.id).toBe('42')
+  })
+
+  it('未登录访问受保护路由要求跳登录', () => {
+    const match = matchRoute('/equipments')
+    expect(evaluateAccess(match, false, () => true)).toBe('login')
+  })
+
+  it('已登录但无权限返回 forbidden', () => {
+    const match = matchRoute('/audits')
+    expect(evaluateAccess(match, true, () => false)).toBe('forbidden')
+  })
+
+  it('公开路由始终允许', () => {
+    expect(evaluateAccess(matchRoute('/login'), false, () => false)).toBe('ok')
+  })
+
+  it('未知路由在已登录时返回 not-found', () => {
+    expect(evaluateAccess(matchRoute('/nope'), true, () => true)).toBe('not-found')
+  })
+
+  it('redirect 只接受站内路径，拒绝开放重定向', () => {
+    expect(safeRedirect('/equipments?page=2')).toBe('/equipments?page=2')
+    expect(safeRedirect('https://evil.example')).toBe('/dashboard')
+    expect(safeRedirect('//evil.example')).toBe('/dashboard')
+    expect(safeRedirect('/login?redirect=/x')).toBe('/dashboard')
+  })
+})
+
+describe('threshold validation', () => {
+  it('HIGH 默认四级升序通过', () => {
+    expect(validateThresholdLevels(defaultThresholds())).toBeNull()
+  })
+
+  it('HIGH 顺序倒置时定位到冲突级别', () => {
+    const levels = defaultThresholds()
+    const warning = levels.find((item) => item.level === 'WARNING') as Threshold
+    const alarm = levels.find((item) => item.level === 'ALARM') as Threshold
+    warning.value = 80
+    alarm.value = 70
+    const error = validateThresholdLevels(levels)
+    expect(error?.field).toBe('levels[ALARM].value')
+  })
+
+  it('LOW 方向要求递减', () => {
+    const levels = defaultThresholds().map((item, index) => ({
+      ...item,
+      direction: 'LOW' as const,
+      value: [90, 70, 50, 30][index]
+    }))
+    expect(validateThresholdLevels(levels)).toBeNull()
+  })
+
+  it('BOTH 要求每级低侧值小于高侧值', () => {
+    const levels = defaultThresholds().map((item, index) => ({
+      ...item,
+      direction: 'BOTH' as const,
+      value: [80, 60, 40, 20][index],
+      valueHigh: [100, 110, 120, 130][index]
+    }))
+    expect(validateThresholdLevels(levels)).toBeNull()
+    levels[2].valueHigh = levels[2].value
+    expect(validateThresholdLevels(levels)?.field).toBe('levels[CRITICAL].valueHigh')
+  })
+
+  it('持续点数超出 1–60 被拦截', () => {
+    const levels = defaultThresholds()
+    levels[0].durationPoints = 0
+    expect(validateThresholdLevels(levels)?.field).toBe('levels[WARNING].durationPoints')
+  })
+})
+
+describe('audit diff', () => {
+  it('返回发生变化的字段', () => {
+    expect(changedKeys({ name: 'a', status: 'RUNNING' }, { name: 'b', status: 'RUNNING' })).toEqual(['name'])
+  })
+})

@@ -1,0 +1,213 @@
+package config
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config is entirely environment driven. Secrets have no defaults: the
+// process refuses to start unless JWT and seed credentials are explicitly
+// injected and strong enough (requirement §5.7 / A-18).
+type Config struct {
+	Env             string
+	Addr            string
+	DBDriver        string
+	DBDSN           string
+	AutoMigrate     bool
+	RedisAddr       string
+	RedisPassword   string
+	RedisDB         int
+	RedisMode       string
+	JWTSecret       []byte
+	JWTTTL          time.Duration
+	SeedPassword    string
+	SeedEnabled     bool
+	SSOMode         string
+	ImportDir       string
+	MaxUploadBytes  int64
+	MaxImportRows   int
+	MaxExportRows   int
+	LoginRateLimit  int
+	RequestTimeout  time.Duration
+	ShutdownTimeout time.Duration
+	LogLevel        string
+	MetricsEnabled  bool
+	TrustedProxies  []string
+}
+
+func Load() (*Config, error) {
+	c := &Config{
+		Env:             strings.ToLower(env("PDM_ENV", "dev")),
+		Addr:            env("PDM_ADDR", ":8080"),
+		DBDriver:        strings.ToLower(env("PDM_DB_DRIVER", "sqlite")),
+		DBDSN:           os.Getenv("PDM_DB_DSN"),
+		AutoMigrate:     envBool("PDM_AUTO_MIGRATE", true),
+		RedisAddr:       os.Getenv("PDM_REDIS_ADDR"),
+		RedisPassword:   os.Getenv("PDM_REDIS_PASSWORD"),
+		RedisDB:         envInt("PDM_REDIS_DB", 0),
+		SeedPassword:    os.Getenv("PDM_SEED_PASSWORD"),
+		SeedEnabled:     envBool("PDM_SEED_ENABLED", true),
+		SSOMode:         env("PDM_SSO_MODE", "mock"),
+		ImportDir:       env("PDM_IMPORT_DIR", "./data/imports"),
+		MaxUploadBytes:  int64(envInt("PDM_IMPORT_MAX_BYTES", 50*1024*1024)),
+		MaxImportRows:   envInt("PDM_IMPORT_MAX_ROWS", 10000),
+		MaxExportRows:   envInt("PDM_EXPORT_MAX_ROWS", 50000),
+		LoginRateLimit:  envInt("PDM_LOGIN_RATE_LIMIT", 5),
+		RequestTimeout:  envDuration("PDM_REQUEST_TIMEOUT", 120*time.Second),
+		ShutdownTimeout: envDuration("PDM_SHUTDOWN_TIMEOUT", 15*time.Second),
+		LogLevel:        env("PDM_LOG_LEVEL", "info"),
+		MetricsEnabled:  envBool("PDM_METRICS_ENABLED", true),
+	}
+	if c.DBDriver == "" {
+		c.DBDriver = "sqlite"
+	}
+	if c.DBDriver != "mysql" && c.DBDriver != "sqlite" {
+		return nil, fmt.Errorf("PDM_DB_DRIVER must be mysql or sqlite, got %q", c.DBDriver)
+	}
+	if c.DBDriver == "sqlite" {
+		if c.DBDSN == "" {
+			c.DBDSN = env("PDM_SQLITE_PATH", "./data/pdm.db")
+		}
+	}
+	if c.DBDriver == "mysql" {
+		if c.DBDSN == "" {
+			return nil, fmt.Errorf("PDM_DB_DSN is required when PDM_DB_DRIVER=mysql")
+		}
+		if unsafeSecret(c.DBDSN) {
+			return nil, fmt.Errorf("PDM_DB_DSN still contains a placeholder password")
+		}
+		if strings.TrimSpace(os.Getenv("PDM_DB_PASSWORD")) == "" {
+			return nil, fmt.Errorf("PDM_DB_PASSWORD is required when PDM_DB_DRIVER=mysql")
+		}
+	}
+	if c.RedisAddr == "" {
+		c.RedisMode = "memory"
+	} else {
+		c.RedisMode = "redis"
+		if strings.TrimSpace(c.RedisPassword) == "" {
+			return nil, fmt.Errorf("PDM_REDIS_PASSWORD is required when PDM_REDIS_ADDR is set")
+		}
+		if unsafeSecret(c.RedisPassword) {
+			return nil, fmt.Errorf("PDM_REDIS_PASSWORD must not be a placeholder value")
+		}
+	}
+
+	secret := os.Getenv("PDM_JWT_SECRET")
+	if err := checkSecret("PDM_JWT_SECRET", secret, 32); err != nil {
+		return nil, err
+	}
+	c.JWTSecret = []byte(secret)
+	c.JWTTTL = envDuration("PDM_JWT_TTL", 8*time.Hour)
+	if c.JWTTTL <= 0 || c.JWTTTL > 24*time.Hour {
+		return nil, fmt.Errorf("PDM_JWT_TTL must be between 1s and 24h")
+	}
+	if c.SeedEnabled {
+		if err := checkSecret("PDM_SEED_PASSWORD", c.SeedPassword, 12); err != nil {
+			return nil, err
+		}
+	}
+	if c.Env == "prod" && c.DBDriver == "sqlite" {
+		return nil, fmt.Errorf("PDM_ENV=prod does not allow PDM_DB_DRIVER=sqlite")
+	}
+	rawProxies := strings.TrimSpace(os.Getenv("PDM_TRUSTED_PROXIES"))
+	if rawProxies != "" {
+		for _, part := range strings.Split(rawProxies, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			if _, _, err := net.ParseCIDR(part); err != nil {
+				if net.ParseIP(part) == nil {
+					return nil, fmt.Errorf("PDM_TRUSTED_PROXIES contains invalid CIDR/IP %q", part)
+				}
+			}
+			c.TrustedProxies = append(c.TrustedProxies, part)
+		}
+	}
+	if c.MaxUploadBytes <= 0 || c.MaxUploadBytes > 200*1024*1024 {
+		return nil, fmt.Errorf("PDM_IMPORT_MAX_BYTES out of range")
+	}
+	if c.MaxImportRows <= 0 || c.MaxImportRows > 100000 {
+		return nil, fmt.Errorf("PDM_IMPORT_MAX_ROWS out of range")
+	}
+	if c.MaxExportRows <= 0 || c.MaxExportRows > 500000 {
+		return nil, fmt.Errorf("PDM_EXPORT_MAX_ROWS out of range")
+	}
+	if c.LoginRateLimit <= 0 {
+		c.LoginRateLimit = 5
+	}
+	return c, nil
+}
+
+// checkSecret rejects empty, short and well-known placeholder secrets. There
+// is deliberately no generated fallback: a missing PDM_JWT_SECRET is a fatal
+// configuration error in every environment.
+func checkSecret(name, v string, minLen int) error {
+	if strings.TrimSpace(v) == "" {
+		return fmt.Errorf("%s is required and has no default", name)
+	}
+	if len(v) < minLen {
+		return fmt.Errorf("%s must be at least %d characters", name, minLen)
+	}
+	if unsafeSecret(v) {
+		return fmt.Errorf("%s must not use a change-me/demo/replace-me placeholder", name)
+	}
+	return nil
+}
+
+func unsafeSecret(v string) bool {
+	l := strings.ToLower(strings.TrimSpace(v))
+	for _, p := range []string{"change-me", "changeme", "replace-me", "replace_me", "placeholder", "demo"} {
+		if strings.HasPrefix(l, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func env(key, fallback string) string {
+	if v, ok := os.LookupEnv(key); ok {
+		return v
+	}
+	return fallback
+}
+
+func envBool(key string, fallback bool) bool {
+	v, ok := os.LookupEnv(key)
+	if !ok || v == "" {
+		return fallback
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return fallback
+	}
+	return b
+}
+
+func envInt(key string, fallback int) int {
+	v, ok := os.LookupEnv(key)
+	if !ok || v == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return fallback
+	}
+	return n
+}
+
+func envDuration(key string, fallback time.Duration) time.Duration {
+	v, ok := os.LookupEnv(key)
+	if !ok || v == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return fallback
+	}
+	return d
+}

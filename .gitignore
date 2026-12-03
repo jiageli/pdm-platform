@@ -16,3 +16,6 @@ deploy/.env
 data/
 *.log
 *.zip
+logs/
+.run/
+bin/
