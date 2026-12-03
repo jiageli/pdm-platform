@@ -1,12 +1,13 @@
 {
   "name": "pdm-frontend",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "PDM 前端骨架（P0-A 期间为零依赖 ESM，P0-A 后半段切 Svelte）",
   "scripts": {
     "dev": "node --watch src/main.js",
-    "build": "node scripts/build-check.mjs",
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/test.mjs",
     "check": "node --check src/main.js && node --check src/api.js"
   }
 }

@@ -20,4 +20,4 @@
 
 ## 环境
 
-执行沙箱：`pdm-polyglot-docker-v2`（Go 1.23.4 / Node 22.12.0 / Python 3.11 + PyYAML / git / jq / zip）。
+执行沙箱：`pdm-polyglot-docker-v3`（Go 1.23.4 / Node 22.12.0 / Python 3.11 + PyYAML / git / jq / zip）。

@@ -19,7 +19,16 @@ toolchain:
   python: 3.11
 
 sandbox:
-  profile: pdm-polyglot-docker-v2
+  profile: pdm-polyglot-docker-v3
+
+# 端口唯一口径：改端口先改这里，脚本/文档/镜像都从本段对齐
+ports:
+  backend: 8080
+  ai: 8090
+  frontend: 30030
+  frontendDev: 5173
+  backendHealthPath: /api/v1/health
+  aiHealthPath: /health
 
 sop:
   id: pdm-standard-delivery
@@ -72,6 +81,9 @@ contract:
     - deploy/.env.example
     - deploy/backend.Dockerfile
     - deploy/ai.Dockerfile
+    - frontend/scripts/build.mjs
+    - frontend/scripts/test.mjs
+    - ai/tests/test_health.py
   scripts:
     - scripts/contract.py
     - scripts/ci.sh
