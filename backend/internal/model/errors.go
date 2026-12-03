@@ -1,0 +1,88 @@
+package model
+
+import (
+	"errors"
+	"fmt"
+)
+
+const (
+	CodeUnauthorized          = "UNAUTHORIZED"
+	CodeInvalidCredentials    = "INVALID_CREDENTIALS"
+	CodeForbidden             = "FORBIDDEN"
+	CodeNotFound              = "NOT_FOUND"
+	CodeValidationFailed      = "VALIDATION_FAILED"
+	CodeReadOnlyField         = "READ_ONLY_FIELD"
+	CodeCodeImmutable         = "CODE_IMMUTABLE"
+	CodeBatchTooLarge         = "BATCH_TOO_LARGE"
+	CodeImportHeaderMissing   = "IMPORT_HEADER_MISSING"
+	CodeImportHasErrors       = "IMPORT_HAS_ERRORS"
+	CodeImportLimitExceeded   = "IMPORT_LIMIT_EXCEEDED"
+	CodeExportLimitExceeded   = "EXPORT_LIMIT_EXCEEDED"
+	CodeDuplicated            = "DUPLICATED"
+	CodeVersionConflict       = "VERSION_CONFLICT"
+	CodeReferenced            = "REFERENCED"
+	CodeTooManyRequests       = "TOO_MANY_REQUESTS"
+	CodeDependencyUnavailable = "DEPENDENCY_UNAVAILABLE"
+	CodeInternal              = "INTERNAL"
+)
+
+// ErrDependencyUnavailable marks an infrastructure dependency (Redis/DB)
+// failure so the HTTP layer can return 503 instead of masquerading as 401.
+var ErrDependencyUnavailable = errors.New("dependency unavailable")
+
+// AppError is the single error shape rendered by the HTTP layer.
+type AppError struct {
+	Code    string         `json:"code"`
+	Status  int            `json:"-"`
+	Message string         `json:"message"`
+	Details map[string]any `json:"details,omitempty"`
+}
+
+func (e *AppError) Error() string { return fmt.Sprintf("%s: %s", e.Code, e.Message) }
+
+func NewError(status int, code, message string) *AppError {
+	return &AppError{Status: status, Code: code, Message: message}
+}
+
+func BadRequest(message string, details map[string]any) *AppError {
+	return &AppError{Status: 400, Code: CodeValidationFailed, Message: message, Details: details}
+}
+
+func FieldError(field, rule, message string) *AppError {
+	return &AppError{Status: 400, Code: CodeValidationFailed, Message: message, Details: map[string]any{"field": field, "rule": rule}}
+}
+
+func DependencyUnavailable(message string) *AppError {
+	return NewError(503, CodeDependencyUnavailable, message)
+}
+
+func NotFound(message string) *AppError {
+	return NewError(404, CodeNotFound, message)
+}
+
+func Forbidden(message string) *AppError {
+	return NewError(403, CodeForbidden, message)
+}
+
+func Duplicated(field, message string) *AppError {
+	return &AppError{Status: 409, Code: CodeDuplicated, Message: message, Details: map[string]any{"field": field}}
+}
+
+func VersionConflict(current, submitted int) *AppError {
+	return &AppError{Status: 409, Code: CodeVersionConflict, Message: "数据已被他人修改，请刷新后重试",
+		Details: map[string]any{"currentVersion": current, "submittedVersion": submitted}}
+}
+
+func Referenced(message string, refs []Reference) *AppError {
+	list := make([]map[string]any, 0, len(refs))
+	for _, r := range refs {
+		list = append(list, map[string]any{"type": r.Type, "id": r.ID, "code": r.Code})
+	}
+	return &AppError{Status: 409, Code: CodeReferenced, Message: message, Details: map[string]any{"references": list}}
+}
+
+type Reference struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	Code string `json:"code"`
+}

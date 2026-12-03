@@ -1,0 +1,17 @@
+# Keep build contexts small; prototype images/docs are not runtime assets.
+.git
+.agentflow
+docs
+artifacts
+dist
+**/node_modules
+frontend/dist
+ai/.venv
+**/__pycache__
+**/*.pyc
+backend/bin
+backend/data
+backend/artifacts
+data
+*.log
+deploy/.env

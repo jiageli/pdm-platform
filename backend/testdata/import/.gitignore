@@ -1,0 +1,2 @@
+# Root *.zip ignores build artifacts; acceptance fixtures must be tracked.
+!*.zip

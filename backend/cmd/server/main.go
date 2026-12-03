@@ -2,42 +2,118 @@ package main
 
 import (
 	"context"
-	"log"
-	"net/http"
+	"flag"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
-	"github.com/jiageli/pdm-platform/backend/internal/httpapi"
+	klog "github.com/go-kratos/kratos/v2/log"
+	khttp "github.com/go-kratos/kratos/v2/transport/http"
+
+	"github.com/jiageli/pdm-platform/backend/internal/api"
+	"github.com/jiageli/pdm-platform/backend/internal/auth"
+	"github.com/jiageli/pdm-platform/backend/internal/config"
+	"github.com/jiageli/pdm-platform/backend/internal/observability"
+	"github.com/jiageli/pdm-platform/backend/internal/service"
+	"github.com/jiageli/pdm-platform/backend/internal/store"
 )
 
+const version = "0.1.0-p0a"
+
 func main() {
-	addr := os.Getenv("PDM_ADDR")
-	if addr == "" {
-		addr = ":8080"
+	migrateOnly := flag.Bool("migrate", false, "apply migrations and seed data, then exit")
+	flag.Parse()
+
+	cfg, err := config.Load()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "config: %v\n", err)
+		os.Exit(1)
+	}
+	log := observability.NewLogger(cfg.LogLevel)
+	klog.SetLogger(observability.NewKratosLogger(log))
+	log.Info("pdm-backend starting", "version", version, "phase", "P0-A", "env", cfg.Env, "addr", cfg.Addr, "dbDriver", cfg.DBDriver, "redisMode", cfg.RedisMode)
+
+	st, err := store.Open(cfg, log)
+	if err != nil {
+		log.Error("open store failed", "error", err.Error())
+		os.Exit(1)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	if cfg.AutoMigrate || *migrateOnly {
+		if err := st.Migrate(ctx); err != nil {
+			log.Error("migration failed", "error", err.Error())
+			os.Exit(1)
+		}
+		if err := st.Seed(ctx, cfg.SeedPassword); err != nil {
+			log.Error("seed failed", "error", err.Error())
+			os.Exit(1)
+		}
+	}
+	if *migrateOnly {
+		log.Info("migrations and seed completed")
+		return
 	}
 
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           httpapi.NewRouter(),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+	am := auth.NewManager(cfg.JWTSecret, cfg.JWTTTL, st)
+	svc := service.New(st, cfg, am, log)
 
+	go purgeLoop(ctx, svc, log)
+
+	metrics := observability.NewMetrics(version)
+	apiServer := api.New(svc, cfg, log, metrics)
+	srv := khttp.NewServer(
+		khttp.Address(cfg.Addr),
+		khttp.Timeout(cfg.RequestTimeout),
+	)
+	srv.HandlePrefix("/", apiServer.Handler())
+
+	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("pdm-backend listening on %s", addr)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("listen: %v", err)
+		if err := srv.Start(ctx); err != nil {
+			errCh <- err
 		}
 	}()
 
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
-	<-stop
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	select {
+	case s := <-sig:
+		log.Info("shutdown signal received", "signal", s.String())
+	case err := <-errCh:
+		log.Error("server stopped unexpectedly", "error", err.Error())
+		os.Exit(1)
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
-		log.Printf("shutdown: %v", err)
+	if err := srv.Stop(shutdownCtx); err != nil {
+		log.Error("graceful shutdown failed", "error", err.Error())
+	}
+	log.Info("pdm-backend stopped")
+}
+
+func purgeLoop(ctx context.Context, svc *service.Service, log interface{ Info(string, ...any) }) {
+	for {
+		now := time.Now().UTC()
+		next := time.Date(now.Year(), now.Month(), now.Day(), 3, 0, 0, 0, time.UTC)
+		if !next.After(now) {
+			next = next.Add(24 * time.Hour)
+		}
+		timer := time.NewTimer(time.Until(next))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+			n, err := svc.PurgeExpiredEquipments(ctx, time.Now().UTC())
+			if err != nil {
+				log.Info("equipment purge failed", "error", err.Error())
+			} else if n > 0 {
+				log.Info("equipment purge completed", "purged", n)
+			}
+		}
 	}
 }

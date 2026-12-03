@@ -1,0 +1,3 @@
+# Generated acceptance evidence stays local to the run; the report records the results.
+*
+!.gitignore
