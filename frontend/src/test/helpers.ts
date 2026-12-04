@@ -17,7 +17,12 @@ export const ALL_PERMISSIONS = [
   'threshold:write',
   'audit:read',
   'stats:read',
-  'org:read'
+  'org:read',
+  'telemetry:read',
+  'monitor:read',
+  'alarm:read',
+  'alarm:handle',
+  'device_token:manage'
 ]
 
 const MENUS: MenuItem[] = []

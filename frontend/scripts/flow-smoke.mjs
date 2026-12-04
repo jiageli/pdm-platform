@@ -22,8 +22,8 @@ async function main() {
   const address = server.address()
   const base = `http://127.0.0.1:${address.port}`
 
-  const request = async (method, path, { token, json, form } = {}) => {
-    const headers = {}
+  const request = async (method, path, { token, json, form, headers: extraHeaders } = {}) => {
+    const headers = { ...(extraHeaders || {}) }
     if (token) headers.Authorization = `Bearer ${token}`
     if (json) headers['Content-Type'] = 'application/json'
     const response = await fetch(base + path, {
@@ -158,6 +158,151 @@ async function main() {
     }
   })
   check('合法四级阈值 200 + version 递增', validThresholds.status === 200 && validThresholds.body.version === 2)
+
+  // P0-B：设备 Token → 1 Hz 上报 → 连续 3 点告警 → 监测/趋势 → 幂等处理
+  const tokenResponse = await request('POST', `/api/v1/equipments/${eqId}/tokens`, {
+    token,
+    json: { name: 'smoke collector', ttlDays: 1 }
+  })
+  check(
+    'P0-B 创建设备 Token 201 + 明文只返回一次',
+    tokenResponse.status === 201 &&
+      String(tokenResponse.body.token).startsWith('pdm_dev_') &&
+      Boolean(tokenResponse.body.id) &&
+      Boolean(tokenResponse.body.expiresAt)
+  )
+  const deviceToken = tokenResponse.body.token
+
+  const deviceRead = await request('GET', '/api/v1/alarms', {
+    headers: { 'X-Device-Token': deviceToken }
+  })
+  check('P0-B 设备 Token 读告警列表 401/403（B-14）', [401, 403].includes(deviceRead.status))
+
+  const baseTs = Date.now() - 10_000
+  const pushPoint = async (seq, value, quality = 'GOOD') => {
+    const ts = new Date(baseTs + seq * 1000).toISOString()
+    return request('POST', '/api/v1/telemetry/points', {
+      headers: { 'X-Device-Token': deviceToken },
+      json: {
+        batchId: `smoke-b06-${seq}-${baseTs}`,
+        mode: 'REALTIME',
+        deviceId: eqId,
+        points: [{ pointId, ts, value, quality }]
+      }
+    })
+  }
+
+  const p1 = await pushPoint(1, 85)
+  const p2 = await pushPoint(2, 85)
+  check(
+    'P0-B 连续 2 点越限不生成告警（B-05）',
+    p1.status === 200 && p1.body.accepted === 1 && p2.status === 200 && p2.body.accepted === 1
+  )
+  const earlyAlarms = await request('GET', `/api/v1/alarms?deviceId=${eqId}&type=THRESHOLD`, { token })
+  check('P0-B 连续 2 点越限时告警列表仍为 0（B-05）', earlyAlarms.status === 200 && earlyAlarms.body.total === 0)
+
+  const p3 = await pushPoint(3, 85)
+  check('P0-B 第 3 点接收 accepted=1', p3.status === 200 && p3.body.accepted === 1)
+
+  const alarmList = await request('GET', `/api/v1/alarms?deviceId=${eqId}&type=THRESHOLD`, { token })
+  check(
+    'P0-B 连续 3 点生成 1 条 ALARM（B-06）',
+    alarmList.status === 200 &&
+      alarmList.body.total === 1 &&
+      alarmList.body.items[0].level === 'ALARM' &&
+      alarmList.body.items[0].occurrenceCount >= 3
+  )
+  const alarmId = alarmList.body.items[0]?.id
+
+  const changes = await request('GET', '/api/v1/alarms/changes?since=0', { token })
+  check(
+    'P0-B 增量推送含 ALARM 且 dedupKey 非空（B-08/B-10）',
+    changes.status === 200 &&
+      changes.body.items.some((item) => item.level === 'ALARM') &&
+      changes.body.items.every((item) => Boolean(item.dedupKey))
+  )
+
+  const overview = await request('GET', '/api/v1/monitor/overview', { token })
+  check(
+    'P0-B 首页概览含在线/告警/健康均值（B-13）',
+    overview.status === 200 &&
+      overview.body.deviceTotal >= 2 &&
+      overview.body.onlineCount >= 1 &&
+      overview.body.openAlarmCount >= 1 &&
+      typeof overview.body.healthAvg === 'number'
+  )
+
+  const monitorList = await request('GET', `/api/v1/monitor/devices?keyword=${eqCode}&page=1&size=20`, { token })
+  check(
+    'P0-B 在线监测设备含健康分/告警标识/最后更新时间（B-13）',
+    monitorList.status === 200 &&
+      monitorList.body.total === 1 &&
+      monitorList.body.items[0].healthScore === 90 &&
+      monitorList.body.items[0].alarmFlag === true &&
+      Boolean(monitorList.body.items[0].lastSeenAt)
+  )
+
+  const monitorDetail = await request('GET', `/api/v1/monitor/devices/${eqId}`, { token })
+  check(
+    'P0-B 设备监测详情测点在线且带最新值',
+    monitorDetail.status === 200 &&
+      monitorDetail.body.points.length === 1 &&
+      monitorDetail.body.points[0].online === true &&
+      monitorDetail.body.points[0].value === 85
+  )
+
+  const series = await request('GET', `/api/v1/equipments/${eqId}/series?point=${pointId}&range=1h`, { token })
+  check(
+    'P0-B 趋势返回降采样样本与均值/极值/计数（B-04）',
+    series.status === 200 &&
+      series.body.samples.length >= 1 &&
+      series.body.samples.reduce((sum, sample) => sum + sample.count, 0) >= 3 &&
+      typeof series.body.samples[0].min === 'number' &&
+      series.body.truncated === false,
+    JSON.stringify(series.body)
+  )
+
+  const badQuality = await request('POST', '/api/v1/telemetry/points', {
+    headers: { 'X-Device-Token': deviceToken },
+    json: {
+      batchId: `smoke-d01-${baseTs}`,
+      mode: 'REALTIME',
+      deviceId: eqId,
+      points: [{ pointId, ts: new Date(baseTs + 4000).toISOString(), value: 1, quality: 'BAD' }]
+    }
+  })
+  check(
+    'P0-B 坏质量位被拒绝并返回原因（D-01）',
+    badQuality.status === 200 &&
+      badQuality.body.rejected === 1 &&
+      badQuality.body.rejections[0].reason === 'BAD_QUALITY'
+  )
+
+  const handled = await request('POST', `/api/v1/alarms/${alarmId}/handle`, {
+    token,
+    json: { note: 'smoke 已处理' }
+  })
+  check(
+    'P0-B 处理告警 HANDLED + 回补健康度（B-09）',
+    handled.status === 200 &&
+      handled.body.status === 'HANDLED' &&
+      handled.body.scoreRestored === 10 &&
+      handled.body.healthScore === 100 &&
+      handled.body.idempotent === false
+  )
+  const handledAgain = await request('POST', `/api/v1/alarms/${alarmId}/handle`, {
+    token,
+    json: { note: 'smoke 重复处理' }
+  })
+  check(
+    'P0-B 重复处理幂等、不重复回补（B-09）',
+    handledAgain.status === 200 &&
+      handledAgain.body.idempotent === true &&
+      handledAgain.body.scoreRestored === 0
+  )
+
+  const quality = await request('GET', `/api/v1/telemetry/quality?deviceId=${eqId}&type=BAD_QUALITY`, { token })
+  check('P0-B 质量事件可查询（D-01）', quality.status === 200 && quality.body.total >= 1)
 
   const missing = new FormData()
   missing.append('file', new Blob(['mock'], { type: 'application/zip' }), 'missing-code.zip')

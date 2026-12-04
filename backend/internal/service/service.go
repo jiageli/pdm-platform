@@ -17,18 +17,52 @@ import (
 	"github.com/jiageli/pdm-platform/backend/internal/auth"
 	"github.com/jiageli/pdm-platform/backend/internal/config"
 	"github.com/jiageli/pdm-platform/backend/internal/model"
+	"github.com/jiageli/pdm-platform/backend/internal/observability"
 	"github.com/jiageli/pdm-platform/backend/internal/store"
+	"github.com/jiageli/pdm-platform/backend/internal/telemetry"
+	"github.com/jiageli/pdm-platform/backend/internal/timeseries"
 )
 
 type Service struct {
-	Store *store.Store
-	Cfg   *config.Config
-	Auth  *auth.Manager
-	Log   *slog.Logger
+	Store   *store.Store
+	Cfg     *config.Config
+	Auth    *auth.Manager
+	Log     *slog.Logger
+	TS      timeseries.TimeSeriesStore
+	Ingest  *telemetry.Ingestor
+	Metrics *observability.Metrics
 }
 
 func New(st *store.Store, cfg *config.Config, am *auth.Manager, log *slog.Logger) *Service {
-	return &Service{Store: st, Cfg: cfg, Auth: am, Log: log}
+	ts := timeseries.NewSQLTimeSeriesStore(st.DB, cfg.TSRetentionDays, cfg.TSRollupDays)
+	return &Service{
+		Store: st, Cfg: cfg, Auth: am, Log: log, TS: ts,
+		Ingest: telemetry.New(st.DB, ts, cfg, log),
+	}
+}
+
+func (s *Service) OfflineAfter() time.Duration {
+	d := s.Cfg.OfflineSeconds
+	if d <= 0 {
+		d = 60
+	}
+	return time.Duration(d) * time.Second
+}
+
+func (s *Service) AlarmMinPoints() int {
+	n := s.Cfg.AlarmMinPoints
+	if n < 3 {
+		n = 3
+	}
+	return n
+}
+
+func (s *Service) TelemetryRetentionDays() int {
+	d := s.Cfg.TSRetentionDays
+	if d <= 0 {
+		d = 90
+	}
+	return d
 }
 
 // Meta carries request-scoped values needed by audit rows and logs.

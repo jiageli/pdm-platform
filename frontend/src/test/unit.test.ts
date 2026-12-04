@@ -13,6 +13,13 @@ describe('router guard', () => {
     expect(match.params.id).toBe('42')
   })
 
+  it('P0-B 路由：在线监测、监测详情、告警中心', () => {
+    expect(matchRoute('/monitor').route?.name).toBe('monitor')
+    expect(matchRoute('/monitor/devices/42').route?.name).toBe('monitor-device')
+    expect(matchRoute('/monitor/devices/42').params.id).toBe('42')
+    expect(matchRoute('/alarms').route?.name).toBe('alarms')
+  })
+
   it('未登录访问受保护路由要求跳登录', () => {
     const match = matchRoute('/equipments')
     expect(evaluateAccess(match, false, () => true)).toBe('login')
@@ -96,6 +103,17 @@ describe('角色权限投影', () => {
       const permissions = permissionsForRole(role)
       expect(permissions).toContain('parameter:read')
       expect(permissions).not.toContain('parameter:write')
+    }
+  })
+
+  it('P0-B 告警处理与设备 Token 权限按角色投影', () => {
+    expect(permissionsForRole('DEVICE_MANAGER')).toContain('alarm:handle')
+    expect(permissionsForRole('DEVICE_MANAGER')).toContain('device_token:manage')
+    expect(permissionsForRole('MAINTAINER')).toContain('alarm:handle')
+    expect(permissionsForRole('MAINTAINER')).not.toContain('device_token:manage')
+    for (const role of ['OPERATOR', 'VIEWER'] as const) {
+      expect(permissionsForRole(role)).toContain('monitor:read')
+      expect(permissionsForRole(role)).not.toContain('alarm:handle')
     }
   })
 

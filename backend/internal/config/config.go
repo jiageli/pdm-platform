@@ -37,6 +37,19 @@ type Config struct {
 	LogLevel        string
 	MetricsEnabled  bool
 	TrustedProxies  []string
+
+	// P0-B telemetry / alarm / health / device-token knobs. Every value is
+	// environment driven and has a safe non-secret default.
+	TSRetentionDays    int
+	TSRollupDays       int
+	TSArchiveDir       string
+	OfflineSeconds     int
+	AlarmMinPoints     int
+	TelemetryMaxBatch  int
+	TelemetryMaxBytes  int64
+	TelemetryRateLimit int
+	DeviceTokenTTLDays int
+	JobsEnabled        bool
 }
 
 func Load() (*Config, error) {
@@ -61,6 +74,17 @@ func Load() (*Config, error) {
 		ShutdownTimeout: envDuration("PDM_SHUTDOWN_TIMEOUT", 15*time.Second),
 		LogLevel:        env("PDM_LOG_LEVEL", "info"),
 		MetricsEnabled:  envBool("PDM_METRICS_ENABLED", true),
+
+		TSRetentionDays:    envInt("PDM_TS_RETENTION_DAYS", 90),
+		TSRollupDays:       envInt("PDM_TS_ROLLUP_DAYS", 400),
+		TSArchiveDir:       env("PDM_TS_ARCHIVE_DIR", "./data/ts-archive"),
+		OfflineSeconds:     envInt("PDM_OFFLINE_SECONDS", 60),
+		AlarmMinPoints:     envInt("PDM_ALARM_MIN_POINTS", 3),
+		TelemetryMaxBatch:  envInt("PDM_TELEMETRY_MAX_BATCH", 1000),
+		TelemetryMaxBytes:  int64(envInt("PDM_TELEMETRY_MAX_BYTES", 2*1024*1024)),
+		TelemetryRateLimit: envInt("PDM_TELEMETRY_RATE_LIMIT", 200),
+		DeviceTokenTTLDays: envInt("PDM_DEVICE_TOKEN_TTL_DAYS", 90),
+		JobsEnabled:        envBool("PDM_JOBS_ENABLED", true),
 	}
 	if c.DBDriver == "" {
 		c.DBDriver = "sqlite"
@@ -154,6 +178,33 @@ func Load() (*Config, error) {
 	}
 	if c.LoginRateLimit <= 0 {
 		c.LoginRateLimit = 5
+	}
+	if c.TSRetentionDays < 1 || c.TSRetentionDays > 3650 {
+		return nil, fmt.Errorf("PDM_TS_RETENTION_DAYS must be between 1 and 3650")
+	}
+	if c.TSRollupDays < c.TSRetentionDays || c.TSRollupDays > 3650 {
+		return nil, fmt.Errorf("PDM_TS_ROLLUP_DAYS must be >= PDM_TS_RETENTION_DAYS and <= 3650")
+	}
+	if strings.TrimSpace(c.TSArchiveDir) == "" {
+		return nil, fmt.Errorf("PDM_TS_ARCHIVE_DIR must not be empty")
+	}
+	if c.OfflineSeconds < 10 || c.OfflineSeconds > 3600 {
+		return nil, fmt.Errorf("PDM_OFFLINE_SECONDS must be between 10 and 3600")
+	}
+	if c.AlarmMinPoints < 1 || c.AlarmMinPoints > 60 {
+		return nil, fmt.Errorf("PDM_ALARM_MIN_POINTS must be between 1 and 60")
+	}
+	if c.TelemetryMaxBatch < 1 || c.TelemetryMaxBatch > 10000 {
+		return nil, fmt.Errorf("PDM_TELEMETRY_MAX_BATCH must be between 1 and 10000")
+	}
+	if c.TelemetryMaxBytes < 1024 || c.TelemetryMaxBytes > 32*1024*1024 {
+		return nil, fmt.Errorf("PDM_TELEMETRY_MAX_BYTES must be between 1KiB and 32MiB")
+	}
+	if c.TelemetryRateLimit < 1 || c.TelemetryRateLimit > 100000 {
+		return nil, fmt.Errorf("PDM_TELEMETRY_RATE_LIMIT must be between 1 and 100000")
+	}
+	if c.DeviceTokenTTLDays < 1 || c.DeviceTokenTTLDays > 365 {
+		return nil, fmt.Errorf("PDM_DEVICE_TOKEN_TTL_DAYS must be between 1 and 365")
 	}
 	return c, nil
 }

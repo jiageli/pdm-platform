@@ -15,12 +15,13 @@ import (
 	"github.com/jiageli/pdm-platform/backend/internal/api"
 	"github.com/jiageli/pdm-platform/backend/internal/auth"
 	"github.com/jiageli/pdm-platform/backend/internal/config"
+	"github.com/jiageli/pdm-platform/backend/internal/jobs"
 	"github.com/jiageli/pdm-platform/backend/internal/observability"
 	"github.com/jiageli/pdm-platform/backend/internal/service"
 	"github.com/jiageli/pdm-platform/backend/internal/store"
 )
 
-const version = "0.1.0-p0a"
+const version = "0.2.0-p0b"
 
 func main() {
 	migrateOnly := flag.Bool("migrate", false, "apply migrations and seed data, then exit")
@@ -33,7 +34,7 @@ func main() {
 	}
 	log := observability.NewLogger(cfg.LogLevel)
 	klog.SetLogger(observability.NewKratosLogger(log))
-	log.Info("pdm-backend starting", "version", version, "phase", "P0-A", "env", cfg.Env, "addr", cfg.Addr, "dbDriver", cfg.DBDriver, "redisMode", cfg.RedisMode)
+	log.Info("pdm-backend starting", "version", version, "phase", "P0-B", "env", cfg.Env, "addr", cfg.Addr, "dbDriver", cfg.DBDriver, "redisMode", cfg.RedisMode)
 
 	st, err := store.Open(cfg, log)
 	if err != nil {
@@ -62,8 +63,13 @@ func main() {
 	svc := service.New(st, cfg, am, log)
 
 	go purgeLoop(ctx, svc, log)
+	if cfg.JobsEnabled {
+		jobs.New(svc.Ingest, cfg, log).Start(ctx)
+	}
 
 	metrics := observability.NewMetrics(version)
+	svc.Metrics = metrics
+	svc.Ingest.Metrics = metrics
 	apiServer := api.New(svc, cfg, log, metrics)
 	srv := khttp.NewServer(
 		khttp.Address(cfg.Addr),

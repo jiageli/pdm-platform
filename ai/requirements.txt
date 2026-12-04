@@ -1,4 +1,8 @@
-# P0-A AI 运行时依赖：仅 health，无模型/检索客户端
-# 测试使用标准库 unittest，不需要 pytest/httpx；PDM_LLM_* 全部为空也可启动。
+# PDM AI runtime: FastAPI HTTP surface, httpx LLM/embedding client,
+# pydantic request/response contracts.  pytest is the self-test runner.
+# No training/annotation framework is used; models are integration-only.
 fastapi==0.115.6
 uvicorn[standard]==0.34.0
+httpx==0.28.1
+pydantic==2.10.4
+pytest==8.3.4

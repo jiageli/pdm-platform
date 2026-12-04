@@ -1,0 +1,411 @@
+"""LLM integration: Qwen primary, DeepSeek backup, retry and circuit breaker.
+
+Only integration code lives here; no training or fine-tuning.  Configuration
+comes exclusively from environment variables (see ``config.Settings``).  A
+provider is used only when its base URL, API key and model are all present.
+
+Failure policy:
+  * per-call timeout 10 s (configurable);
+  * 2 retries (3 attempts total) for timeout/429/5xx/network errors;
+  * circuit opens after 3 consecutive provider failures for 60 s;
+  * if both providers fail, the caller receives a structured failure and the
+    service degrades to deterministic rule advice marked ``AI 生成失败``.
+
+Secrets never appear in returned error messages, logs or repr output.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable, Mapping, Sequence
+
+import httpx
+
+from .config import Settings
+
+RETRYABLE_STATUS = {408, 425, 429, 500, 502, 503, 504}
+
+
+@dataclass(frozen=True)
+class ProviderConfig:
+    name: str
+    base_url: str = field(default="", repr=False)
+    api_key: str = field(default="", repr=False)
+    model: str = field(default="", repr=False)
+    timeout_seconds: float = 10.0
+    max_retries: int = 2
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.base_url and self.api_key and self.model)
+
+    def chat_url(self) -> str:
+        base = self.base_url.rstrip("/")
+        if base.endswith("/chat/completions"):
+            return base
+        if base.endswith("/v1"):
+            return f"{base}/chat/completions"
+        return f"{base}/v1/chat/completions"
+
+
+@dataclass
+class LLMResult:
+    ok: bool
+    text: str = ""
+    data: dict[str, Any] | None = None
+    provider: str = ""
+    model: str = ""
+    attempts: int = 0
+    error_code: str = ""
+    error_message: str = ""
+    latency_ms: int = 0
+    attempted_providers: list[str] = field(default_factory=list)
+
+
+class CircuitBreaker:
+    """Consecutive-failure circuit breaker with half-open probe."""
+
+    def __init__(
+        self,
+        failures: int = 3,
+        cooldown_seconds: float = 60.0,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        self.threshold = max(1, int(failures))
+        self.cooldown_seconds = max(0.1, float(cooldown_seconds))
+        self._clock = clock or time.monotonic
+        self.failures = 0
+        self.opened_at: float | None = None
+
+    def state(self) -> str:
+        if self.opened_at is None or self.failures < self.threshold:
+            return "CLOSED"
+        if self._clock() - self.opened_at >= self.cooldown_seconds:
+            return "HALF_OPEN"
+        return "OPEN"
+
+    def allow(self) -> bool:
+        return self.state() != "OPEN"
+
+    def record_success(self) -> None:
+        self.failures = 0
+        self.opened_at = None
+
+    def record_failure(self) -> None:
+        if self.state() == "HALF_OPEN":
+            self.failures = self.threshold
+            self.opened_at = self._clock()
+            return
+        self.failures += 1
+        if self.failures >= self.threshold:
+            self.opened_at = self._clock()
+
+    def snapshot(self) -> dict[str, Any]:
+        state = self.state()
+        return {
+            "state": state,
+            "failures": self.failures,
+            "openedAt": self.opened_at,
+            "cooldownSeconds": self.cooldown_seconds,
+        }
+
+
+def _content_from_payload(payload: Mapping[str, Any]) -> str:
+    choices = payload.get("choices")
+    if isinstance(choices, list) and choices:
+        first = choices[0] if isinstance(choices[0], Mapping) else {}
+        message = first.get("message") if isinstance(first, Mapping) else None
+        if isinstance(message, Mapping):
+            content = message.get("content")
+            if isinstance(content, str):
+                return content
+            if isinstance(content, list):
+                parts = [
+                    str(part.get("text") or "")
+                    for part in content
+                    if isinstance(part, Mapping)
+                ]
+                return "".join(parts)
+        text = first.get("text") if isinstance(first, Mapping) else None
+        if isinstance(text, str):
+            return text
+    output = payload.get("output")
+    if isinstance(output, Mapping) and isinstance(output.get("text"), str):
+        return output["text"]
+    if isinstance(payload.get("response"), str):
+        return payload["response"]
+    return ""
+
+
+def parse_json_text(text: str) -> dict[str, Any] | None:
+    """Parse JSON, tolerating markdown fences and leading prose."""
+    value = str(text or "").strip()
+    if not value:
+        return None
+    if value.startswith("```"):
+        lines = value.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        value = "\n".join(lines).strip()
+    try:
+        parsed = json.loads(value)
+        return parsed if isinstance(parsed, dict) else None
+    except (json.JSONDecodeError, TypeError, ValueError):
+        pass
+    start = value.find("{")
+    end = value.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        parsed = json.loads(value[start : end + 1])
+        return parsed if isinstance(parsed, dict) else None
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return None
+
+
+class LLMRouter:
+    """Ordered provider router with failover, retry and circuit breaking."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        transport: httpx.AsyncBaseTransport | None = None,
+        clock: Callable[[], float] | None = None,
+        sleep: Callable[[float], Awaitable[None]] | None = None,
+    ) -> None:
+        self.settings = settings
+        self._transport = transport
+        self._clock = clock or time.monotonic
+        self._sleep = sleep or asyncio.sleep
+        self.providers = [
+            ProviderConfig(
+                name="qwen",
+                base_url=settings.llm_base_url,
+                api_key=settings.llm_api_key,
+                model=settings.llm_model,
+                timeout_seconds=settings.llm_timeout_seconds,
+                max_retries=settings.llm_max_retries,
+            )
+        ]
+        if settings.backup_configured:
+            self.providers.append(
+                ProviderConfig(
+                    name="deepseek",
+                    base_url=settings.llm_backup_base_url,
+                    api_key=settings.llm_backup_api_key,
+                    model=settings.llm_backup_model,
+                    timeout_seconds=settings.llm_timeout_seconds,
+                    max_retries=settings.llm_max_retries,
+                )
+            )
+        self.breakers = {
+            provider.name: CircuitBreaker(
+                failures=settings.llm_circuit_failures,
+                cooldown_seconds=settings.llm_circuit_cooldown_seconds,
+                clock=self._clock,
+            )
+            for provider in self.providers
+        }
+
+    @property
+    def configured_providers(self) -> list[ProviderConfig]:
+        return [provider for provider in self.providers if provider.configured]
+
+    def snapshot(self) -> dict[str, Any]:
+        """Non-secret routing status for diagnostics endpoints."""
+        return {
+            "providers": [
+                {
+                    "name": provider.name,
+                    "configured": provider.configured,
+                    "timeoutSeconds": provider.timeout_seconds,
+                    "maxRetries": provider.max_retries,
+                    "circuit": self.breakers[provider.name].snapshot(),
+                }
+                for provider in self.providers
+            ]
+        }
+
+    async def _call_once(
+        self,
+        provider: ProviderConfig,
+        messages: Sequence[Mapping[str, str]],
+        temperature: float,
+        max_tokens: int,
+        json_mode: bool,
+    ) -> tuple[bool, str, str, int]:
+        payload: dict[str, Any] = {
+            "model": provider.model,
+            "messages": list(messages),
+            "temperature": float(temperature),
+            "max_tokens": int(max_tokens),
+        }
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
+        started = self._clock()
+        try:
+            async with httpx.AsyncClient(
+                timeout=provider.timeout_seconds,
+                transport=self._transport,
+            ) as client:
+                response = await client.post(
+                    provider.chat_url(),
+                    headers={
+                        "Authorization": f"Bearer {provider.api_key}",
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                    },
+                    json=payload,
+                )
+            latency = int((self._clock() - started) * 1000)
+            if response.status_code < 200 or response.status_code >= 300:
+                code = f"HTTP_{response.status_code}"
+                return False, "", code, latency
+            parsed = response.json()
+            text = _content_from_payload(parsed)
+            if not text.strip():
+                return False, "", "EMPTY_RESPONSE", latency
+            return True, text, "", latency
+        except httpx.TimeoutException:
+            return (
+                False,
+                "",
+                "TIMEOUT",
+                int((self._clock() - started) * 1000),
+            )
+        except httpx.RequestError:
+            return (
+                False,
+                "",
+                "NETWORK_ERROR",
+                int((self._clock() - started) * 1000),
+            )
+        except (ValueError, TypeError):
+            return (
+                False,
+                "",
+                "INVALID_RESPONSE",
+                int((self._clock() - started) * 1000),
+            )
+        except Exception:  # noqa: BLE001 - never surface provider internals
+            return (
+                False,
+                "",
+                "PROVIDER_ERROR",
+                int((self._clock() - started) * 1000),
+            )
+
+    async def chat(
+        self,
+        messages: Sequence[Mapping[str, str]],
+        temperature: float = 0.2,
+        max_tokens: int = 900,
+        json_mode: bool = False,
+    ) -> LLMResult:
+        configured = self.configured_providers
+        if not configured:
+            return LLMResult(
+                ok=False,
+                error_code="NOT_CONFIGURED",
+                error_message="LLM is not configured",
+            )
+
+        attempted_providers: list[str] = []
+        last_code = ""
+        for provider in configured:
+            breaker = self.breakers[provider.name]
+            if not breaker.allow():
+                attempted_providers.append(provider.name)
+                last_code = "CIRCUIT_OPEN"
+                continue
+            attempted_providers.append(provider.name)
+            total_attempts = 1 + max(0, int(provider.max_retries))
+            final_code = ""
+            for attempt in range(total_attempts):
+                ok, text, error_code, latency = await self._call_once(
+                    provider, messages, temperature, max_tokens, json_mode
+                )
+                if ok:
+                    breaker.record_success()
+                    return LLMResult(
+                        ok=True,
+                        text=text,
+                        provider=provider.name,
+                        model=provider.model,
+                        attempts=attempt + 1,
+                        latency_ms=latency,
+                        attempted_providers=attempted_providers,
+                    )
+                final_code = error_code
+                retryable = error_code in {
+                    "TIMEOUT",
+                    "NETWORK_ERROR",
+                    "EMPTY_RESPONSE",
+                    "INVALID_RESPONSE",
+                    "PROVIDER_ERROR",
+                } or (
+                    error_code.startswith("HTTP_")
+                    and int(error_code.split("_", 1)[1]) in RETRYABLE_STATUS
+                )
+                if not retryable or attempt == total_attempts - 1:
+                    break
+                await self._sleep(min(0.05 * (2**attempt), 0.2))
+            breaker.record_failure()
+            last_code = final_code or "PROVIDER_ERROR"
+
+        return LLMResult(
+            ok=False,
+            error_code=last_code or "AI_GENERATION_FAILED",
+            error_message="LLM providers exhausted",
+            attempted_providers=attempted_providers,
+        )
+
+    async def generate_json(
+        self,
+        messages: Sequence[Mapping[str, str]],
+        temperature: float = 0.2,
+        max_tokens: int = 900,
+    ) -> LLMResult:
+        result = await self.chat(
+            messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            json_mode=True,
+        )
+        if not result.ok:
+            return result
+        parsed = parse_json_text(result.text)
+        if parsed is None:
+            return LLMResult(
+                ok=False,
+                provider=result.provider,
+                model=result.model,
+                attempts=result.attempts,
+                error_code="INVALID_JSON",
+                error_message="model output is not valid JSON",
+                latency_ms=result.latency_ms,
+                attempted_providers=result.attempted_providers,
+            )
+        return LLMResult(
+            ok=True,
+            text=result.text,
+            data=parsed,
+            provider=result.provider,
+            model=result.model,
+            attempts=result.attempts,
+            latency_ms=result.latency_ms,
+            attempted_providers=result.attempted_providers,
+        )
+
+    # Alias useful for callers that prefer explicit naming.
+    async def diagnose(self, messages: Sequence[Mapping[str, str]]) -> LLMResult:
+        return await self.generate_json(messages)
+
+    async def aclose(self) -> None:
+        """Kept for lifespan symmetry; clients are per-request."""
+        return None

@@ -67,6 +67,12 @@ func (s *Store) migrateSQLite() error {
 		&model.OrgNode{}, &model.OrgClosure{}, &model.User{}, &model.Role{}, &model.UserRole{},
 		&model.Equipment{}, &model.Parameter{}, &model.ParameterModel{}, &model.Sensor{}, &model.SensorParam{},
 		&model.Point{}, &model.Threshold{}, &model.ImportBatch{}, &model.AuditLog{}, &model.SchemaMigration{},
+		// P0-B persistence (MySQL gets the authoritative partitioned DDL from
+		// migrations/000010..000013; SQLite is the local/test fallback).
+		&model.TelemetryRaw{}, &model.TelemetryLatest{}, &model.TelemetryIngestBatch{},
+		&model.TelemetryRollup1m{}, &model.Alarm{}, &model.AlarmChange{}, &model.HealthScore{},
+		&model.HealthDeduction{}, &model.HealthRule{}, &model.QualityEvent{},
+		&model.CollectorHeartbeat{}, &model.DeviceCredential{},
 	)
 	if err != nil {
 		return fmt.Errorf("sqlite auto migrate: %w", err)
@@ -78,6 +84,13 @@ func (s *Store) migrateSQLite() error {
 		`CREATE UNIQUE INDEX IF NOT EXISTS uk_points_active_sensor ON points(sensor_id) WHERE deleted_at IS NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_equipments_org_deleted ON equipments(org_id, deleted_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_audits_target ON audit_logs(target_type, target_id, created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_raw_point_ts ON telemetry_raw(point_id, ts)`,
+		`CREATE INDEX IF NOT EXISTS idx_raw_batch ON telemetry_raw(batch_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_raw_ts ON telemetry_raw(ts)`,
+		`CREATE INDEX IF NOT EXISTS idx_latest_seen ON telemetry_latest(last_seen_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_alarms_eq_status ON alarms(equipment_id, status, level, last_ts)`,
+		`CREATE INDEX IF NOT EXISTS idx_quality_eq_type_ts ON quality_events(equipment_id, type, ts)`,
+		`CREATE INDEX IF NOT EXISTS idx_device_credentials_eq ON device_credentials(equipment_id)`,
 		// Backfill 000009 ownership for an existing SQLite dev database. MySQL
 		// gets the equivalent UPDATE in migrations/000009_sensor_org.sql.
 		`UPDATE sensors SET org_id = (SELECT org_id FROM equipments WHERE equipments.id = sensors.equipment_id)

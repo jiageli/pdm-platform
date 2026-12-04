@@ -12,8 +12,11 @@
   } from './router'
   import { auth, clearSession, hasPermissionFrom, loadSession, logoutUser } from './stores/auth'
   import { notify } from './stores/notifications'
+  import Alarms from './views/Alarms.svelte'
   import Audits from './views/Audits.svelte'
   import Dashboard from './views/Dashboard.svelte'
+  import Monitor from './views/Monitor.svelte'
+  import MonitorDevice from './views/MonitorDevice.svelte'
   import EquipmentDetail from './views/EquipmentDetail.svelte'
   import EquipmentForm from './views/EquipmentForm.svelte'
   import EquipmentList from './views/EquipmentList.svelte'
@@ -38,6 +41,9 @@
   const routeTitles: Record<string, string> = {
     login: '登录',
     dashboard: '运行总览',
+    monitor: '在线监测',
+    'monitor-device': '设备监测详情',
+    alarms: '告警中心',
     'equipment-list': '设备台账',
     'equipment-new': '新增设备',
     'equipment-import': '设备批量导入',
@@ -116,6 +122,12 @@
       <NotFound />
     {:else if match.route?.name === 'dashboard'}
       <Dashboard />
+    {:else if match.route?.name === 'monitor'}
+      <Monitor />
+    {:else if match.route?.name === 'monitor-device'}
+      <MonitorDevice id={match.params.id} />
+    {:else if match.route?.name === 'alarms'}
+      <Alarms />
     {:else if match.route?.name === 'equipment-list'}
       <EquipmentList />
     {:else if match.route?.name === 'equipment-new'}

@@ -15,7 +15,7 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /app --shell /usr/sbin/nologin pdm \
-    && mkdir -p /app/data/imports && chown -R pdm:pdm /app
+    && mkdir -p /app/data/imports /app/data/ts-archive && chown -R pdm:pdm /app
 WORKDIR /app
 COPY --from=build /out/pdm-server /app/pdm-server
 USER pdm
