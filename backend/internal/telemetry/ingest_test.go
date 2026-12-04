@@ -209,3 +209,129 @@ func TestIngest500Points1Hz10Min(t *testing.T) {
 		t.Fatalf("p95 batch latency %s exceeds 1s", p95)
 	}
 }
+
+// TestRejectIndexUsesOriginalRequestIndex covers P1-2: a rejected point before
+// a duplicate must not shift the duplicate's reported request index.
+func TestRejectIndexUsesOriginalRequestIndex(t *testing.T) {
+	f := newFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	v := 10.0
+	first := model.TelemetryBatchRequest{
+		BatchID: "idx-batch-0001", Mode: model.TelemetryModeRealtime, DeviceID: f.eqID.String(),
+		Points: []model.TelemetryPointIn{{PointID: f.ptID.String(), TS: tsAt(now), Value: &v}},
+	}
+	if _, aerr := f.ing.Ingest(context.Background(), first, "req-index-1"); aerr != nil {
+		t.Fatal(aerr)
+	}
+	v2 := 80.0
+	second := model.TelemetryBatchRequest{
+		BatchID: "idx-batch-0002", Mode: model.TelemetryModeRealtime, DeviceID: f.eqID.String(),
+		Points: []model.TelemetryPointIn{
+			{PointID: "999999", TS: tsAt(now), Value: &v2},                         // original index 0: unknown point
+			{PointID: f.ptID.String(), TS: tsAt(now), Value: &v2},                  // original index 1: duplicate
+			{PointID: f.ptID.String(), TS: tsAt(now.Add(time.Second)), Value: &v2}, // original index 2: accepted
+		},
+	}
+	res, aerr := f.ing.Ingest(context.Background(), second, "req-index-2")
+	if aerr != nil {
+		t.Fatal(aerr)
+	}
+	if res.Accepted != 1 || res.Duplicates != 1 || res.Rejected != 2 {
+		t.Fatalf("result accepted=%d duplicates=%d rejected=%d (%+v)", res.Accepted, res.Duplicates, res.Rejected, res.Rejections)
+	}
+	byIndex := map[int]string{}
+	for _, r := range res.Rejections {
+		byIndex[r.Index] = r.Reason
+	}
+	if byIndex[0] != model.RejectUnknownPoint || byIndex[1] != model.RejectDuplicate {
+		t.Fatalf("rejection indices=%v want {0:UNKNOWN_POINT,1:DUPLICATE}", byIndex)
+	}
+}
+
+// TestIngestTransactionRollbackAndRetry covers P1-1: if the idempotency
+// record write fails, the raw/latest writes must roll back; a retry with the
+// same batchId then produces the normal first result (no half batch).
+func TestIngestTransactionRollbackAndRetry(t *testing.T) {
+	f := newFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := f.db.Exec(`CREATE TRIGGER fail_ingest_batch BEFORE INSERT ON telemetry_ingest_batches
+		WHEN NEW.batch_id = 'tx-fail-0001' BEGIN SELECT RAISE(ABORT, 'injected batch record failure'); END`).Error; err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	pts := make([]model.TelemetryPointIn, 0, 250)
+	for i := 0; i < 250; i++ {
+		v := float64(i % 100)
+		pts = append(pts, model.TelemetryPointIn{PointID: f.ptID.String(), TS: tsAt(now.Add(time.Duration(i) * time.Second)), Value: &v})
+	}
+	req := model.TelemetryBatchRequest{BatchID: "tx-fail-0001", Mode: model.TelemetryModeRealtime, DeviceID: f.eqID.String(), Points: pts}
+	if _, aerr := f.ing.Ingest(context.Background(), req, "req-tx-fail"); aerr == nil {
+		t.Fatal("expected injected failure to surface as an AppError")
+	}
+	var raw, latest int64
+	_ = f.db.Model(&model.TelemetryRaw{}).Count(&raw).Error
+	_ = f.db.Model(&model.TelemetryLatest{}).Count(&latest).Error
+	if raw != 0 || latest != 0 {
+		t.Fatalf("half batch after rollback: raw=%d latest=%d", raw, latest)
+	}
+	if err := f.db.Exec(`DROP TRIGGER fail_ingest_batch`).Error; err != nil {
+		t.Fatal(err)
+	}
+	res, aerr := f.ing.Ingest(context.Background(), req, "req-tx-retry")
+	if aerr != nil {
+		t.Fatal(aerr)
+	}
+	if res.Accepted != 250 || res.Idempotent {
+		t.Fatalf("retry accepted=%d rejected=%d dup=%d ooo=%d idempotent=%v reasons=%+v want 250/false", res.Accepted, res.Rejected, res.Duplicates, res.OutOfOrder, res.Idempotent, res.Rejections)
+	}
+	_ = f.db.Model(&model.TelemetryRaw{}).Count(&raw).Error
+	if raw != 250 {
+		t.Fatalf("retry raw=%d want 250", raw)
+	}
+	// A second replay returns the first result byte-for-byte (counts only).
+	replay, aerr := f.ing.Ingest(context.Background(), req, "req-tx-replay")
+	if aerr != nil {
+		t.Fatal(aerr)
+	}
+	if !replay.Idempotent || replay.Accepted != res.Accepted || replay.Rejected != res.Rejected {
+		t.Fatalf("replay=%+v first=%+v", replay, res)
+	}
+}
+
+// TestRollupDaySQLite exercises the SQLite INSERT ... SELECT branch used by
+// local development. Production uses the MySQL branch covered by R-02.
+func TestRollupDaySQLite(t *testing.T) {
+	f := newFixture(t)
+	base := time.Now().UTC().Truncate(time.Minute)
+	rows := make([]model.TelemetryRaw, 0, 120)
+	for m := 0; m < 2; m++ {
+		for s := 0; s < 60; s++ {
+			v := float64(s)
+			rows = append(rows, model.TelemetryRaw{
+				EquipmentID: f.eqID, PointID: f.ptID, TS: base.Add(time.Duration(m)*time.Minute + time.Duration(s)*time.Second),
+				Value: v, Quality: model.TelemetryQualityGood, QualityFlag: model.QualityFlagOK,
+				Mode: model.TelemetryModeRealtime, BatchID: "rollup-sqlite", CreatedAt: base,
+			})
+		}
+	}
+	if err := f.db.CreateInBatches(rows, 50).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ing.RollupDay(context.Background(), base); err != nil {
+		t.Fatalf("rollup: %v", err)
+	}
+	var want, got int64
+	if err := f.db.Model(&model.TelemetryRaw{}).Where("batch_id = ?", "rollup-sqlite").Count(&want).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Model(&model.TelemetryRollup1m{}).Select("COALESCE(SUM(count),0)").Scan(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("rollup sum(count)=%d want %d", got, want)
+	}
+	var n int64
+	_ = f.db.Model(&model.TelemetryRollup1m{}).Count(&n).Error
+	if n != 2 {
+		t.Fatalf("rollup buckets=%d want 2", n)
+	}
+}

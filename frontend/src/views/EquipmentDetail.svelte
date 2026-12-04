@@ -25,6 +25,7 @@
   import PageHeader from '../components/PageHeader.svelte'
   import TrendChart from '../components/TrendChart.svelte'
   import { navigate } from '../router'
+  import { seriesMaxPoints } from '../utils/series'
   import { can } from '../stores/auth'
   import { notify } from '../stores/notifications'
   import {
@@ -112,7 +113,7 @@
     try {
       const [thresholdSet, nextSeries] = await Promise.all([
         getThresholds(selectedPointId),
-        getSeries(id, { point: selectedPointId, range })
+        getSeries(id, { point: selectedPointId, range, maxPoints: seriesMaxPoints(range) })
       ])
       thresholds = thresholdSet.levels || []
       series = nextSeries
@@ -407,7 +408,7 @@
         <header class="card-header">
           <div>
             <div class="card-title">趋势与阈值线</div>
-            <div class="card-subtle">1 h → 10 s、24 h → 1 min、7 d → 5 min 降采样；最多 1200 点</div>
+            <div class="card-subtle">1 h → 10 s、24 h → 1 min、7 d → 5 min 降采样；按范围请求最新 1200/1500/2100 桶</div>
           </div>
           <div class="tabs" style="margin:0;border-bottom:none">
             {#each ['1h', '24h', '7d'] as item (item)}
@@ -447,8 +448,9 @@
               <button type="button" class="btn btn-sm" onclick={() => loadPointTrend()} disabled={seriesLoading}>
                 {seriesLoading ? '加载中…' : '刷新趋势'}
               </button>
-              {#if series?.truncated}<span class="badge badge-amber">已截断至 1200 点</span>{/if}
-              {#if series}<span class="field-hint">{series.interval} 桶 · {series.samples.length} 点</span>{/if}
+              {#if series}<span class="badge badge-gray" data-testid="trend-sample-count">{series.samples.length} 点</span>{/if}
+              {#if series}<span class="field-hint">{series.interval} 桶</span>{/if}
+              {#if series?.truncated}<span class="badge badge-amber" data-testid="trend-truncated">已截断：仅保留最新 {series.samples.length} 点</span>{/if}
             </div>
             {#if seriesError}
               <ErrorState error={seriesError} title="趋势加载失败" onretry={() => loadPointTrend()} />

@@ -44,8 +44,15 @@ GOFLAGS=-buildvcs=false go vet ./...
 GOFLAGS=-buildvcs=false go test ./... -count=1
 ```
 
-Integration tests use a temporary SQLite database and the real HTTP router; they
-cover A-04..A-16 except the Docker/Compose health case.
+Unit/API tests use a temporary SQLite database and the real HTTP router. The P0-1/
+P0-2 regressions require a real MySQL 8 and never fall back to SQLite:
+
+```bash
+PDM_MYSQL_TEST_DSN='pdm:<pw>@tcp(127.0.0.1:3306)/pdm_it?parseTime=true&charset=utf8mb4&loc=UTC' \
+GOFLAGS=-buildvcs=false go test -tags=integration ./internal/telemetry \
+  -run 'TestMySQLLatestRefresh|TestMySQL90sNotOffline|TestRollup500Points24hMySQL|TestArchiveRetentionBatchMySQL' \
+  -count=1 -v -timeout 45m
+```
 
 P0-B coverage adds `internal/api/p0b_test.go` (B-01/B-02/B-03/B-05..B-10/B-13/B-14,
 D-01..D-03/D-05), `internal/telemetry/ingest_test.go` (B-04/B-12),
@@ -55,15 +62,15 @@ D-01..D-03/D-05), `internal/telemetry/ingest_test.go` (B-04/B-12),
 
 ## P0-B HTTP acceptance through the public edge
 
-Start the stack (or the SQLite dev server plus a reverse proxy on `:30030`), then:
+Start the stack (MySQL 8 + Redis 7 + backend + nginx on `:30030`), then:
 
 ```bash
 BASE=http://127.0.0.1:30030 \
 PDM_SEED_PASSWORD='<local-strong-password>' \
-PDM_ACCEPT_SQLITE=/path/to/pdm.db \
 bash scripts/acceptance-p0b.sh
 ```
 
-The script never prints or stores a credential; it writes JSON evidence to
-`backend/artifacts/p0b/` (ignored by git). Go-only cases are run with the commands
-listed in the task acceptance matrix.
+The script only uses public HTTP responses (no SQLite/MySQL direct reads), never
+prints or stores a credential, and writes JSON evidence to `backend/artifacts/p0b/`
+(ignored by git). Go-only cases are run with the commands listed in the task
+acceptance matrix.

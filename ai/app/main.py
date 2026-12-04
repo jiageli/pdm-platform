@@ -1,8 +1,11 @@
 """PDM AI service entrypoint.
 
 ``GET /health`` keeps the exact P0-A contract (four fields, no capabilities or
-secrets).  AI-02/AI-03 routes are additive and P0-B does not invoke them from
-the backend; they are ready for P1 integration.
+secrets).  P0-B ships **only** that endpoint: the AI-02/AI-03 ``/v1`` routes
+are P1 work and stay unmounted unless ``PDM_AI_ENABLE_V1=true`` **and** a
+non-empty ``PDM_AI_API_TOKEN`` are provided.  When enabled, every ``/v1``
+request requires ``Authorization: Bearer <token>`` and a bounded body size;
+enabling the flag without a token fails closed at startup.
 
 FastAPI, pydantic and httpx are imported lazily inside :func:`create_app`, so
 importing this module or running the stdlib-only test subset never requires
@@ -12,6 +15,7 @@ module-level ``__getattr__``.
 
 from __future__ import annotations
 
+import hmac
 import logging
 from typing import Any
 
@@ -19,6 +23,35 @@ from .config import Settings
 
 #: Fields guaranteed by the P0-A health contract.
 HEALTH_FIELDS = ("status", "service", "phase", "model_configured")
+
+#: Route roots that belong to the opt-in P1 surface.  P0-B never mounts them,
+#: so these paths answer 404 by default.
+V1_PATH_PREFIXES = ("/v1", "/api/v1/ai", "/ai", "/diagnose", "/qa")
+
+
+def is_v1_path(path: str) -> bool:
+    """Return True when *path* belongs to the opt-in AI-02/AI-03 surface."""
+    for prefix in V1_PATH_PREFIXES:
+        if path == prefix or path.startswith(prefix + "/"):
+            return True
+    return False
+
+
+def bearer_token(authorization: str) -> str:
+    """Extract a bearer token without trusting case or whitespace."""
+    scheme, _, token = (authorization or "").strip().partition(" ")
+    if scheme.lower() != "bearer":
+        return ""
+    return token.strip()
+
+
+def token_matches(presented: str, expected: str) -> bool:
+    """Constant-time comparison; an empty expected token never matches."""
+    if not presented or not expected:
+        return False
+    return hmac.compare_digest(
+        presented.encode("utf-8"), expected.encode("utf-8")
+    )
 
 
 def health_payload(settings: Settings | None = None) -> dict[str, Any]:
@@ -43,6 +76,12 @@ def create_app(settings: Settings | None = None) -> Any:
     from .router import AIService, build_router
 
     resolved = settings or Settings.from_env()
+    if resolved.enable_v1 and not resolved.api_token:
+        # Fail closed: never expose the unauthenticated P1 routes by
+        # accidentally setting only the enable flag.
+        raise RuntimeError(
+            "PDM_AI_ENABLE_V1 requires a non-empty PDM_AI_API_TOKEN"
+        )
     logging.basicConfig(
         level=getattr(logging, resolved.log_level, logging.INFO),
         format="%(message)s",
@@ -58,14 +97,15 @@ def create_app(settings: Settings | None = None) -> Any:
         title="PDM AI Service",
         version="0.2.0",
         description=(
-            "P0-A /health plus P1-ready AI-02 diagnosis and AI-03 knowledge QA. "
-            "P0-B does not call these routes."
+            "P0-B surface: GET /health only. P1 AI-02/AI-03 routes are opt-in "
+            "via PDM_AI_ENABLE_V1 and protected by a bearer token."
         ),
         lifespan=lifespan,
     )
     app.state.settings = resolved
     app.state.ai_service = service
-    app.include_router(build_router(service))
+    if resolved.enable_v1:
+        app.include_router(build_router(service))
 
     @app.middleware("http")
     async def request_context(request: Request, call_next: Any) -> Any:
@@ -77,6 +117,57 @@ def create_app(settings: Settings | None = None) -> Any:
             request_id = uuid.uuid4().hex
         request.state.request_id = request_id
         started = time.perf_counter()
+
+        def finish(response: Any) -> Any:
+            current_id = (
+                getattr(request.state, "request_id", request_id) or request_id
+            )
+            response.headers["X-Request-ID"] = current_id
+            service.guard.log(
+                service._logger,
+                "ai_request",
+                requestId=current_id,
+                method=request.method,
+                path=request.url.path,
+                status=response.status_code,
+                durationMs=int((time.perf_counter() - started) * 1000),
+            )
+            return response
+
+        if resolved.enable_v1 and is_v1_path(request.url.path):
+            length = request.headers.get("content-length")
+            if length is not None:
+                try:
+                    declared = int(length)
+                except ValueError:
+                    declared = resolved.max_body_bytes + 1
+                if declared > resolved.max_body_bytes:
+                    return finish(
+                        JSONResponse(
+                            status_code=413,
+                            content={
+                                "code": "PAYLOAD_TOO_LARGE",
+                                "message": "请求体超过上限",
+                                "requestId": request_id,
+                            },
+                        )
+                    )
+            presented = bearer_token(
+                request.headers.get("authorization", "")
+            )
+            if not token_matches(presented, resolved.api_token):
+                return finish(
+                    JSONResponse(
+                        status_code=401,
+                        headers={"WWW-Authenticate": "Bearer"},
+                        content={
+                            "code": "UNAUTHORIZED",
+                            "message": "缺少或无效的 AI 访问令牌",
+                            "requestId": request_id,
+                        },
+                    )
+                )
+
         try:
             response = await call_next(request)
         except Exception:
@@ -92,18 +183,7 @@ def create_app(settings: Settings | None = None) -> Any:
             raise
         # The endpoint may adopt a body-level requestId; keep header, log and
         # response body consistent.
-        request_id = getattr(request.state, "request_id", request_id) or request_id
-        response.headers["X-Request-ID"] = request_id
-        service.guard.log(
-            service._logger,
-            "ai_request",
-            requestId=request_id,
-            method=request.method,
-            path=request.url.path,
-            status=response.status_code,
-            durationMs=int((time.perf_counter() - started) * 1000),
-        )
-        return response
+        return finish(response)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(

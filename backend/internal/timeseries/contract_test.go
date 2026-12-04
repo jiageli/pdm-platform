@@ -119,3 +119,35 @@ func TestTimeSeriesStoreContract(t *testing.T) {
 		})
 	}
 }
+
+// TestCapSamplesKeepsNewest is the P0-3 boundary contract: 24 h/1 min = 1440
+// and 7 d/5 min = 2016 buckets must keep the newest tail, never the oldest.
+func TestCapSamplesKeepsNewest(t *testing.T) {
+	mk := func(n int) Series {
+		s := Series{Samples: make([]Sample, 0, n)}
+		for i := 0; i < n; i++ {
+			s.Samples = append(s.Samples, Sample{TS: time.Unix(int64(i), 0).UTC(), Value: float64(i), Count: 1})
+		}
+		return s
+	}
+	all := mk(1440)
+	capped := CapSamples(all, 1200)
+	if len(capped.Samples) != 1200 || !capped.Truncated {
+		t.Fatalf("cap len=%d truncated=%v want 1200/true", len(capped.Samples), capped.Truncated)
+	}
+	if capped.Samples[0].TS.Unix() != 240 || capped.Samples[len(capped.Samples)-1].TS.Unix() != 1439 {
+		t.Fatalf("cap kept wrong window: first=%d last=%d want 240..1439",
+			capped.Samples[0].TS.Unix(), capped.Samples[len(capped.Samples)-1].TS.Unix())
+	}
+	if got := CapSamples(all, 1500); len(got.Samples) != 1440 || got.Truncated {
+		t.Fatalf("24h explicit 1500: len=%d truncated=%v", len(got.Samples), got.Truncated)
+	}
+	week := mk(2016)
+	if got := CapSamples(week, 2100); len(got.Samples) != 2016 || got.Truncated {
+		t.Fatalf("7d explicit 2100: len=%d truncated=%v", len(got.Samples), got.Truncated)
+	}
+	got := CapSamples(week, 1200)
+	if got.Samples[0].TS.Unix() != 816 || got.Samples[len(got.Samples)-1].TS.Unix() != 2015 {
+		t.Fatalf("7d default cap kept %d..%d want 816..2015", got.Samples[0].TS.Unix(), got.Samples[len(got.Samples)-1].TS.Unix())
+	}
+}

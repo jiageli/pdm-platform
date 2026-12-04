@@ -148,7 +148,7 @@ func (s *Service) LatestTelemetry(ctx context.Context, p *auth.Principal, rawDev
 	points := map[model.ID]model.Point{}
 	if len(pointIDs) > 0 {
 		var pts []model.Point
-		if err := s.Store.DB.WithContext(ctx).Where("id IN ?", pointIDs).Find(&pts).Error; err == nil {
+		if err := s.Store.DB.WithContext(ctx).Where("id IN ? AND deleted_at IS NULL", pointIDs).Find(&pts).Error; err == nil {
 			for _, pt := range pts {
 				points[pt.ID] = pt
 			}
@@ -328,16 +328,24 @@ func (s *Service) Series(ctx context.Context, p *auth.Principal, rawEqID, pointR
 		return model.SeriesResponse{}, model.FieldError("maxPoints", "RANGE", "maxPoints 必须在 1-5000 之间")
 	}
 	queryStart := time.Now()
-	series, err := s.TS.QueryRange(ctx, eq.ID.String(), pt.ID.String(), from, to)
+	var down timeseries.Series
+	var err error
+	if agg, ok := s.TS.(timeseries.RangeAggregator); ok && interval >= time.Minute {
+		// 24 h/7 d: aggregate in SQL, never read 86k/604k raw rows per point
+		// into the Go heap (P0-2 capacity guard).
+		down, err = agg.QueryRangeAggregated(ctx, eq.ID.String(), pt.ID.String(), from, to, interval)
+	} else {
+		var series timeseries.Series
+		series, err = s.TS.QueryRange(ctx, eq.ID.String(), pt.ID.String(), from, to)
+		if err == nil {
+			down, err = s.TS.Downsample(series, interval)
+		}
+	}
 	if s.Metrics != nil {
 		s.Metrics.TSQueryLatency.WithLabelValues(rangeName).Observe(float64(time.Since(queryStart).Milliseconds()))
 	}
 	if err != nil {
 		return model.SeriesResponse{}, model.DependencyUnavailable("查询时序数据失败")
-	}
-	down, err := s.TS.Downsample(series, interval)
-	if err != nil {
-		return model.SeriesResponse{}, model.NewError(500, model.CodeInternal, "降采样失败")
 	}
 	down = timeseries.CapSamples(down, maxPoints)
 	cond, eligible := monitor.MatchCondition(pt.SpeedHz)

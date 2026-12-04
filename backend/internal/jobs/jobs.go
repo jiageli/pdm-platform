@@ -129,12 +129,4 @@ func (s *Scheduler) runRollup(ctx context.Context, now time.Time) {
 	if err := s.Ingest.RollupDay(callCtx, yesterday); err != nil {
 		s.Log.Error("rollup job failed", "error", err.Error())
 	}
-	if now.Day() == 1 {
-		cutoff := now.UTC().AddDate(0, 0, -s.Ingest.RetentionDays)
-		if n, err := s.Ingest.ArchiveBefore(callCtx, cutoff, s.Cfg.TSArchiveDir); err != nil {
-			s.Log.Error("archive job failed", "error", err.Error())
-		} else if n > 0 {
-			s.Log.Info("archive job completed", "rows", n, "dir", s.Cfg.TSArchiveDir)
-		}
-	}
 }

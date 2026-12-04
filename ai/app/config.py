@@ -106,6 +106,15 @@ class Settings:
     web_search_default: bool = False
     log_level: str = "INFO"
 
+    # P0-B exposure policy: the deployed surface is ``GET /health`` only.
+    # The AI-02/AI-03 ``/v1`` routes stay in the codebase for P1, but they are
+    # not mounted unless an operator explicitly opts in *and* supplies a
+    # bearer token.  This keeps the unauthenticated P1-ready surface off the
+    # P0-B network without deleting the P1 work.
+    enable_v1: bool = False
+    api_token: str = field(default="", repr=False)
+    max_body_bytes: int = 1_048_576
+
     @property
     def model_configured(self) -> bool:
         return bool(self.llm_base_url and self.llm_api_key and self.llm_model)
@@ -220,6 +229,11 @@ class Settings:
             or default_knowledge,
             web_search_default=_bool(source, "PDM_WEB_SEARCH_DEFAULT", False),
             log_level=_env(source, "PDM_LOG_LEVEL", "INFO").upper() or "INFO",
+            enable_v1=_bool(source, "PDM_AI_ENABLE_V1", False),
+            api_token=_first(source, "PDM_AI_API_TOKEN", "AI_API_TOKEN"),
+            max_body_bytes=_int(
+                source, "PDM_AI_MAX_BODY_BYTES", 1_048_576, minimum=1024
+            ),
         )
 
     def public_dict(self) -> dict[str, object]:

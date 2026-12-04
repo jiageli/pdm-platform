@@ -1,11 +1,12 @@
 """FastAPI routes and orchestration for AI-02 (diagnosis) and AI-03 (QA).
 
-P0-B does not call the AI service from the backend; these endpoints are
-additive and P1-ready.  ``GET /health`` remains the untouched P0-A contract in
-``main.py``.  The orchestration follows the P1 constraints: no mechanism
-conclusion means no LLM call; a failed model call returns deterministic rule
-advice labelled ``AI 生成失败``; generated text is safety-checked twice and
-then degrades.
+These routes are P1 work: P0-B does not mount them and the backend never calls
+the AI service.  ``main.create_app`` mounts this router only when
+``PDM_AI_ENABLE_V1=true`` and a bearer token is configured.  ``GET /health``
+remains the untouched P0-A contract in ``main.py``.  The orchestration follows
+the P1 constraints: no mechanism conclusion means no LLM call; a failed model
+call returns deterministic rule advice labelled ``AI 生成失败``; generated text
+is safety-checked twice and then degrades.
 """
 
 from __future__ import annotations

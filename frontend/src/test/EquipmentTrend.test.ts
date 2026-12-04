@@ -8,6 +8,10 @@ import { createDeviceToken, getLatestValues, getSeries } from '../api/telemetry'
 import type { Equipment, Point, SeriesResponse, Threshold } from '../api/types'
 import { setTestAuth } from './helpers'
 
+vi.mock('echarts', () => ({
+  init: vi.fn(() => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() }))
+}))
+
 vi.mock('../api/equipments', () => ({
   getEquipment: vi.fn(),
   deleteEquipment: vi.fn(),
@@ -122,11 +126,11 @@ describe('设备详情 P0-B 趋势与 Token', () => {
     render(EquipmentDetail, { props: { id: '1' } })
 
     const trend = await screen.findByTestId('equipment-trend')
-    await waitFor(() => expect(getSeries).toHaveBeenCalledWith('1', { point: '10', range: '1h' }))
+    await waitFor(() => expect(getSeries).toHaveBeenCalledWith('1', { point: '10', range: '1h', maxPoints: 1200 }))
     expect(within(trend).getByTestId('trend-empty')).toHaveTextContent('该时间范围暂无时序数据')
 
     await user.click(screen.getByTestId('trend-range-24h'))
-    await waitFor(() => expect(getSeries).toHaveBeenCalledWith('1', { point: '10', range: '24h' }))
+    await waitFor(() => expect(getSeries).toHaveBeenCalledWith('1', { point: '10', range: '24h', maxPoints: 1500 }))
   })
 
   it('最新值表格展示 3 s 轮询结果', async () => {
@@ -155,6 +159,57 @@ describe('设备详情 P0-B 趋势与 Token', () => {
 
     expect(await screen.findByTestId('device-token-secret')).toHaveTextContent('pdm_dev_plaintext_once')
     expect(createDeviceToken).toHaveBeenCalledWith('1', { name: '采集端 Token', ttlDays: 90 })
+  })
+
+  it('24h 显式 maxPoints=1500、7d 显式 maxPoints=2100，避免默认 1200 丢最新桶', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getSeries).mockImplementation(async (_id, query) => ({
+      ...series(query.range || '1h'),
+      samples: Array.from({ length: query.range === '7d' ? 2016 : 1440 }, (_, index) => ({
+        ts: new Date(Date.UTC(2026, 0, 2, 0, 0, index)).toISOString(),
+        value: 50 + (index % 10),
+        min: 50,
+        max: 59,
+        count: 1
+      }))
+    }))
+    render(EquipmentDetail, { props: { id: '1' } })
+    await screen.findByTestId('equipment-trend')
+
+    await user.click(screen.getByTestId('trend-range-24h'))
+    await waitFor(() =>
+      expect(getSeries).toHaveBeenCalledWith('1', { point: '10', range: '24h', maxPoints: 1500 })
+    )
+    expect(await screen.findByTestId('trend-sample-count')).toHaveTextContent('1440 点')
+
+    await user.click(screen.getByTestId('trend-range-7d'))
+    await waitFor(() =>
+      expect(getSeries).toHaveBeenCalledWith('1', { point: '10', range: '7d', maxPoints: 2100 })
+    )
+    expect(await screen.findByTestId('trend-sample-count')).toHaveTextContent('2016 点')
+    expect(screen.queryByTestId('trend-truncated')).not.toBeInTheDocument()
+  })
+
+  it('服务端尾部截断时提示“仅保留最新 N 点”，不再写死 1200', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getSeries).mockImplementation(async (_id, query) => ({
+      ...series(query.range || '1h'),
+      samples: Array.from({ length: 3 }, (_, index) => ({
+        ts: new Date(Date.UTC(2026, 0, 2, 8, 0, index)).toISOString(),
+        value: 80,
+        min: 80,
+        max: 80,
+        count: 1
+      })),
+      truncated: query.range === '24h'
+    }))
+    render(EquipmentDetail, { props: { id: '1' } })
+    await screen.findByTestId('equipment-trend')
+    await user.click(screen.getByTestId('trend-range-24h'))
+
+    const badge = await screen.findByTestId('trend-truncated')
+    expect(badge).toHaveTextContent('已截断：仅保留最新 3 点')
+    expect(badge).not.toHaveTextContent('1200')
   })
 
   it('无 device_token:manage 权限时隐藏 Token 卡片', async () => {

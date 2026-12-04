@@ -25,9 +25,16 @@ class ContractTest(unittest.TestCase):
         from app.config import Settings
         from app.main import create_app
 
-        cls.settings = Settings.from_env({})
+        cls.settings = Settings.from_env(
+            {
+                "PDM_AI_ENABLE_V1": "true",
+                "PDM_AI_API_TOKEN": "test-token",
+            }
+        )
         cls.app = create_app(cls.settings)
-        cls.client = TestClient(cls.app)
+        cls.client = TestClient(
+            cls.app, headers={"Authorization": "Bearer test-token"}
+        )
         cls.client.__enter__()
 
     @classmethod
@@ -330,6 +337,79 @@ class ContractTest(unittest.TestCase):
         for item in body["items"]:
             self.assertTrue(item["sourceId"])
             self.assertTrue(item["chunkId"])
+
+
+@unittest.skipUnless(DEPS, "FastAPI/httpx/pydantic not installed")
+class ExposurePolicyTest(unittest.TestCase):
+    """P0-B keeps only ``GET /health``; P1 routes are opt-in and fail closed."""
+
+    def _client(self, settings):
+        from fastapi.testclient import TestClient
+
+        from app.main import create_app
+
+        return TestClient(create_app(settings))
+
+    def test_default_app_exposes_health_only(self) -> None:
+        from app.config import Settings
+        from app.main import create_app
+        from fastapi.testclient import TestClient
+
+        app = create_app(Settings.from_env({}))
+        client = TestClient(app)
+        self.assertEqual(client.get("/health").status_code, 200)
+        for path in ("/v1/contracts", "/v1/diagnose", "/v1/qa"):
+            self.assertEqual(client.get(path).status_code, 404, path)
+        self.assertEqual(
+            set(app.openapi()["paths"].keys()),
+            {"/health"},
+        )
+
+    def test_enable_v1_without_token_fails_closed(self) -> None:
+        from app.config import Settings
+        from app.main import create_app
+
+        with self.assertRaises(RuntimeError):
+            create_app(Settings(enable_v1=True))
+
+    def test_v1_requires_bearer_token(self) -> None:
+        from app.config import Settings
+
+        settings = Settings(enable_v1=True, api_token="s3cret-token")
+        client = self._client(settings)
+        self.assertEqual(client.get("/health").status_code, 200)
+        self.assertEqual(client.get("/v1/contracts").status_code, 401)
+        self.assertEqual(
+            client.get(
+                "/v1/contracts",
+                headers={"Authorization": "Bearer wrong-token"},
+            ).status_code,
+            401,
+        )
+        ok = client.get(
+            "/v1/contracts",
+            headers={"Authorization": "Bearer s3cret-token"},
+        )
+        self.assertEqual(ok.status_code, 200)
+        self.assertTrue(ok.headers["X-Request-ID"])
+
+    def test_v1_rejects_oversized_body_before_parsing(self) -> None:
+        from app.config import Settings
+
+        settings = Settings(
+            enable_v1=True, api_token="s3cret-token", max_body_bytes=2048
+        )
+        client = self._client(settings)
+        response = client.post(
+            "/v1/qa",
+            content=b"{" + b" " * 4096,
+            headers={
+                "Authorization": "Bearer s3cret-token",
+                "Content-Type": "application/json",
+            },
+        )
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(response.json()["code"], "PAYLOAD_TOO_LARGE")
 
 
 if __name__ == "__main__":

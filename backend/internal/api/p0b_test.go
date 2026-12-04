@@ -354,3 +354,56 @@ func containsChanges(page map[string]any, level string) bool {
 	}
 	return false
 }
+
+// TestP0BAlarmChangesOrgScope covers P1-3: the organization filter is applied
+// in SQL JOINs, so a manager never receives another org's change events.
+func TestP0BAlarmChangesOrgScope(t *testing.T) {
+	e := newTestEnv(t)
+	f := setupP0B(t, e)
+	org3Eq := e.mustCreateEquipment(t, "B-EQ-ORG3", "3")
+	now := time.Now().UTC()
+	alarm := model.Alarm{
+		DedupKey:    "org3-dedup-key-0000000000000000000000000000000000000000000000000",
+		EquipmentID: model.ID(parseTestID(t, org3Eq)), ParamCode: "OFFLINE", AlarmType: model.AlarmTypeOffline,
+		Level: model.LevelAlarm, Status: model.AlarmStatusOpen, FirstTS: now, LastTS: now,
+		OccurrenceCount: 1, Version: 1, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := e.store.DB.Create(&alarm).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.DB.Create(&model.AlarmChange{AlarmID: alarm.ID, ChangeType: model.ChangeCreated, CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	code, body := e.request(t, http.MethodGet, "/api/v1/alarms/changes?since=0", e.tokens["mgr-a"], nil)
+	if code != 200 {
+		t.Fatalf("mgr-a changes: %d %v", code, body)
+	}
+	for _, it := range body["items"].([]any) {
+		if it.(map[string]any)["id"] == alarm.ID.String() {
+			t.Fatalf("mgr-a saw org3 alarm %s", alarm.ID)
+		}
+	}
+	code, body = e.request(t, http.MethodGet, "/api/v1/alarms/changes?since=0", e.tokens["mgr-b"], nil)
+	if code != 200 {
+		t.Fatalf("mgr-b changes: %d %v", code, body)
+	}
+	found := false
+	for _, it := range body["items"].([]any) {
+		if it.(map[string]any)["id"] == alarm.ID.String() {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("mgr-b (org3) did not receive own change: %v", body)
+	}
+	_ = f
+}
+
+func parseTestID(t *testing.T, raw string) uint64 {
+	t.Helper()
+	var n uint64
+	if _, err := fmt.Sscanf(raw, "%d", &n); err != nil {
+		t.Fatalf("parse id %q: %v", raw, err)
+	}
+	return n
+}

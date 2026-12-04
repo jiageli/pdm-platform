@@ -1,14 +1,28 @@
 # AI-CONTRACT — PDM AI Service（AI-02 / AI-03）
 
 > 服务：`pdm-ai`｜容器端口：`8090`（compose 仅映射 `127.0.0.1`）
-> `GET /health` 保持 P0-A 契约不变；AI-02/AI-03 为**加法接口**，P0-B 后端不调用它们，
-> 供 P1 诊断/知识库问答接入。P0-B 的时序、告警、健康度主流程不依赖本服务。
+> `GET /health` 保持 P0-A 契约不变；AI-02/AI-03 为**P1 加法接口**，P0-B 默认**不挂载**、
+> 后端不调用，供 P1 诊断/知识库问答接入。P0-B 的时序、告警、健康度主流程不依赖本服务。
+
+## 0. 暴露策略（P0-B）
+
+| 配置 | 默认 | 行为 |
+|---|---|---|
+| `PDM_AI_ENABLE_V1` | `false` | `false` 时只挂载 `GET /health`，所有 `/v1/*` 返回 404 |
+| `PDM_AI_API_TOKEN` | 空 | 开启 `/v1` 时必填；缺失则 `create_app` 直接抛错（fail-closed） |
+| `PDM_AI_MAX_BODY_BYTES` | `1048576` | `/v1` 请求 `Content-Length` 超限返回 413 |
+
+开启 `/v1` 后，除 `/health` 外的 AI 请求必须携带
+`Authorization: Bearer <PDM_AI_API_TOKEN>`，缺失/错误返回 401
+`{code:"UNAUTHORIZED",message,requestId}`；请求体过大返回 413
+`{code:"PAYLOAD_TOO_LARGE",message,requestId}`。Token 走常量时间比较，不写日志/响应。
+完整 JWT/RBAC、限流、网关暴露仍属 P1，不因本开关自动获得。
 
 ## 1. 端点
 
 | 方法 | 路径 | 契约 | 说明 |
 |---|---|---|---|
-| GET | `/health` | P0-A | 存活/就绪探针；不访问业务库/模型 |
+| GET | `/health` | P0-A | 存活/就绪探针；不访问业务库/模型；匿名 |
 | GET | `/v1/contracts` | — | 能力、置信度阈值、路由状态；不返回密钥/端点 |
 | GET | `/v1/routing` | — | Qwen/DeepSeek 熔断状态；不返回密钥/端点 |
 | POST | `/v1/diagnose` | AI-02 | 机理适配 + 两段式建议 |
@@ -17,6 +31,8 @@
 | POST | `/api/v1/ai/qa` | AI-03 | 同上（nginx `/api/` 兼容别名） |
 | POST | `/v1/rag/search` | — | Top-5 检索调试；不生成答案 |
 | GET | `/v1/knowledge/bases` | — | 知识库列表与切片统计 |
+
+> 上表 `/v1/*` 仅在 `PDM_AI_ENABLE_V1=true` 且配置 Token 时存在；P0-B 部署不开启。
 
 兼容别名（`include_in_schema=false`）：`/diagnose`、`/ai/diagnose`、
 `/api/v1/ai/diagnosis`、`/qa`、`/ai/qa`、`/api/v1/ai/rag/search`。

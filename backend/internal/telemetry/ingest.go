@@ -31,15 +31,18 @@ const outOfOrderTolerance = 5 * time.Second
 // Ingestor executes the FR-21/BR-01 ingestion and detection pipeline. It is
 // the only writer of telemetry_raw / telemetry_latest / alarms for P0-B.
 type Ingestor struct {
-	DB            *gorm.DB
-	TS            timeseries.TimeSeriesStore
-	Log           *slog.Logger
-	MaxBatch      int
-	RetentionDays int
-	MinPoints     int
-	OfflineAfter  time.Duration
-	Now           func() time.Time
-	Metrics       *observability.Metrics
+	DB                   *gorm.DB
+	TS                   timeseries.TimeSeriesStore
+	Log                  *slog.Logger
+	MaxBatch             int
+	RetentionDays        int
+	RollupWindow         time.Duration
+	QualityRetentionDays int
+	ArchiveDir           string
+	MinPoints            int
+	OfflineAfter         time.Duration
+	Now                  func() time.Time
+	Metrics              *observability.Metrics
 }
 
 func New(db *gorm.DB, ts timeseries.TimeSeriesStore, cfg *config.Config, log *slog.Logger) *Ingestor {
@@ -49,6 +52,11 @@ func New(db *gorm.DB, ts timeseries.TimeSeriesStore, cfg *config.Config, log *sl
 		ing.RetentionDays = cfg.TSRetentionDays
 		ing.MinPoints = cfg.AlarmMinPoints
 		ing.OfflineAfter = time.Duration(cfg.OfflineSeconds) * time.Second
+		if cfg.RollupWindowMinutes > 0 {
+			ing.RollupWindow = time.Duration(cfg.RollupWindowMinutes) * time.Minute
+		}
+		ing.QualityRetentionDays = cfg.QualityRetentionDays
+		ing.ArchiveDir = cfg.TSArchiveDir
 	}
 	if ing.MaxBatch <= 0 {
 		ing.MaxBatch = 1000
@@ -61,6 +69,12 @@ func New(db *gorm.DB, ts timeseries.TimeSeriesStore, cfg *config.Config, log *sl
 	}
 	if ing.OfflineAfter <= 0 {
 		ing.OfflineAfter = 60 * time.Second
+	}
+	if ing.RollupWindow <= 0 {
+		ing.RollupWindow = 10 * time.Minute
+	}
+	if ing.QualityRetentionDays <= 0 {
+		ing.QualityRetentionDays = 30
 	}
 	return ing
 }
@@ -303,17 +317,43 @@ func (i *Ingestor) Ingest(ctx context.Context, in model.TelemetryBatchRequest, r
 		tsPoints = append(tsPoints, timeseries.Point{
 			DeviceID: deviceID.String(), PointID: c.point.ID.String(), TS: c.ts, Value: c.value,
 			Quality: c.quality, Flag: flag, Mode: in.Mode, BatchID: in.BatchID,
+			ReqIndex: c.index, HasReqIndex: true,
 		})
 	}
-	wr, err := i.TS.WriteBatch(ctx, tsPoints)
-	if err != nil {
-		i.Log.Error("telemetry write failed", "batchId", in.BatchID, "deviceId", in.DeviceID, "traceId", requestID, "error", err.Error())
+	wr := timeseries.WriteResult{Reasons: []timeseries.Reject{}}
+	// P1-1: raw rows, telemetry_latest and the idempotency record are one
+	// transaction. A failure leaves no half-batch behind and a retry with the
+	// same batchId observes the first result.
+	txErr := i.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var writeErr error
+		if tw, ok := i.TS.(interface {
+			WriteBatchTx(context.Context, *gorm.DB, []timeseries.Point) (timeseries.WriteResult, error)
+		}); ok {
+			wr, writeErr = tw.WriteBatchTx(ctx, tx, tsPoints)
+		} else {
+			wr, writeErr = i.TS.WriteBatch(ctx, tsPoints)
+		}
+		if writeErr != nil {
+			return writeErr
+		}
+		result.Accepted = wr.Accepted
+		result.Rejected += wr.Rejected
+		result.Duplicates += wr.Duplicates
+		result.OutOfOrder = wr.OutOfOrder
+		result.BatchID = in.BatchID
+		result.TraceID = requestID
+		payload, _ := json.Marshal(result)
+		record := model.TelemetryIngestBatch{
+			BatchID: in.BatchID, RequestSHA256: requestHash, DeviceID: deviceID, Mode: in.Mode,
+			Accepted: result.Accepted, Rejected: result.Rejected, Duplicates: result.Duplicates,
+			OutOfOrder: result.OutOfOrder, ResultJSON: string(payload), CreatedAt: i.Now().UTC(),
+		}
+		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&record).Error
+	})
+	if txErr != nil {
+		i.Log.Error("telemetry write failed", "batchId", in.BatchID, "deviceId", in.DeviceID, "traceId", requestID, "error", txErr.Error())
 		return result, model.DependencyUnavailable("时序写入失败")
 	}
-	result.Accepted = wr.Accepted
-	result.Rejected += wr.Rejected
-	result.Duplicates += wr.Duplicates
-	result.OutOfOrder = wr.OutOfOrder
 
 	dupIndex := map[int]bool{}
 	for _, r := range wr.Reasons {
@@ -359,18 +399,6 @@ func (i *Ingestor) Ingest(ctx context.Context, in model.TelemetryBatchRequest, r
 		}
 	}
 
-	result.BatchID = in.BatchID
-	result.TraceID = requestID
-	// Persist the first result for batch-level idempotency (B-10).
-	payload, _ := json.Marshal(result)
-	record := model.TelemetryIngestBatch{
-		BatchID: in.BatchID, RequestSHA256: requestHash, DeviceID: deviceID, Mode: in.Mode,
-		Accepted: result.Accepted, Rejected: result.Rejected, Duplicates: result.Duplicates,
-		OutOfOrder: result.OutOfOrder, ResultJSON: string(payload), CreatedAt: i.Now().UTC(),
-	}
-	if err := i.DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&record).Error; err != nil {
-		i.Log.Warn("persist ingest batch failed", "batchId", in.BatchID, "error", err.Error())
-	}
 	i.Log.Info("telemetry_batch",
 		"traceId", requestID, "batchId", in.BatchID, "deviceId", in.DeviceID, "mode", in.Mode,
 		"accepted", result.Accepted, "rejected", result.Rejected, "duplicates", result.Duplicates, "outOfOrder", result.OutOfOrder)
@@ -559,6 +587,9 @@ func (i *Ingestor) evaluateAlarm(ctx context.Context, deviceID model.ID, c candi
 		}
 		i.Log.Info("alarm_created", "traceId", requestID, "alarmId", row.ID.String(), "dedupKey", dedup,
 			"deviceId", deviceID.String(), "pointId", c.point.ID.String(), "level", level, "scoreDelta", delta)
+		if i.Metrics != nil {
+			i.Metrics.AlarmsCreated.WithLabelValues(level, model.AlarmTypeThreshold).Inc()
+		}
 		return nil
 	})
 }
@@ -615,8 +646,24 @@ func (i *Ingestor) RunQualityWindows(ctx context.Context, now time.Time) error {
 }
 
 func (i *Ingestor) runQualityWindow(ctx context.Context, start, end, now time.Time) error {
+	// P1-4: only points with a recent report are inspected. A never-reporting
+	// point must not generate 8,640 quality events per day; a point that
+	// stopped reporting is covered by the OFFLINE alarm and drops out of this
+	// sweep after the 5-minute grace period.
+	var latestRows []model.TelemetryLatest
+	if err := i.DB.WithContext(ctx).Select("equipment_id, point_id").
+		Where("last_seen_at >= ?", now.Add(-5*time.Minute)).Find(&latestRows).Error; err != nil {
+		return err
+	}
+	if len(latestRows) == 0 {
+		return nil
+	}
+	ids := make([]model.ID, 0, len(latestRows))
+	for _, r := range latestRows {
+		ids = append(ids, r.PointID)
+	}
 	var points []model.Point
-	if err := i.DB.WithContext(ctx).Where("deleted_at IS NULL AND status = ?", model.StatusEnabled).Find(&points).Error; err != nil {
+	if err := i.DB.WithContext(ctx).Where("deleted_at IS NULL AND status = ? AND id IN ?", model.StatusEnabled, uniqueIDs(ids)).Find(&points).Error; err != nil {
 		return err
 	}
 	for _, pt := range points {
@@ -637,15 +684,14 @@ func (i *Ingestor) runQualityWindow(ctx context.Context, start, end, now time.Ti
 					"expected": 10, "actual": cnt, "windowStart": start.Format(time.RFC3339), "windowSeconds": 10,
 				}, "job-quality-"+fmt.Sprint(end.Unix()))
 			}
-			// A missing window skips its rollup/flat window judgement, but a
-			// genuine run of 20 flat samples should still surface as a sensor
-			// anomaly (D-03). The last-20 test below is independent of the 10 s
-			// bucket and never creates a threshold alarm.
 		}
+		// FLAT_VALUES is limited to the last minute rather than "the latest
+		// 20 rows ever", so a sensor that stopped reporting cannot keep
+		// producing 720k events/day from stale data.
 		var rows []model.TelemetryRaw
 		if err := i.DB.WithContext(ctx).
-			Where("equipment_id = ? AND point_id = ? AND quality = ? AND quality_flag = ? AND mode = ?",
-				pt.EquipmentID, pt.ID, model.TelemetryQualityGood, model.QualityFlagOK, model.TelemetryModeRealtime).
+			Where("equipment_id = ? AND point_id = ? AND ts >= ? AND quality = ? AND quality_flag = ? AND mode = ?",
+				pt.EquipmentID, pt.ID, now.Add(-time.Minute), model.TelemetryQualityGood, model.QualityFlagOK, model.TelemetryModeRealtime).
 			Order("ts desc").Limit(20).Find(&rows).Error; err != nil {
 			return err
 		}
@@ -691,6 +737,7 @@ func (i *Ingestor) RunOfflineCheck(ctx context.Context, now time.Time) error {
 			lastSeen[r.EquipmentID] = r.LastSeenAt.UTC()
 		}
 	}
+	offlineCount := 0
 	for eqID, seen := range lastSeen {
 		a := struct {
 			EquipmentID model.ID
@@ -699,6 +746,7 @@ func (i *Ingestor) RunOfflineCheck(ctx context.Context, now time.Time) error {
 		if now.Sub(a.LastSeen) <= i.OfflineAfter {
 			continue
 		}
+		offlineCount++
 		var eq model.Equipment
 		if err := i.DB.WithContext(ctx).Select("id", "org_id").Where("id = ? AND deleted_at IS NULL", a.EquipmentID).First(&eq).Error; err != nil {
 			continue
@@ -738,6 +786,9 @@ func (i *Ingestor) RunOfflineCheck(ctx context.Context, now time.Time) error {
 				"lastSeenAt": a.LastSeen.Format(time.RFC3339Nano), "thresholdSeconds": int(i.OfflineAfter.Seconds()),
 			}, "job-offline-"+fmt.Sprint(now.Unix()))
 		}
+	}
+	if i.Metrics != nil {
+		i.Metrics.OfflineDevices.Set(float64(offlineCount))
 	}
 	return nil
 }

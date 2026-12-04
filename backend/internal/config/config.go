@@ -40,16 +40,18 @@ type Config struct {
 
 	// P0-B telemetry / alarm / health / device-token knobs. Every value is
 	// environment driven and has a safe non-secret default.
-	TSRetentionDays    int
-	TSRollupDays       int
-	TSArchiveDir       string
-	OfflineSeconds     int
-	AlarmMinPoints     int
-	TelemetryMaxBatch  int
-	TelemetryMaxBytes  int64
-	TelemetryRateLimit int
-	DeviceTokenTTLDays int
-	JobsEnabled        bool
+	TSRetentionDays      int
+	TSRollupDays         int
+	TSArchiveDir         string
+	RollupWindowMinutes  int
+	QualityRetentionDays int
+	OfflineSeconds       int
+	AlarmMinPoints       int
+	TelemetryMaxBatch    int
+	TelemetryMaxBytes    int64
+	TelemetryRateLimit   int
+	DeviceTokenTTLDays   int
+	JobsEnabled          bool
 }
 
 func Load() (*Config, error) {
@@ -75,16 +77,18 @@ func Load() (*Config, error) {
 		LogLevel:        env("PDM_LOG_LEVEL", "info"),
 		MetricsEnabled:  envBool("PDM_METRICS_ENABLED", true),
 
-		TSRetentionDays:    envInt("PDM_TS_RETENTION_DAYS", 90),
-		TSRollupDays:       envInt("PDM_TS_ROLLUP_DAYS", 400),
-		TSArchiveDir:       env("PDM_TS_ARCHIVE_DIR", "./data/ts-archive"),
-		OfflineSeconds:     envInt("PDM_OFFLINE_SECONDS", 60),
-		AlarmMinPoints:     envInt("PDM_ALARM_MIN_POINTS", 3),
-		TelemetryMaxBatch:  envInt("PDM_TELEMETRY_MAX_BATCH", 1000),
-		TelemetryMaxBytes:  int64(envInt("PDM_TELEMETRY_MAX_BYTES", 2*1024*1024)),
-		TelemetryRateLimit: envInt("PDM_TELEMETRY_RATE_LIMIT", 200),
-		DeviceTokenTTLDays: envInt("PDM_DEVICE_TOKEN_TTL_DAYS", 90),
-		JobsEnabled:        envBool("PDM_JOBS_ENABLED", true),
+		TSRetentionDays:      envInt("PDM_TS_RETENTION_DAYS", 90),
+		TSRollupDays:         envInt("PDM_TS_ROLLUP_DAYS", 400),
+		TSArchiveDir:         env("PDM_TS_ARCHIVE_DIR", "./data/ts-archive"),
+		RollupWindowMinutes:  envInt("PDM_ROLLUP_WINDOW_MINUTES", 10),
+		QualityRetentionDays: envInt("PDM_QUALITY_RETENTION_DAYS", 30),
+		OfflineSeconds:       envInt("PDM_OFFLINE_SECONDS", 60),
+		AlarmMinPoints:       envInt("PDM_ALARM_MIN_POINTS", 3),
+		TelemetryMaxBatch:    envInt("PDM_TELEMETRY_MAX_BATCH", 1000),
+		TelemetryMaxBytes:    int64(envInt("PDM_TELEMETRY_MAX_BYTES", 2*1024*1024)),
+		TelemetryRateLimit:   envInt("PDM_TELEMETRY_RATE_LIMIT", 200),
+		DeviceTokenTTLDays:   envInt("PDM_DEVICE_TOKEN_TTL_DAYS", 90),
+		JobsEnabled:          envBool("PDM_JOBS_ENABLED", true),
 	}
 	if c.DBDriver == "" {
 		c.DBDriver = "sqlite"
@@ -187,6 +191,12 @@ func Load() (*Config, error) {
 	}
 	if strings.TrimSpace(c.TSArchiveDir) == "" {
 		return nil, fmt.Errorf("PDM_TS_ARCHIVE_DIR must not be empty")
+	}
+	if c.RollupWindowMinutes < 1 || c.RollupWindowMinutes > 60 {
+		return nil, fmt.Errorf("PDM_ROLLUP_WINDOW_MINUTES must be between 1 and 60")
+	}
+	if c.QualityRetentionDays < 1 || c.QualityRetentionDays > 365 {
+		return nil, fmt.Errorf("PDM_QUALITY_RETENTION_DAYS must be between 1 and 365")
 	}
 	if c.OfflineSeconds < 10 || c.OfflineSeconds > 3600 {
 		return nil, fmt.Errorf("PDM_OFFLINE_SECONDS must be between 10 and 3600")

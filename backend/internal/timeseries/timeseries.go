@@ -27,6 +27,11 @@ type Point struct {
 	Flag     string
 	Mode     string
 	BatchID  string
+	// ReqIndex is the original request index, preserved across the
+	// candidate filtering done by the ingest service (P1-2). HasReqIndex
+	// distinguishes an explicit index 0 from the struct zero value.
+	ReqIndex    int
+	HasReqIndex bool
 }
 
 type Sample struct {
@@ -89,6 +94,12 @@ type SQLTimeSeriesStore struct {
 	db         *gorm.DB
 	rawDays    int
 	rollupDays int
+	// Now is injectable for deterministic MySQL regression tests.
+	Now func() time.Time
+	// mysqlAlias caches whether the server supports INSERT ... AS new
+	// (MySQL 8.0.19+). nil means not probed yet.
+	mysqlAlias *bool
+	mysqlMu    sync.Mutex
 }
 
 func NewSQLTimeSeriesStore(db *gorm.DB, rawDays, rollupDays int) *SQLTimeSeriesStore {
@@ -98,7 +109,7 @@ func NewSQLTimeSeriesStore(db *gorm.DB, rawDays, rollupDays int) *SQLTimeSeriesS
 	if rollupDays <= 0 {
 		rollupDays = 400
 	}
-	return &SQLTimeSeriesStore{db: db, rawDays: rawDays, rollupDays: rollupDays}
+	return &SQLTimeSeriesStore{db: db, rawDays: rawDays, rollupDays: rollupDays, Now: func() time.Time { return time.Now().UTC() }}
 }
 
 // NewMySQLTimeSeriesStore keeps the name used by design.md §4. It works with
@@ -116,6 +127,33 @@ func (s *SQLTimeSeriesStore) Ping(ctx context.Context) error {
 }
 
 func (s *SQLTimeSeriesStore) WriteBatch(ctx context.Context, points []Point) (WriteResult, error) {
+	res := WriteResult{Reasons: []Reject{}}
+	if len(points) == 0 {
+		return res, nil
+	}
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		res, err = s.writeBatchTx(ctx, tx, points)
+		return err
+	})
+	if err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// WriteBatchTx is the transactional entry point used by the ingest service so
+// raw rows, telemetry_latest and the batch idempotency record commit or roll
+// back together (P1-1). It is intentionally outside TimeSeriesStore so a
+// future TSDB can opt in without changing the stable interface.
+func (s *SQLTimeSeriesStore) WriteBatchTx(ctx context.Context, tx *gorm.DB, points []Point) (WriteResult, error) {
+	if tx == nil {
+		return s.WriteBatch(ctx, points)
+	}
+	return s.writeBatchTx(ctx, tx, points)
+}
+
+func (s *SQLTimeSeriesStore) writeBatchTx(ctx context.Context, db *gorm.DB, points []Point) (WriteResult, error) {
 	res := WriteResult{Reasons: []Reject{}}
 	if len(points) == 0 {
 		return res, nil
@@ -142,9 +180,13 @@ func (s *SQLTimeSeriesStore) WriteBatch(ctx context.Context, points []Point) (Wr
 		if flag == "" {
 			flag = model.QualityFlagOK
 		}
+		reqIndex := i
+		if p.HasReqIndex {
+			reqIndex = p.ReqIndex
+		}
 		ts := p.TS.UTC().Truncate(time.Millisecond)
 		rows = append(rows, rawRow{
-			index: i, equipment: eqID, point: ptID, ts: ts, value: p.Value,
+			index: reqIndex, equipment: eqID, point: ptID, ts: ts, value: p.Value,
 			quality: quality, flag: flag, mode: mode, batchID: p.BatchID,
 			key: rawKey(eqID, ptID, ts),
 		})
@@ -152,7 +194,7 @@ func (s *SQLTimeSeriesStore) WriteBatch(ctx context.Context, points []Point) (Wr
 
 	// Duplicate detection must happen before the INSERT: a post-insert probe
 	// cannot distinguish rows inserted by this call from pre-existing rows.
-	existing, err := s.existingKeys(ctx, rows)
+	existing, err := s.existingKeys(ctx, db, rows)
 	if err != nil {
 		return res, err
 	}
@@ -166,10 +208,14 @@ func (s *SQLTimeSeriesStore) WriteBatch(ctx context.Context, points []Point) (Wr
 		}
 	}
 
-	now := time.Now().UTC()
+	nowFn := s.Now
+	if nowFn == nil {
+		nowFn = func() time.Time { return time.Now().UTC() }
+	}
+	now := nowFn().UTC()
 	inserted := 0
-	for start := 0; start < len(rows); start += 100 {
-		end := start + 100
+	for start := 0; start < len(rows); start += 200 {
+		end := start + 200
 		if end > len(rows) {
 			end = len(rows)
 		}
@@ -184,7 +230,7 @@ func (s *SQLTimeSeriesStore) WriteBatch(ctx context.Context, points []Point) (Wr
 		}
 		var b strings.Builder
 		args := make([]any, 0, len(pending)*9)
-		if s.db.Dialector.Name() == "mysql" {
+		if db.Dialector.Name() == "mysql" {
 			b.WriteString("INSERT IGNORE INTO telemetry_raw (equipment_id, point_id, ts, value, quality, quality_flag, mode, batch_id, created_at) VALUES ")
 		} else {
 			b.WriteString("INSERT OR IGNORE INTO telemetry_raw (equipment_id, point_id, ts, value, quality, quality_flag, mode, batch_id, created_at) VALUES ")
@@ -196,7 +242,7 @@ func (s *SQLTimeSeriesStore) WriteBatch(ctx context.Context, points []Point) (Wr
 			b.WriteString("(?,?,?,?,?,?,?,?,?)")
 			args = append(args, r.equipment, r.point, r.ts, r.value, r.quality, r.flag, r.mode, r.batchID, now)
 		}
-		tx := s.db.WithContext(ctx).Exec(b.String(), args...)
+		tx := db.Exec(b.String(), args...)
 		if tx.Error != nil {
 			return res, fmt.Errorf("insert telemetry_raw: %w", tx.Error)
 		}
@@ -227,7 +273,7 @@ func (s *SQLTimeSeriesStore) WriteBatch(ctx context.Context, points []Point) (Wr
 			}
 		}
 	}
-	if err := s.upsertLatest(ctx, latest, now); err != nil {
+	if err := s.upsertLatest(ctx, db, latest, now); err != nil {
 		return res, err
 	}
 	return res, nil
@@ -246,7 +292,7 @@ type rawRow struct {
 	key       string
 }
 
-func (s *SQLTimeSeriesStore) existingKeys(ctx context.Context, rows []rawRow) (map[string]bool, error) {
+func (s *SQLTimeSeriesStore) existingKeys(ctx context.Context, db *gorm.DB, rows []rawRow) (map[string]bool, error) {
 	out := map[string]bool{}
 	if len(rows) == 0 {
 		return out, nil
@@ -277,7 +323,7 @@ func (s *SQLTimeSeriesStore) existingKeys(ctx context.Context, rows []rawRow) (m
 		PointID     model.ID
 		TS          time.Time
 	}
-	if err := s.db.WithContext(ctx).Model(&model.TelemetryRaw{}).
+	if err := db.WithContext(ctx).Model(&model.TelemetryRaw{}).
 		Select("equipment_id, point_id, ts").
 		Where("equipment_id IN ? AND point_id IN ? AND ts >= ? AND ts <= ?", eqs, pts, minTS, maxTS).
 		Find(&found).Error; err != nil {
@@ -289,7 +335,7 @@ func (s *SQLTimeSeriesStore) existingKeys(ctx context.Context, rows []rawRow) (m
 	return out, nil
 }
 
-func (s *SQLTimeSeriesStore) upsertLatest(ctx context.Context, latest map[string]Point, now time.Time) error {
+func (s *SQLTimeSeriesStore) upsertLatest(ctx context.Context, db *gorm.DB, latest map[string]Point, now time.Time) error {
 	if len(latest) == 0 {
 		return nil
 	}
@@ -325,23 +371,69 @@ func (s *SQLTimeSeriesStore) upsertLatest(ctx context.Context, latest map[string
 			args = append(args, p.DeviceID, p.PointID, p.TS, p.Value, p.Quality, p.TS, now)
 		}
 		if mysql {
-			b.WriteString(` ON DUPLICATE KEY UPDATE
- ts = IF(VALUES(ts) > ts, VALUES(ts), ts),
+			// MySQL 8 evaluates single-table UPDATE assignments from left to
+			// right. ts MUST be last; using the 8.0.19+ row alias (or the
+			// legacy VALUES() form with ts last) ensures every column is
+			// compared against the OLD telemetry_latest.ts.
+			if s.supportsRowAlias(ctx, db) {
+				b.WriteString(` AS new ON DUPLICATE KEY UPDATE
+ value = IF(new.ts > telemetry_latest.ts, new.value, telemetry_latest.value),
+ quality = IF(new.ts > telemetry_latest.ts, new.quality, telemetry_latest.quality),
+ last_seen_at = IF(new.ts > telemetry_latest.ts, new.last_seen_at, telemetry_latest.last_seen_at),
+ updated_at = IF(new.ts > telemetry_latest.ts, new.updated_at, telemetry_latest.updated_at),
+ ts = IF(new.ts > telemetry_latest.ts, new.ts, telemetry_latest.ts)`)
+			} else {
+				b.WriteString(` ON DUPLICATE KEY UPDATE
  value = IF(VALUES(ts) > ts, VALUES(value), value),
  quality = IF(VALUES(ts) > ts, VALUES(quality), quality),
  last_seen_at = IF(VALUES(ts) > ts, VALUES(last_seen_at), last_seen_at),
- updated_at = IF(VALUES(ts) > ts, VALUES(updated_at), updated_at)`)
+ updated_at = IF(VALUES(ts) > ts, VALUES(updated_at), updated_at),
+ ts = IF(VALUES(ts) > ts, VALUES(ts), ts)`)
+			}
 		} else {
 			b.WriteString(` ON CONFLICT(equipment_id, point_id) DO UPDATE SET
  ts = excluded.ts, value = excluded.value, quality = excluded.quality,
  last_seen_at = excluded.last_seen_at, updated_at = excluded.updated_at
  WHERE excluded.ts > telemetry_latest.ts`)
 		}
-		if err := s.db.WithContext(ctx).Exec(b.String(), args...).Error; err != nil {
+		if err := db.WithContext(ctx).Exec(b.String(), args...).Error; err != nil {
 			return fmt.Errorf("upsert telemetry_latest: %w", err)
 		}
 	}
 	return nil
+}
+
+// supportsRowAlias reports whether INSERT ... AS new is available. MySQL
+// 8.0.19 introduced row aliases; older 8.0 servers fall back to VALUES(col)
+// with ts kept last. The probe is cached per store.
+func (s *SQLTimeSeriesStore) supportsRowAlias(ctx context.Context, db *gorm.DB) bool {
+	s.mysqlMu.Lock()
+	defer s.mysqlMu.Unlock()
+	if s.mysqlAlias != nil {
+		return *s.mysqlAlias
+	}
+	ok := false
+	var version string
+	if err := db.WithContext(ctx).Raw("SELECT VERSION()").Scan(&version).Error; err == nil {
+		ok = mysqlVersionAtLeast(version, 8, 0, 19) && !strings.Contains(strings.ToLower(version), "mariadb")
+	}
+	s.mysqlAlias = &ok
+	return ok
+}
+
+func mysqlVersionAtLeast(version string, major, minor, patch int) bool {
+	version = strings.TrimSpace(version)
+	var ma, mi, pa int
+	if _, err := fmt.Sscanf(version, "%d.%d.%d", &ma, &mi, &pa); err != nil {
+		return false
+	}
+	if ma != major {
+		return ma > major
+	}
+	if mi != minor {
+		return mi > minor
+	}
+	return pa >= patch
 }
 
 func (s *SQLTimeSeriesStore) QueryRange(ctx context.Context, deviceID, pointID string, from, to time.Time) (Series, error) {
@@ -357,6 +449,55 @@ func (s *SQLTimeSeriesStore) QueryRange(ctx context.Context, deviceID, pointID s
 	}
 	for _, r := range rows {
 		out.Samples = append(out.Samples, Sample{TS: r.TS.UTC(), Value: r.Value, Min: r.Value, Max: r.Value, Count: 1})
+	}
+	return out, nil
+}
+
+// RangeAggregator is an optional capability for large ranges (24 h / 7 d).
+// It performs the bucket aggregation in SQL so the process never materializes
+// hundreds of thousands of raw rows. The stable TimeSeriesStore interface is
+// unchanged; a future TSDB can implement this alone.
+type RangeAggregator interface {
+	QueryRangeAggregated(ctx context.Context, deviceID, pointID string, from, to time.Time, interval time.Duration) (Series, error)
+}
+
+func (s *SQLTimeSeriesStore) QueryRangeAggregated(ctx context.Context, deviceID, pointID string, from, to time.Time, interval time.Duration) (Series, error) {
+	out := Series{DeviceID: deviceID, PointID: pointID, Samples: []Sample{}}
+	if to.Before(from) {
+		return out, fmt.Errorf("to must not be before from")
+	}
+	sec := int64(interval / time.Second)
+	if sec <= 0 {
+		return out, fmt.Errorf("interval must be at least one second")
+	}
+	type row struct {
+		BucketUnix int64
+		Avg        float64
+		Min        float64
+		Max        float64
+		Count      int
+	}
+	var rows []row
+	var sql string
+	if s.db.Dialector.Name() == "mysql" {
+		sql = `SELECT CAST(FLOOR(TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', ts)/?)*? AS SIGNED) AS bucket_unix,
+ AVG(value) AS avg, MIN(value) AS min, MAX(value) AS max, COUNT(*) AS count
+ FROM telemetry_raw
+ WHERE equipment_id = ? AND point_id = ? AND ts >= ? AND ts <= ?
+ GROUP BY bucket_unix ORDER BY bucket_unix ASC`
+	} else {
+		sql = `SELECT CAST((strftime('%s', ts)/?)*? AS INTEGER) AS bucket_unix,
+ AVG(value) AS avg, MIN(value) AS min, MAX(value) AS max, COUNT(*) AS count
+ FROM telemetry_raw
+ WHERE equipment_id = ? AND point_id = ? AND ts >= ? AND ts <= ?
+ GROUP BY bucket_unix ORDER BY bucket_unix ASC`
+	}
+	if err := s.db.WithContext(ctx).Raw(sql, sec, sec, deviceID, pointID, from.UTC(), to.UTC()).Scan(&rows).Error; err != nil {
+		return out, fmt.Errorf("query telemetry aggregate: %w", err)
+	}
+	out.Samples = make([]Sample, 0, len(rows))
+	for _, r := range rows {
+		out.Samples = append(out.Samples, Sample{TS: time.Unix(r.BucketUnix, 0).UTC(), Value: r.Avg, Min: r.Min, Max: r.Max, Count: r.Count})
 	}
 	return out, nil
 }
@@ -429,7 +570,11 @@ func (m *MemoryTimeSeriesStore) WriteBatch(_ context.Context, points []Point) (W
 		if _, exists := m.raw[key]; exists {
 			res.Duplicates++
 			res.Rejected++
-			res.Reasons = append(res.Reasons, Reject{Index: i, PointID: p.PointID, Reason: model.RejectDuplicate, Message: "同 (pointId,ts) 已存在"})
+			idx := i
+			if p.HasReqIndex {
+				idx = p.ReqIndex
+			}
+			res.Reasons = append(res.Reasons, Reject{Index: idx, PointID: p.PointID, Reason: model.RejectDuplicate, Message: "同 (pointId,ts) 已存在"})
 			continue
 		}
 		p.TS, p.Mode, p.Flag = ts, mode, flag
@@ -547,13 +692,17 @@ func downsample(series Series, interval time.Duration) (Series, error) {
 	return out, nil
 }
 
-// CapSamples keeps the first N downsampled buckets and marks the series
-// truncated, matching the OpenAPI maxPoints contract.
+// CapSamples keeps the newest N downsampled buckets (the tail) and marks the
+// series truncated. Dropping the head is intentional: a trend must never lose
+// the most recent data (P0-3).
 func CapSamples(series Series, max int) Series {
-	if max <= 0 || len(series.Samples) <= max {
+	if max <= 0 {
+		max = 1200
+	}
+	if len(series.Samples) <= max {
 		return series
 	}
-	series.Samples = series.Samples[:max]
+	series.Samples = series.Samples[len(series.Samples)-max:]
 	series.Truncated = true
 	return series
 }

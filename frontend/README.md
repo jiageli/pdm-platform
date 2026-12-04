@@ -39,7 +39,7 @@ npm run check        # svelte-check 类型/模板检查
 npm test -- --run    # Vitest + Testing Library；无需后端，覆盖登录/守卫/列表/空态/403/权限隐藏
 npm run check        # svelte-check 类型/模板检查
 npm run check:seed   # 校验 mock 的组织树/闭包/账号与 backend/internal/store/seed.go 完全一致
-npm run smoke        # 本地 mock API 级流程自检（36 项，含 P0-B 遥测/告警/趋势，不作为真实后端 E2E 证据）
+npm run smoke        # 本地 mock API 级流程自检（38 项，含 P0-B 遥测/告警/趋势 maxPoints，不作为真实后端 E2E 证据）
 ```
 
 真实后端 E2E 必须显式提供地址与种子密码；未设置 `PDM_E2E_BASE_URL` 时该用例 skip：
@@ -85,6 +85,7 @@ scripts/
 ## 已知限制
 
 - P0-B 趋势依赖后端 `GET /equipments/{id}/series` 与 `TimeSeriesStore`；无数据时 TrendChart 只展示空态，不初始化 ECharts。
+- 趋势按范围显式传 `maxPoints`（1 h=1200、24 h=1500、7 d=2100）；服务端 `CapSamples` 必须保留最新桶（尾部截断）。页面不客户端截断，也不补造缺失桶。
 - 在线监测/告警使用 3 s / 10 s 轮询；SSE 以 fetch + ReadableStream 携带 Bearer 头，EventSource 无法自定义 Authorization，故未使用 EventSource。
 - 首页“健康度趋势”是本次会话按 3 s 轮询 `/monitor/overview` 的真实均值采样；按日健康快照属 P1，页面不补造历史点。
 - 设备 Token 明文只保留当前页面内存；OpenAPI 未提供 Token 列表接口，因此只能吊销本会话刚创建的 Token。

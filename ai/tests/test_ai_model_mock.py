@@ -36,9 +36,13 @@ class ModelPathTest(unittest.TestCase):
             llm_base_url="https://qwen.invalid/v1",
             llm_api_key="secret-test-key",
             llm_model="qwen-test",
+            enable_v1=True,
+            api_token="test-token",
         )
         self.app = create_app(self.settings)
-        self.client = TestClient(self.app)
+        self.client = TestClient(
+            self.app, headers={"Authorization": "Bearer test-token"}
+        )
         self.client.__enter__()
         self.calls = 0
         self.handler = None

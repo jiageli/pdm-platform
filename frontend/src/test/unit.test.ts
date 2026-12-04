@@ -4,6 +4,7 @@ import { safeRedirect } from '../utils/format'
 import { validateThresholdLevels, defaultThresholds } from '../utils/thresholds'
 import { changedKeys } from '../utils/diff'
 import { permissionsForRole } from '../utils/roles'
+import { SERIES_MAX_POINTS, seriesMaxPoints } from '../utils/series'
 import type { Threshold } from '../api/types'
 
 describe('router guard', () => {
@@ -124,5 +125,15 @@ describe('角色权限投影', () => {
       expect(permissionsForRole(role)).not.toContain('equipment:write')
       expect(permissionsForRole(role)).not.toContain('audit:read')
     }
+  })
+})
+
+describe('趋势桶上限（P0-3 前端契约）', () => {
+  it('1 h/24 h/7 d 分别请求 1200/1500/2100 桶，24 h/7 d 覆盖完整窗口', () => {
+    expect(SERIES_MAX_POINTS).toEqual({ '1h': 1200, '24h': 1500, '7d': 2100 })
+    expect(seriesMaxPoints('24h')).toBe(1500)
+    expect(seriesMaxPoints('7d')).toBe(2100)
+    expect(seriesMaxPoints('24h')).toBeGreaterThanOrEqual(1440)
+    expect(seriesMaxPoints('7d')).toBeGreaterThanOrEqual(2016)
   })
 })

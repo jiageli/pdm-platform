@@ -3,14 +3,12 @@
 # against the public :30030 edge. Go-only cases (B-04/B-11/B-12/D-04/D-07/D-08)
 # are run separately and recorded in backend-report.md.
 #
-# Requirements: curl, jq, python3, a running PDM backend and PDM_SEED_PASSWORD.
-# PDM_ACCEPT_SQLITE points at the local SQLite file used by the running dev
-# instance; compose/MySQL runs use the SQL in the task book instead.
+# Requirements: curl, jq, a running PDM backend/nginx edge and PDM_SEED_PASSWORD.
+# This script only uses public HTTP responses: no SQLite/MySQL direct reads.
 set -euo pipefail
 BASE="${BASE:-http://127.0.0.1:30030}"
 EVID="${EVID:-$(cd "$(dirname "$0")/.." && pwd)/artifacts/p0b}"
 : "${PDM_SEED_PASSWORD:?PDM_SEED_PASSWORD must be set}"
-: "${PDM_ACCEPT_SQLITE:?PDM_ACCEPT_SQLITE must point at the dev SQLite file}"
 mkdir -p "$EVID"
 rm -f "$EVID"/b*.json "$EVID"/d*.json "$EVID"/*.http "$EVID"/*.sql
 
@@ -21,14 +19,6 @@ login() {
   curl -sf -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' \
     -d "{\"username\":\"$1\",\"password\":\"$PDM_SEED_PASSWORD\"}" -o "$EVID/login-$1.json"
   jq -er '.token' "$EVID/login-$1.json"
-}
-rawcount() {
-  python3 - "$PDM_ACCEPT_SQLITE" "$1" <<'PY'
-import sqlite3, sys
-con = sqlite3.connect(sys.argv[1])
-print(con.execute("SELECT COUNT(*) FROM telemetry_raw WHERE batch_id = ?", (sys.argv[2],)).fetchone()[0])
-con.close()
-PY
 }
 tsnow() { date -u +%Y-%m-%dT%H:%M:%S.%3NZ; }
 
@@ -60,8 +50,9 @@ TS=$(tsnow)
 curl -s -X POST "$BASE/api/v1/telemetry/points" -H "$DEV" -H 'Content-Type: application/json' \
   -d "{\"batchId\":\"b01-batch-0001\",\"mode\":\"REALTIME\",\"deviceId\":\"$EQ\",\"points\":[{\"pointId\":\"$PT\",\"ts\":\"$TS\",\"value\":1,\"quality\":\"GOOD\"},{\"pointId\":\"$PT\",\"ts\":\"$TS\",\"value\":1,\"quality\":\"GOOD\"},{\"pointId\":\"$PT\",\"ts\":\"$TS\",\"value\":1,\"quality\":\"GOOD\"}]}" -o "$EVID/b01.json"
 jq -e '.accepted==1 and .rejected==2 and .duplicates==2' "$EVID/b01.json" >/dev/null
-[ "$(rawcount b01-batch-0001)" = 1 ] || fail "B-01 raw rows != 1"
-pass "B-01 duplicate points -> accepted=1 rejected=2 duplicates=2 raw=1"
+curl -sf "$BASE/api/v1/telemetry/latest?deviceId=$EQ&pointId=$PT" -H "$AUTH" -o "$EVID/b01-latest.json"
+jq -e '.items|length==1' "$EVID/b01-latest.json" >/dev/null
+pass "B-01 duplicate points -> accepted=1 rejected=2 duplicates=2 (API)"
 
 # B-02
 T=$(tsnow)
@@ -79,12 +70,11 @@ pass "B-02 out-of-order stored, latest stays 7, OUT_OF_ORDER quality event"
 TS=$(tsnow)
 BODY="{\"batchId\":\"b10-batch-0001\",\"mode\":\"REALTIME\",\"deviceId\":\"$EQ\",\"points\":[{\"pointId\":\"$PT\",\"ts\":\"$TS\",\"value\":1,\"quality\":\"GOOD\"}]}"
 curl -s -X POST "$BASE/api/v1/telemetry/points" -H "$DEV" -H 'Content-Type: application/json' -d "$BODY" -o "$EVID/b10a.json"
-C1=$(rawcount b10-batch-0001)
 curl -s -X POST "$BASE/api/v1/telemetry/points" -H "$DEV" -H 'Content-Type: application/json' -d "$BODY" -o "$EVID/b10b.json"
-C2=$(rawcount b10-batch-0001)
-[ "$C1" = "$C2" ] || fail "B-10 raw row count changed $C1 -> $C2"
-jq -e '.idempotent==true' "$EVID/b10b.json" >/dev/null
-pass "B-10 same batch replay idempotent, raw rows unchanged"
+jq -e '.idempotent==true and .accepted==1 and .rejected==0' "$EVID/b10b.json" >/dev/null
+FIRST_ACCEPTED=$(jq -r .accepted "$EVID/b10a.json")
+[ "$FIRST_ACCEPTED" = "$(jq -r .accepted "$EVID/b10b.json")" ] || fail "B-10 accepted count differs on replay"
+pass "B-10 same batch replay idempotent (accepted/result snapshot identical)"
 
 # B-14
 S1=$(curl -s -o "$EVID/b14-a.json" -w '%{http_code}' "$BASE/api/v1/alarms" -H "Authorization: Bearer $TOK")

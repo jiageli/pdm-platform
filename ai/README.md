@@ -3,8 +3,12 @@
 PDM Python AI 服务（FastAPI，容器内 `:8090`，compose 仅回环映射）。
 
 - **P0-A 兼容**：`GET /health` 字段固定为 `status/service/phase/model_configured`。
+- **P0-B 默认面**：只挂载 `GET /health`；AI-02/AI-03 `/v1/*` 为 P1 能力，默认不挂载
+  （`PDM_AI_ENABLE_V1` 未开），因此 P0-B 网络面上不存在未鉴权 AI 接口。
 - **P1-ready 加法能力**：AI-02 诊断建议、AI-03 知识库问答、BM25/可选 embedding RAG、
-  Qwen 主 / DeepSeek 备路由、安全拦截与规则降级。
+  Qwen 主 / DeepSeek 备路由、安全拦截与规则降级。显式开启 `/v1` 时必须同时配置
+  `PDM_AI_API_TOKEN`，否则启动失败（fail-closed）；所有 `/v1` 请求需 Bearer Token，
+  请求体默认上限 1 MiB。
 - **P0-B 后端不调用 AI**（阶段非目标），因此告警/健康度/监测主流程不受本服务影响。
   完整契约见 [`AI-CONTRACT.md`](AI-CONTRACT.md)。
 
@@ -31,7 +35,11 @@ python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 uvicorn app.main:app --host 127.0.0.1 --port 8090
 curl -sf http://127.0.0.1:8090/health
-curl -s http://127.0.0.1:8090/v1/contracts
+# P0-B 默认没有 /v1；仅 P1 联调时显式开启：
+#   PDM_AI_ENABLE_V1=true PDM_AI_API_TOKEN='<runtime-secret>' \
+#   uvicorn app.main:app --host 127.0.0.1 --port 8090
+# curl -s -H "Authorization: Bearer <runtime-secret>" \
+#   http://127.0.0.1:8090/v1/contracts
 ```
 
 `deploy/ai.Dockerfile` 不变：安装 `ai/requirements.txt` 后执行
@@ -55,6 +63,9 @@ curl -s http://127.0.0.1:8090/v1/contracts
 | `PDM_KNOWLEDGE_DIR` | 否 | `ai/knowledge` | 知识库目录 |
 | `PDM_WEB_SEARCH_DEFAULT` | 否 | `false` | 联网开关默认值 |
 | `PDM_LOG_LEVEL` | 否 | `INFO` | 日志级别 |
+| `PDM_AI_ENABLE_V1` | 否 | `false` | 是否挂载 P1 `/v1/*`；P0-B 默认关 |
+| `PDM_AI_API_TOKEN` | 开 `/v1` 时必填 | 空 | `/v1` Bearer Token；空值 + 开启时启动失败 |
+| `PDM_AI_MAX_BODY_BYTES` | 否 | `1048576` | `/v1` 请求体上限（Content-Length） |
 
 `PDM_LLM_*` 全空、部分为空或格式任意均不阻止启动；模型不可达只影响 AI-02/03
 的 `source/degraded`，不影响 `/health`。
@@ -67,9 +78,10 @@ pytest -q
 PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v
 ```
 
-- 有 FastAPI/httpx/pydantic 的环境运行完整 59 项（模型路径使用 `httpx.MockTransport`）。
+- 有 FastAPI/httpx/pydantic 的环境运行完整 63 项（模型路径使用 `httpx.MockTransport`）。
 - 干净系统 Python 无第三方依赖时，stdlib 健康/懒导入/RAG/安全/机制测试仍通过，
-  依赖 FastAPI 的测试自动 `skip`，不阻塞 P0-A 门禁。
+  依赖 FastAPI 的测试自动 `skip`，不阻塞 P0-A 门禁；`skip` 数必须在报告中列明，
+  不能写成“全量通过”。
 - `delivery.yaml` 的 AI 门禁命令仍为 `cd ai && PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v`。
 
 ## 降级与安全
@@ -84,4 +96,6 @@ PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v
 
 - 不做训练/标注/微调；模型只做集成。
 - 不新建 `ai-service/`；不改 backend/frontend/openapi/history migrations。
-- 联网检索、真实 embedding、生产鉴权/RBAC、多实例熔断共享不在本节点验收范围。
+- `/v1` 的 Bearer Token 只是 P1-ready 暴露前的准入闸；完整 JWT/RBAC、限流、多实例
+  共享熔断仍属 P1，不在本节点验收范围。
+- 联网检索、真实 embedding 不在本节点验收范围。

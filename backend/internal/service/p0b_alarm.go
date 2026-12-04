@@ -149,7 +149,9 @@ func (s *Service) HandleAlarm(ctx context.Context, p *auth.Principal, rawID stri
 			return err
 		}
 		var hs model.HealthScore
-		_ = tx.Where("equipment_id = ?", cur.EquipmentID).First(&hs).Error
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("equipment_id = ?", cur.EquipmentID).First(&hs).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
 		if cur.Status == model.AlarmStatusHandled {
 			out.Idempotent = true
 			out.ScoreRestored = 0
@@ -260,8 +262,18 @@ func (s *Service) AlarmChangeEvents(ctx context.Context, p *auth.Principal, sinc
 	if err != nil {
 		return nil, "", false, model.NewError(500, model.CodeInternal, "读取数据范围失败")
 	}
+	// P1-3: push the organization scope down to SQL and fetch alarms in one
+	// batch instead of N+1 per change.
+	q := s.Store.DB.WithContext(ctx).Model(&model.AlarmChange{}).
+		Select("alarm_changes.*").
+		Joins("JOIN alarms a ON a.id = alarm_changes.alarm_id").
+		Joins("JOIN equipments e ON e.id = a.equipment_id AND e.deleted_at IS NULL").
+		Where("alarm_changes.seq > ?", since)
+	if !sc.All {
+		q = q.Where("e.org_id IN ?", sc.OrgIDs)
+	}
 	var changes []model.AlarmChange
-	if err := s.Store.DB.WithContext(ctx).Where("seq > ?", since).Order("seq asc").Limit(limit + 1).Find(&changes).Error; err != nil {
+	if err := q.Order("alarm_changes.seq asc").Limit(limit + 1).Find(&changes).Error; err != nil {
 		return nil, "", false, model.NewError(500, model.CodeInternal, "查询告警变更失败")
 	}
 	hasMore := len(changes) > limit
@@ -269,18 +281,27 @@ func (s *Service) AlarmChangeEvents(ctx context.Context, p *auth.Principal, sinc
 		changes = changes[:limit]
 	}
 	next := strconv.FormatUint(since, 10)
+	if len(changes) == 0 {
+		return []AlarmChangeEvent{}, next, hasMore, nil
+	}
+	ids := make([]model.ID, 0, len(changes))
+	for _, ch := range changes {
+		ids = append(ids, ch.AlarmID)
+	}
+	var alarms []model.Alarm
+	if err := s.Store.DB.WithContext(ctx).Where("id IN ?", ids).Find(&alarms).Error; err != nil {
+		return nil, "", false, model.NewError(500, model.CodeInternal, "查询告警失败")
+	}
+	byID := make(map[model.ID]model.Alarm, len(alarms))
+	for _, a := range alarms {
+		byID[a.ID] = a
+	}
 	events := make([]AlarmChangeEvent, 0, len(changes))
 	for _, ch := range changes {
 		next = strconv.FormatUint(ch.Seq, 10)
-		var a model.Alarm
-		if err := s.Store.DB.WithContext(ctx).Where("id = ?", ch.AlarmID).First(&a).Error; err != nil {
+		a, ok := byID[ch.AlarmID]
+		if !ok {
 			continue
-		}
-		if !sc.All {
-			var eq model.Equipment
-			if err := s.Store.DB.WithContext(ctx).Select("org_id").Where("id = ?", a.EquipmentID).First(&eq).Error; err != nil || !sc.Contains(eq.OrgID) {
-				continue
-			}
 		}
 		events = append(events, AlarmChangeEvent{Seq: ch.Seq, Alarm: a})
 	}

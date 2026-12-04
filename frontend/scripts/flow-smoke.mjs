@@ -262,6 +262,34 @@ async function main() {
     JSON.stringify(series.body)
   )
 
+  const series24 = await request(
+    'GET',
+    `/api/v1/equipments/${eqId}/series?point=${pointId}&range=24h&maxPoints=1500`,
+    { token }
+  )
+  check(
+    'P0-B 24h 趋势 maxPoints=1500、1m 桶且返回最新桶（P0-3）',
+    series24.status === 200 &&
+      series24.body.interval === '1m' &&
+      series24.body.samples.length >= 1 &&
+      series24.body.truncated === false,
+    JSON.stringify({ interval: series24.body.interval, samples: series24.body.samples.length })
+  )
+
+  const series7d = await request(
+    'GET',
+    `/api/v1/equipments/${eqId}/series?point=${pointId}&range=7d&maxPoints=2100`,
+    { token }
+  )
+  check(
+    'P0-B 7d 趋势 maxPoints=2100、5m 桶且返回最新桶（P0-3）',
+    series7d.status === 200 &&
+      series7d.body.interval === '5m' &&
+      series7d.body.samples.length >= 1 &&
+      series7d.body.truncated === false,
+    JSON.stringify({ interval: series7d.body.interval, samples: series7d.body.samples.length })
+  )
+
   const badQuality = await request('POST', '/api/v1/telemetry/points', {
     headers: { 'X-Device-Token': deviceToken },
     json: {
