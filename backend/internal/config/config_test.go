@@ -93,3 +93,36 @@ func TestLoadRejectsUnsupportedDriver(t *testing.T) {
 		t.Fatal("unsupported driver accepted")
 	}
 }
+
+func TestLoadProdRequiresExplicitRedis(t *testing.T) {
+	baseEnv(t)
+	t.Setenv("PDM_ENV", "prod")
+	t.Setenv("PDM_DB_DRIVER", "mysql")
+	t.Setenv("PDM_DB_PASSWORD", "longpassword")
+	t.Setenv("PDM_DB_DSN", "pdm:longpassword@tcp(127.0.0.1:3306)/pdm?parseTime=true")
+	t.Setenv("PDM_REDIS_ADDR", "")
+	t.Setenv("PDM_REDIS_PASSWORD", "")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PDM_REDIS_ADDR") {
+		t.Fatalf("prod without PDM_REDIS_ADDR accepted or wrong error: %v", err)
+	}
+	t.Setenv("PDM_REDIS_ADDR", "change-me-redis:6379")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PDM_REDIS_ADDR") {
+		t.Fatalf("prod placeholder PDM_REDIS_ADDR accepted or wrong error: %v", err)
+	}
+	t.Setenv("PDM_REDIS_ADDR", "redis:6379")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PDM_REDIS_PASSWORD") {
+		t.Fatalf("prod without PDM_REDIS_PASSWORD accepted or wrong error: %v", err)
+	}
+	t.Setenv("PDM_REDIS_PASSWORD", "change-me-redis-password")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PDM_REDIS_PASSWORD") {
+		t.Fatalf("prod placeholder PDM_REDIS_PASSWORD accepted: %v", err)
+	}
+	t.Setenv("PDM_REDIS_PASSWORD", "long-redis-password")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("valid prod redis rejected: %v", err)
+	}
+	if c.RedisMode != "redis" {
+		t.Fatalf("prod must use redis mode, got %q", c.RedisMode)
+	}
+}

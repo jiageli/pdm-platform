@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/jiageli/pdm-platform/backend/internal/auth"
 	"github.com/jiageli/pdm-platform/backend/internal/model"
@@ -160,36 +159,31 @@ func (s *Service) UpdateThresholds(ctx context.Context, p *auth.Principal, rawPo
 	if aerr != nil {
 		return model.ThresholdSet{}, aerr
 	}
-	var pt model.Point
-	err := s.Store.DB.WithContext(ctx).Where("id = ? AND deleted_at IS NULL", id).First(&pt).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return model.ThresholdSet{}, model.NotFound("测点不存在")
-	}
+	sc, err := s.scopeFor(ctx, p)
 	if err != nil {
-		return model.ThresholdSet{}, model.NewError(500, model.CodeInternal, "查询测点失败")
-	}
-	if aerr := s.checkPointScope(ctx, p, pt); aerr != nil {
-		return model.ThresholdSet{}, aerr
-	}
-	var orgID model.ID
-	var eq model.Equipment
-	if err := s.Store.DB.WithContext(ctx).Select("org_id").Where("id = ?", pt.EquipmentID).First(&eq).Error; err == nil {
-		orgID = eq.OrgID
+		return model.ThresholdSet{}, model.NewError(500, model.CodeInternal, "读取数据范围失败")
 	}
 	var rows []model.Threshold
 	err = s.Store.Tx(ctx, func(tx *gorm.DB) error {
-		// Lock the point row on MySQL so two concurrent threshold PUTs cannot
-		// both pass the version check and overwrite each other.
-		q := tx.Where("id = ?", id)
-		if s.Store.IsMySQL() {
-			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
-		var locked model.Point
-		if err := q.First(&locked).Error; err != nil {
+		// Mandatory: the row lock used by threshold writes must filter
+		// deleted_at IS NULL. A soft-deleted point can therefore never have
+		// thresholds written back (requirement §5.5, A-30).
+		pt, err := s.lockPoint(tx, id)
+		if err != nil {
 			return err
 		}
+		var eq model.Equipment
+		if err := tx.Select("org_id").Where("id = ? AND deleted_at IS NULL", pt.EquipmentID).First(&eq).Error; err != nil {
+			return err
+		}
+		if !sc.Contains(eq.OrgID) {
+			return model.Forbidden("无权访问该组织的数据")
+		}
+		// Lock order: points -> thresholds. The point lock already serialises
+		// every threshold writer/point deleter for this point.
 		var existing []model.Threshold
-		if err := tx.Where("point_id = ?", id).Find(&existing).Error; err != nil {
+		q := s.lockQuery(tx).Where("point_id = ?", id).Order("level asc")
+		if err := q.Find(&existing).Error; err != nil {
 			return err
 		}
 		before := thresholdSet(id, existing)
@@ -218,7 +212,7 @@ func (s *Service) UpdateThresholds(ctx context.Context, p *auth.Principal, rawPo
 		rows = batch
 		m.Actor = p
 		after := thresholdSet(id, rows)
-		return writeAudit(tx, m, "THRESHOLD_UPDATE", "threshold", id.String(), &orgID, before, after)
+		return writeAudit(tx, m, "THRESHOLD_UPDATE", "threshold", id.String(), &eq.OrgID, before, after)
 	})
 	if err != nil {
 		var conflict *thresholdConflict
@@ -227,6 +221,10 @@ func (s *Service) UpdateThresholds(ctx context.Context, p *auth.Principal, rawPo
 		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return model.ThresholdSet{}, model.NotFound("测点不存在")
+		}
+		var ae *model.AppError
+		if errors.As(err, &ae) {
+			return model.ThresholdSet{}, ae
 		}
 		return model.ThresholdSet{}, model.NewError(500, model.CodeInternal, "更新阈值失败")
 	}

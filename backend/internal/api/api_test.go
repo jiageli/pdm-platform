@@ -151,6 +151,10 @@ func TestHealthAndAuthBoundary(t *testing.T) {
 	if code != 200 || body["status"] != "UP" {
 		t.Fatalf("health: %d %v", code, body)
 	}
+	components, _ := body["components"].(map[string]any)
+	if components == nil || components["db"] != "UP" || components["redis"] != "MEMORY" {
+		t.Fatalf("dev memory health must report redis=MEMORY, got %v", body["components"])
+	}
 	code, body = e.request(t, http.MethodGet, "/api/v1/equipments", "", nil)
 	if code != 401 || body["code"] != "UNAUTHORIZED" {
 		t.Fatalf("anonymous list: %d %v", code, body)
@@ -853,5 +857,13 @@ func TestRedisOutageFailsClosed(t *testing.T) {
 	code, body := e.request(t, http.MethodGet, "/api/v1/equipments", e.tokens["admin"], nil)
 	if code != 503 || body["code"] != "DEPENDENCY_UNAVAILABLE" {
 		t.Fatalf("redis outage not fail-closed: %d %v", code, body)
+	}
+	code, body = e.request(t, http.MethodGet, "/api/v1/health", "", nil)
+	if code != 503 || body["status"] != "DOWN" {
+		t.Fatalf("health lied about redis outage: %d %v", code, body)
+	}
+	components, _ := body["components"].(map[string]any)
+	if components == nil || components["redis"] != "DOWN" {
+		t.Fatalf("health must report redis=DOWN, got %v", body["components"])
 	}
 }
