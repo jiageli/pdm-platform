@@ -45,6 +45,9 @@
 | `PDM_LLM_MODEL` | 否 | 空 | P1 占位；P0-A 不使用 |
 
 `PDM_LLM_*` 全部为空、部分为空或格式任意均不阻止启动；P0-A 不校验也不调用它们。
+端点、Key 与模型名均不进入 `/health` 响应；`Settings` 的整个 LLM 组
+（base URL / API Key / model）均为 `repr=False`，避免误打日志泄露。
+`GET /health` 不探测 LLM 端点，因此模型不可达不影响 P0-A 健康状态。
 
 ## 5. 启动与依赖
 

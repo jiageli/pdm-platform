@@ -31,9 +31,11 @@ class Settings:
 
     service_name: str = "pdm-ai"
     phase: str = "P0-A"
-    llm_base_url: str = ""
+    # The whole LLM group is excluded from repr: a stray ``repr(settings)``
+    # in a log line must never disclose the endpoint, credential or model.
+    llm_base_url: str = field(default="", repr=False)
     llm_api_key: str = field(default="", repr=False)
-    llm_model: str = ""
+    llm_model: str = field(default="", repr=False)
 
     @property
     def model_configured(self) -> bool:

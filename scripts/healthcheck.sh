@@ -2,7 +2,7 @@
 # 健康检查：scripts/healthcheck.sh [url]
 set -eu
 
-URL="${1:-http://127.0.0.1:8080/api/v1/health}"
+URL="${1:-http://127.0.0.1:30030/api/v1/health}"
 TRIES="${PDM_HEALTH_TRIES:-10}"
 SLEEP="${PDM_HEALTH_SLEEP:-2}"
 

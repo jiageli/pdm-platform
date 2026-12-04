@@ -11,7 +11,7 @@ PDM_DEPLOY=1 bash scripts/deploy-server.sh
 ## 健康检查
 
 ```bash
-bash scripts/healthcheck.sh http://127.0.0.1:8080/api/v1/health
+bash scripts/healthcheck.sh http://127.0.0.1:30030/api/v1/health
 ```
 
 ## 回滚
@@ -28,7 +28,7 @@ bash scripts/healthcheck.sh
 |---|---|---|
 | 8080 不通 | `docker compose ps`、容器日志 | 看 DB 连接与迁移是否完成 |
 | 时序写入卡住 | 队列积压、磁盘 | 降采样写入、清理旧分片 |
-| AI 超时 | `PDM_LLM_BASE_URL`、配额 | 自动降级为规则建议，不阻塞主流程 |
+| AI 超时（P1） | `PDM_LLM_BASE_URL`、配额 | P0-A 无 LLM 调用；P1 自动降级为规则建议，不阻塞主流程 |
 | 磁盘满 | `du -sh data/ logs/` | 清理过期备份与日志 |
 
 ## 备份
