@@ -120,6 +120,7 @@
             class="input"
             name="username"
             autocomplete="username"
+            maxlength="64"
             placeholder="例如 admin"
             bind:value={username}
             disabled={loading}
@@ -134,6 +135,7 @@
             name="password"
             type="password"
             autocomplete="current-password"
+            maxlength="128"
             placeholder="由 PDM_SEED_PASSWORD 注入"
             bind:value={password}
             disabled={loading}

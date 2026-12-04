@@ -118,7 +118,6 @@
       errors.paramCode = '参数编码需为 2–64 位字母、数字或下划线'
     }
     if (!form.name.trim()) errors.name = '参数名称必填'
-    if (!form.unit.trim()) errors.unit = '单位必填（可为空字符串以外的描述）'
     const min = form.rangeMin === '' ? null : Number(form.rangeMin)
     const max = form.rangeMax === '' ? null : Number(form.rangeMax)
     if (min !== null && !Number.isFinite(min)) errors.rangeMin = '必须为数字'
@@ -171,7 +170,7 @@
           rangeMin: form.rangeMin === '' ? null : Number(form.rangeMin),
           rangeMax: form.rangeMax === '' ? null : Number(form.rangeMax),
           precision: form.precision === '' ? null : Number(form.precision),
-          description: form.description.trim() || undefined,
+          description: form.description.trim(),
           relatedModels: parseModels(form.relatedModels)
         }
         const updated = await updateParameter(editing.id, payload)
@@ -351,9 +350,8 @@
         {#if fieldErrors.name}<span class="form-error">{fieldErrors.name}</span>{/if}
       </div>
       <div class="field">
-        <label for="param-unit">单位 <span class="required">*</span></label>
-        <input id="param-unit" class="input" bind:value={form.unit} maxlength="32" placeholder="mm/s" data-testid="param-unit" />
-        {#if fieldErrors.unit}<span class="form-error">{fieldErrors.unit}</span>{/if}
+        <label for="param-unit">单位</label>
+        <input id="param-unit" class="input" bind:value={form.unit} maxlength="32" placeholder="mm/s（无量纲可留空）" data-testid="param-unit" />
       </div>
       <div class="field">
         <label for="param-value-type">值类型</label>

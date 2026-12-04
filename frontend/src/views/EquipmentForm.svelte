@@ -103,6 +103,15 @@
         errors[key] = '必须为不小于 0 的数字'
       }
     }
+    if (form.ratedSpeedRpm !== '' && (!Number.isInteger(Number(form.ratedSpeedRpm)) || Number(form.ratedSpeedRpm) < 0)) {
+      errors.ratedSpeedRpm = '额定转速必须为非负整数'
+    }
+    const tags = form.tags
+      .split(/[,，]/)
+      .map((tag) => tag.trim())
+      .filter(Boolean)
+    if (tags.length > 20) errors.tags = '标签最多 20 个'
+    else if (tags.some((tag) => tag.length > 32)) errors.tags = '每个标签最多 32 个字符'
     fieldErrors = errors
     return Object.keys(errors).length === 0
   }
@@ -132,18 +141,19 @@
           version,
           name: form.name.trim(),
           type: form.type,
-          model: optional(form.model),
-          manufacturer: optional(form.manufacturer),
-          commissionDate: optional(form.commissionDate),
-          location: optional(form.location),
-          line: optional(form.line),
+          // 编辑时显式提交空串以支持清空可选文本字段（后端 *string 语义）。
+          model: form.model.trim(),
+          manufacturer: form.manufacturer.trim(),
+          commissionDate: form.commissionDate,
+          location: form.location.trim(),
+          line: form.line.trim(),
           ratedPowerKw: numeric(form.ratedPowerKw),
           ratedSpeedRpm: numeric(form.ratedSpeedRpm),
           ratedVoltageV: numeric(form.ratedVoltageV),
           ratedCurrentA: numeric(form.ratedCurrentA),
           status: form.status,
           tags,
-          remark: optional(form.remark)
+          remark: form.remark.trim()
         })
         notify('success', `设备 ${updated.code} 已更新（version ${updated.version}）`)
         navigate(`/equipments/${updated.id}`, { replace: true })
@@ -268,15 +278,16 @@
           <div class="field">
             <label for="orgId">所属组织 <span class="required">*</span></label>
             {#if orgs.length}
-              <select id="orgId" class="select" bind:value={form.orgId}>
+              <select id="orgId" class="select" bind:value={form.orgId} disabled={editing}>
                 <option value="">请选择组织</option>
                 {#each orgs as org (org.id)}
                   <option value={org.id}>{'　'.repeat(org.depth)}{org.name}（{org.id}）</option>
                 {/each}
               </select>
             {:else}
-              <input id="orgId" class="input" bind:value={form.orgId} placeholder="组织 ID，例如 1" />
+              <input id="orgId" class="input" bind:value={form.orgId} placeholder="组织 ID，例如 1" disabled={editing} />
             {/if}
+            {#if editing}<span class="field-hint">编辑接口不接受 orgId 变更；如需迁移组织请走管理员流程。</span>{/if}
             {#if fieldErrors.orgId}<span class="form-error">{fieldErrors.orgId}</span>{/if}
           </div>
           <div class="field">
@@ -345,6 +356,7 @@
           <div class="field span-2">
             <label for="tags">标签</label>
             <input id="tags" class="input" bind:value={form.tags} placeholder="以逗号分隔，例如 关键机组, 高温" />
+            {#if fieldErrors.tags}<span class="form-error">{fieldErrors.tags}</span>{/if}
           </div>
           <div class="field span-2">
             <label for="remark">备注</label>

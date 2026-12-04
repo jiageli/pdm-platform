@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/jiageli/pdm-platform/backend/internal/auth"
 	"github.com/jiageli/pdm-platform/backend/internal/model"
@@ -181,11 +180,11 @@ func validateSensor(in *model.SensorCreate) *model.AppError {
 	return nil
 }
 
-func (s *Service) validateSensorParams(ctx context.Context, codes []string) ([]string, *model.AppError) {
+func normalizeParamCodes(codes []string) ([]string, *model.AppError) {
 	seen := map[string]bool{}
 	uniq := make([]string, 0, len(codes))
 	for _, c := range codes {
-		if c == "" {
+		if strings.TrimSpace(c) == "" {
 			return nil, model.FieldError("paramCodes", "REQUIRED", "参数编码不能为空")
 		}
 		if seen[c] {
@@ -194,109 +193,104 @@ func (s *Service) validateSensorParams(ctx context.Context, codes []string) ([]s
 		seen[c] = true
 		uniq = append(uniq, c)
 	}
-	var count int64
-	if err := s.Store.DB.WithContext(ctx).Model(&model.Parameter{}).Where("param_code IN ? AND deleted_at IS NULL", uniq).Count(&count).Error; err != nil {
-		return nil, model.NewError(500, model.CodeInternal, "校验参数失败")
-	}
-	if int(count) != len(uniq) {
-		return nil, model.FieldError("paramCodes", "NOT_FOUND", "包含不存在的参数编码")
+	if len(uniq) < 1 || len(uniq) > 20 {
+		return nil, model.FieldError("paramCodes", "RANGE", "参数必须选择 1-20 个")
 	}
 	return uniq, nil
-}
-
-func (s *Service) resolveEquipment(ctx context.Context, sc Scope, raw string) (model.ID, model.ID, *model.AppError) {
-	id, err := model.ParseID(raw)
-	if err != nil {
-		return 0, 0, model.FieldError("equipmentId", "INVALID", "设备 ID 不合法")
-	}
-	var e model.Equipment
-	if err := s.Store.DB.WithContext(ctx).Where("id = ? AND deleted_at IS NULL", id).First(&e).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return 0, 0, model.FieldError("equipmentId", "NOT_FOUND", "设备不存在")
-		}
-		return 0, 0, model.NewError(500, model.CodeInternal, "查询设备失败")
-	}
-	if !sc.Contains(e.OrgID) {
-		return 0, 0, model.Forbidden("无权操作该组织的数据")
-	}
-	return id, e.OrgID, nil
 }
 
 func (s *Service) CreateSensor(ctx context.Context, p *auth.Principal, in model.SensorCreate, m Meta) (model.Sensor, *model.AppError) {
 	if aerr := validateSensor(&in); aerr != nil {
 		return model.Sensor{}, aerr
 	}
+	codes, aerr := normalizeParamCodes(in.ParamCodes)
+	if aerr != nil {
+		return model.Sensor{}, aerr
+	}
 	sc, err := s.scopeFor(ctx, p)
 	if err != nil {
 		return model.Sensor{}, model.NewError(500, model.CodeInternal, "读取数据范围失败")
 	}
-	codes, aerr := s.validateSensorParams(ctx, in.ParamCodes)
-	if aerr != nil {
-		return model.Sensor{}, aerr
-	}
-	var eqID *model.ID
-	var orgID *model.ID
+	var requestedEq *model.ID
 	if in.EquipmentID != nil && *in.EquipmentID != "" {
-		id, eqOrg, aerr := s.resolveEquipment(ctx, sc, *in.EquipmentID)
+		id, aerr := pathID(*in.EquipmentID)
 		if aerr != nil {
-			return model.Sensor{}, aerr
+			return model.Sensor{}, model.FieldError("equipmentId", "INVALID", "设备 ID 不合法")
 		}
-		eqID = &id
-		orgID = &eqOrg
-	} else if !p.IsAdmin() {
-		// An unbound sensor created by a non-admin belongs to that user's
-		// organization. Only ADMIN may create rows without an owner, which form
-		// the ADMIN-only global pool.
-		ownOrg := p.OrgID
-		orgID = &ownOrg
-	}
-	var exists int64
-	if err := s.Store.DB.WithContext(ctx).Model(&model.Sensor{}).Where("sensor_sn = ?", in.SensorSN).Count(&exists).Error; err != nil {
-		return model.Sensor{}, model.NewError(500, model.CodeInternal, "校验传感器编号失败")
-	}
-	if exists > 0 {
-		return model.Sensor{}, model.Duplicated("sensorSn", "传感器编号已存在")
+		requestedEq = &id
 	}
 	status := in.Status
 	if status == "" {
 		status = model.StatusEnabled
 	}
-	sn := model.Sensor{
-		SensorSN: in.SensorSN, Type: in.Type, Manufacturer: in.Manufacturer, Model: in.Model,
-		EquipmentID: eqID, OrgID: orgID, InstallPosition: in.InstallPosition, Status: status, Version: 1,
-		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-	}
-	if err := s.Store.Tx(ctx, func(tx *gorm.DB) error {
-		if err := tx.Create(&sn).Error; err != nil {
+	var created model.Sensor
+	err = s.Store.Tx(ctx, func(tx *gorm.DB) error {
+		// Fixed lock order: equipments -> parameters -> sensors. Only rows
+		// that still exist (deleted_at IS NULL) count as effective parents.
+		var orgID *model.ID
+		if requestedEq != nil {
+			eqRows, err := s.lockEquipments(tx, []model.ID{*requestedEq})
+			if err != nil {
+				return err
+			}
+			if len(eqRows) != 1 {
+				return model.FieldError("equipmentId", "NOT_FOUND", "设备不存在")
+			}
+			if !sc.Contains(eqRows[0].OrgID) {
+				return model.Forbidden("无权操作该组织的数据")
+			}
+			org := eqRows[0].OrgID
+			orgID = &org
+		} else if !p.IsAdmin() {
+			// An unbound sensor created by a non-admin belongs to that user's
+			// organization. Only ADMIN may create rows without an owner.
+			ownOrg := p.OrgID
+			orgID = &ownOrg
+		}
+		paramRows, err := s.lockParameters(tx, codes)
+		if err != nil {
+			return err
+		}
+		if len(paramRows) != len(codes) {
+			return model.FieldError("paramCodes", "NOT_FOUND", "包含不存在的参数编码")
+		}
+		var exists int64
+		if err := tx.Model(&model.Sensor{}).Where("sensor_sn = ?", in.SensorSN).Count(&exists).Error; err != nil {
+			return err
+		}
+		if exists > 0 {
+			return model.Duplicated("sensorSn", "传感器编号已存在")
+		}
+		created = model.Sensor{
+			SensorSN: in.SensorSN, Type: in.Type, Manufacturer: in.Manufacturer, Model: in.Model,
+			EquipmentID: requestedEq, OrgID: orgID, InstallPosition: in.InstallPosition, Status: status, Version: 1,
+			CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+		}
+		if err := tx.Create(&created).Error; err != nil {
 			return err
 		}
 		for _, code := range codes {
-			if err := tx.Create(&model.SensorParam{SensorID: sn.ID, ParamCode: code}).Error; err != nil {
+			if err := tx.Create(&model.SensorParam{SensorID: created.ID, ParamCode: code}).Error; err != nil {
 				return err
 			}
 		}
 		m.Actor = p
-		after := sensorSnapshot(sn, codes)
-		return writeAudit(tx, m, "SENSOR_CREATE", "sensor", sn.ID.String(), sn.OrgID, nil, after)
-	}); err != nil {
+		after := sensorSnapshot(created, codes)
+		return writeAudit(tx, m, "SENSOR_CREATE", "sensor", created.ID.String(), created.OrgID, nil, after)
+	})
+	if err != nil {
+		var ae *model.AppError
+		if errors.As(err, &ae) {
+			return model.Sensor{}, ae
+		}
 		if isDuplicate(err) {
 			return model.Sensor{}, model.Duplicated("sensorSn", "传感器编号已存在")
 		}
 		return model.Sensor{}, model.NewError(500, model.CodeInternal, "创建传感器失败")
 	}
-	list := []model.Sensor{sn}
+	list := []model.Sensor{created}
 	_ = s.hydrateSensors(ctx, list)
 	return list[0], nil
-}
-
-func (s *Service) sensorParamCodes(ctx context.Context, sensorID model.ID) ([]string, error) {
-	var codes []string
-	err := s.Store.DB.WithContext(ctx).Model(&model.SensorParam{}).
-		Where("sensor_id = ?", sensorID).Order("param_code asc").Pluck("param_code", &codes).Error
-	if codes == nil {
-		codes = []string{}
-	}
-	return codes, err
 }
 
 func sensorSnapshot(sn model.Sensor, codes []string) map[string]any {
@@ -305,6 +299,16 @@ func sensorSnapshot(sn model.Sensor, codes []string) map[string]any {
 		"model": sn.Model, "equipmentId": sn.EquipmentID, "orgId": sn.OrgID,
 		"installPosition": sn.InstallPosition, "status": sn.Status, "version": sn.Version, "paramCodes": codes,
 	}
+}
+
+func sensorParamCodesTx(tx *gorm.DB, sensorID model.ID) ([]string, error) {
+	var codes []string
+	err := tx.Model(&model.SensorParam{}).
+		Where("sensor_id = ?", sensorID).Order("param_code asc").Pluck("param_code", &codes).Error
+	if codes == nil {
+		codes = []string{}
+	}
+	return codes, err
 }
 
 func (s *Service) UpdateSensor(ctx context.Context, p *auth.Principal, rawID string, in model.SensorUpdate, m Meta) (model.Sensor, *model.AppError) {
@@ -319,83 +323,153 @@ func (s *Service) UpdateSensor(ctx context.Context, p *auth.Principal, rawID str
 	if err != nil {
 		return model.Sensor{}, model.NewError(500, model.CodeInternal, "读取数据范围失败")
 	}
-	var current model.Sensor
-	q := s.Store.DB.WithContext(ctx).Where("id = ? AND deleted_at IS NULL", id)
-	q = applySensorScope(q, sc)
-	err = q.First(&current).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return model.Sensor{}, s.sensorScopeMiss(ctx, id)
-	}
-	if err != nil {
-		return model.Sensor{}, model.NewError(500, model.CodeInternal, "查询传感器失败")
-	}
-	updates := map[string]any{"version": gorm.Expr("version + 1"), "updated_at": time.Now().UTC()}
-	if in.Type != nil {
-		if strings.TrimSpace(*in.Type) == "" {
-			return model.Sensor{}, model.FieldError("type", "REQUIRED", "传感器类型不能为空")
+	var requestedEq *model.ID
+	if in.EquipmentID != nil && *in.EquipmentID != "" {
+		v, aerr := pathID(*in.EquipmentID)
+		if aerr != nil {
+			return model.Sensor{}, model.FieldError("equipmentId", "INVALID", "设备 ID 不合法")
 		}
-		updates["type"] = *in.Type
+		requestedEq = &v
 	}
-	if in.Manufacturer != nil {
-		updates["manufacturer"] = *in.Manufacturer
-	}
-	if in.Model != nil {
-		updates["model"] = *in.Model
-	}
-	if in.EquipmentID != nil {
-		if *in.EquipmentID == "" {
-			// Unbinding keeps the existing owner, so the sensor does not fall
-			// back into a globally visible pool.
-			updates["equipment_id"] = nil
-		} else {
-			eqID, eqOrg, aerr := s.resolveEquipment(ctx, sc, *in.EquipmentID)
-			if aerr != nil {
-				return model.Sensor{}, aerr
-			}
-			updates["equipment_id"] = eqID
-			updates["org_id"] = eqOrg
-		}
-	}
-	if in.InstallPosition != nil {
-		updates["install_position"] = *in.InstallPosition
-	}
-	if in.Status != nil {
-		if !validEnum(*in.Status, []string{model.StatusEnabled, model.StatusDisabled}) {
-			return model.Sensor{}, model.FieldError("status", "ENUM", "传感器状态不合法")
-		}
-		updates["status"] = *in.Status
-	}
-	currentCodes, err := s.sensorParamCodes(ctx, id)
-	if err != nil {
-		return model.Sensor{}, model.NewError(500, model.CodeInternal, "读取传感器参数失败")
-	}
-	var codes []string
+	var nextCodes []string
 	if in.ParamCodes != nil {
-		if len(*in.ParamCodes) < 1 || len(*in.ParamCodes) > 20 {
-			return model.Sensor{}, model.FieldError("paramCodes", "RANGE", "参数必须选择 1-20 个")
-		}
-		validated, aerr := s.validateSensorParams(ctx, *in.ParamCodes)
+		normalized, aerr := normalizeParamCodes(*in.ParamCodes)
 		if aerr != nil {
 			return model.Sensor{}, aerr
 		}
-		codes = validated
+		nextCodes = normalized
 	}
 	var updated model.Sensor
 	err = s.Store.Tx(ctx, func(tx *gorm.DB) error {
-		uq := tx.Model(&model.Sensor{}).Where("id = ? AND version = ? AND deleted_at IS NULL", id, in.Version)
-		uq = applySensorScope(uq, sc)
-		res := uq.Updates(updates)
+		// Read the current row without locking only to learn which parent rows
+		// must be locked; the authoritative row is re-read FOR UPDATE below.
+		var snapshot model.Sensor
+		if err := tx.Where("id = ? AND deleted_at IS NULL", id).First(&snapshot).Error; err != nil {
+			return err
+		}
+		if !sensorInScope(snapshot, sc) {
+			return model.Forbidden("无权访问该组织的数据")
+		}
+		eqIDs := make([]model.ID, 0, 2)
+		if snapshot.EquipmentID != nil {
+			eqIDs = append(eqIDs, *snapshot.EquipmentID)
+		}
+		if requestedEq != nil {
+			eqIDs = append(eqIDs, *requestedEq)
+		}
+		eqRows, err := s.lockEquipments(tx, eqIDs)
+		if err != nil {
+			return err
+		}
+		eqByID := make(map[model.ID]model.Equipment, len(eqRows))
+		for _, row := range eqRows {
+			eqByID[row.ID] = row
+		}
+		if requestedEq != nil {
+			eq, ok := eqByID[*requestedEq]
+			if !ok {
+				return model.FieldError("equipmentId", "NOT_FOUND", "设备不存在")
+			}
+			if !sc.Contains(eq.OrgID) {
+				return model.Forbidden("无权操作该组织的数据")
+			}
+		}
+		if len(nextCodes) > 0 {
+			params, err := s.lockParameters(tx, nextCodes)
+			if err != nil {
+				return err
+			}
+			if len(params) != len(nextCodes) {
+				return model.FieldError("paramCodes", "NOT_FOUND", "包含不存在的参数编码")
+			}
+		}
+		// Lock order: equipments -> parameters -> sensors. The lock predicate
+		// filters deleted_at IS NULL, so a soft-deleted sensor is never updated.
+		sensorRows, err := s.lockSensors(tx, []model.ID{id})
+		if err != nil {
+			return err
+		}
+		if len(sensorRows) != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		current := sensorRows[0]
+		if !sensorInScope(current, sc) {
+			return model.Forbidden("无权访问该组织的数据")
+		}
+		if current.Version != in.Version {
+			return &sensorVersionConflict{current: current.Version}
+		}
+		currentCodes, err := sensorParamCodesTx(tx, id)
+		if err != nil {
+			return err
+		}
+		equipmentChanged := false
+		if in.EquipmentID != nil {
+			if requestedEq == nil {
+				equipmentChanged = current.EquipmentID != nil
+			} else {
+				equipmentChanged = current.EquipmentID == nil || *current.EquipmentID != *requestedEq
+			}
+		}
+		if equipmentChanged {
+			// A sensor bound to an active point cannot be re-parented: the
+			// point would then point at a sensor of another device.
+			var bound []model.Point
+			if err := tx.Where("sensor_id = ? AND deleted_at IS NULL", id).Find(&bound).Error; err != nil {
+				return err
+			}
+			if len(bound) > 0 {
+				refs := make([]model.Reference, 0, len(bound))
+				for _, pt := range bound {
+					refs = append(refs, model.Reference{Type: "point", ID: pt.ID.String(), Code: pt.PointCode})
+				}
+				return model.Referenced("传感器仍被测点绑定，不能变更所属设备", refs)
+			}
+		}
+		updates := map[string]any{"version": gorm.Expr("version + 1"), "updated_at": time.Now().UTC()}
+		if in.Type != nil {
+			if strings.TrimSpace(*in.Type) == "" {
+				return model.FieldError("type", "REQUIRED", "传感器类型不能为空")
+			}
+			updates["type"] = *in.Type
+		}
+		if in.Manufacturer != nil {
+			updates["manufacturer"] = *in.Manufacturer
+		}
+		if in.Model != nil {
+			updates["model"] = *in.Model
+		}
+		if in.EquipmentID != nil {
+			if requestedEq == nil {
+				// Unbinding keeps the existing owner, so the sensor does not
+				// fall back into a globally visible pool.
+				updates["equipment_id"] = nil
+			} else {
+				updates["equipment_id"] = *requestedEq
+				updates["org_id"] = eqByID[*requestedEq].OrgID
+			}
+		}
+		if in.InstallPosition != nil {
+			updates["install_position"] = *in.InstallPosition
+		}
+		if in.Status != nil {
+			if !validEnum(*in.Status, []string{model.StatusEnabled, model.StatusDisabled}) {
+				return model.FieldError("status", "ENUM", "传感器状态不合法")
+			}
+			updates["status"] = *in.Status
+		}
+		res := tx.Model(&model.Sensor{}).Where("id = ? AND version = ? AND deleted_at IS NULL", id, in.Version).Updates(updates)
 		if res.Error != nil {
 			return res.Error
 		}
 		if res.RowsAffected == 0 {
-			return errVersionConflict
+			return &sensorVersionConflict{current: current.Version}
 		}
 		if in.ParamCodes != nil {
 			if err := tx.Where("sensor_id = ?", id).Delete(&model.SensorParam{}).Error; err != nil {
 				return err
 			}
-			for _, code := range codes {
+			for _, code := range nextCodes {
 				if err := tx.Create(&model.SensorParam{SensorID: id, ParamCode: code}).Error; err != nil {
 					return err
 				}
@@ -404,21 +478,29 @@ func (s *Service) UpdateSensor(ctx context.Context, p *auth.Principal, rawID str
 		if err := tx.Where("id = ?", id).First(&updated).Error; err != nil {
 			return err
 		}
-		if codes == nil {
-			var rows []model.SensorParam
-			if err := tx.Where("sensor_id = ?", id).Find(&rows).Error; err != nil {
+		afterCodes := nextCodes
+		if afterCodes == nil {
+			rows, err := sensorParamCodesTx(tx, id)
+			if err != nil {
 				return err
 			}
-			for _, r := range rows {
-				codes = append(codes, r.ParamCode)
-			}
+			afterCodes = rows
 		}
 		m.Actor = p
-		return writeAudit(tx, m, "SENSOR_UPDATE", "sensor", id.String(), updated.OrgID, sensorSnapshot(current, currentCodes), sensorSnapshot(updated, codes))
+		return writeAudit(tx, m, "SENSOR_UPDATE", "sensor", id.String(), updated.OrgID,
+			sensorSnapshot(current, currentCodes), sensorSnapshot(updated, afterCodes))
 	})
 	if err != nil {
-		if errors.Is(err, errVersionConflict) {
-			return model.Sensor{}, model.VersionConflict(current.Version, in.Version)
+		var ae *model.AppError
+		if errors.As(err, &ae) {
+			return model.Sensor{}, ae
+		}
+		var conflict *sensorVersionConflict
+		if errors.As(err, &conflict) {
+			return model.Sensor{}, model.VersionConflict(conflict.current, in.Version)
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return model.Sensor{}, model.NotFound("传感器不存在")
 		}
 		return model.Sensor{}, model.NewError(500, model.CodeInternal, "更新传感器失败")
 	}
@@ -426,6 +508,10 @@ func (s *Service) UpdateSensor(ctx context.Context, p *auth.Principal, rawID str
 	_ = s.hydrateSensors(ctx, list)
 	return list[0], nil
 }
+
+type sensorVersionConflict struct{ current int }
+
+func (e *sensorVersionConflict) Error() string { return "sensor version conflict" }
 
 func (s *Service) DeleteSensor(ctx context.Context, p *auth.Principal, rawID string, m Meta) *model.AppError {
 	id, aerr := pathID(rawID)
@@ -436,28 +522,21 @@ func (s *Service) DeleteSensor(ctx context.Context, p *auth.Principal, rawID str
 	if err != nil {
 		return model.NewError(500, model.CodeInternal, "读取数据范围失败")
 	}
-	codes, err := s.sensorParamCodes(ctx, id)
-	if err != nil {
-		return model.NewError(500, model.CodeInternal, "读取传感器参数失败")
-	}
 	var current model.Sensor
 	err = s.Store.Tx(ctx, func(tx *gorm.DB) error {
-		q := tx.Where("id = ? AND deleted_at IS NULL", id)
-		q = applySensorScope(q, sc)
-		if s.Store.IsMySQL() {
-			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
-		if err := q.First(&current).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				var count int64
-				if cerr := tx.Model(&model.Sensor{}).Where("id = ? AND deleted_at IS NULL", id).Count(&count).Error; cerr != nil {
-					return cerr
-				}
-				if count > 0 {
-					return model.Forbidden("无权访问该组织的数据")
-				}
-			}
+		// Lock the sensor row first (deleted_at IS NULL). A concurrent point
+		// creation locks the same row, so the reference check and soft delete
+		// cannot race with a new binding.
+		rows, err := s.lockSensors(tx, []model.ID{id})
+		if err != nil {
 			return err
+		}
+		if len(rows) != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		current = rows[0]
+		if !sensorInScope(current, sc) {
+			return model.Forbidden("无权访问该组织的数据")
 		}
 		var points []model.Point
 		if err := tx.Where("sensor_id = ? AND deleted_at IS NULL", id).Limit(20).Find(&points).Error; err != nil {
@@ -469,6 +548,10 @@ func (s *Service) DeleteSensor(ctx context.Context, p *auth.Principal, rawID str
 				refs = append(refs, model.Reference{Type: "point", ID: pt.ID.String(), Code: pt.PointCode})
 			}
 			return model.Referenced("传感器仍被测点绑定，禁止删除", refs)
+		}
+		codes, err := sensorParamCodesTx(tx, id)
+		if err != nil {
+			return err
 		}
 		now := time.Now().UTC()
 		before := current

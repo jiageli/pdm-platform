@@ -40,5 +40,5 @@ bash scripts/ci.sh                  # 期望输出 CI_OK
 ```bash
 cp deploy/.env.example deploy/.env
 docker compose -f deploy/docker-compose.yml up -d
-curl -sf http://127.0.0.1:8080/api/v1/health   # 期望 {"status":"UP"}
+curl -sf http://127.0.0.1:30030/api/v1/health   # 经 nginx 对外入口，期望 {"status":"UP"}
 ```

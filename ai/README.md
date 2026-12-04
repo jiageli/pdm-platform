@@ -10,13 +10,14 @@ PDM Python AI 服务（FastAPI，容器内 `:8090`）。
 
 | 文件 | 说明 |
 |---|---|
-| `app/config.py` | 仅读环境变量；`PDM_LLM_*` 为 P1 占位，全空可启动；密钥 `repr=False` |
+| `app/config.py` | 仅读环境变量；`PDM_LLM_*` 为 P1 占位，全空可启动；整个 LLM 组 `repr=False` |
 | `app/main.py` | `health_payload()` 纯标准库；`create_app()` 内惰性导入 FastAPI |
-| `tests/test_health.py` | health 字段/空配置/密钥不外泄，纯 `unittest` |
+| `tests/test_health.py` | health 字段/空配置/环境变量/密钥与端点不外泄，纯 `unittest` |
 | `tests/test_lazy_import.py` | 子进程验证导入 `app.main` 不导入 fastapi |
 | `requirements.txt` | 仅运行时 fastapi/uvicorn；测试零第三方依赖 |
 
-`ai/tests/__init__.py` 已删除，不存在 `.venv` `sys.path` 挂载。
+`ai/tests/__init__.py` 为空文件（`unittest` 包标记）；测试未使用 `.venv`
+`sys.path` 挂载，也不要求安装 pytest/httpx。
 
 ## 本地运行
 

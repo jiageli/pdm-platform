@@ -84,6 +84,21 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("PDM_DB_PASSWORD is required when PDM_DB_DRIVER=mysql")
 		}
 	}
+	// Redis is a hard dependency in production. There is deliberately no
+	// production path to MemoryCache: a missing address/password is a fatal
+	// configuration error, not a silent degradation (requirement §5.7/§5.8,
+	// design §5.1.1, A-26).
+	if c.Env == "prod" {
+		if strings.TrimSpace(c.RedisAddr) == "" {
+			return nil, fmt.Errorf("PDM_REDIS_ADDR is required when PDM_ENV=prod (memory cache is not allowed)")
+		}
+		if unsafeSecret(c.RedisAddr) {
+			return nil, fmt.Errorf("PDM_REDIS_ADDR must not be a placeholder value")
+		}
+		if strings.TrimSpace(c.RedisPassword) == "" {
+			return nil, fmt.Errorf("PDM_REDIS_PASSWORD is required when PDM_ENV=prod (memory cache is not allowed)")
+		}
+	}
 	if c.RedisAddr == "" {
 		c.RedisMode = "memory"
 	} else {

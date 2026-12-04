@@ -3,6 +3,7 @@ import { evaluateAccess, matchRoute } from '../router'
 import { safeRedirect } from '../utils/format'
 import { validateThresholdLevels, defaultThresholds } from '../utils/thresholds'
 import { changedKeys } from '../utils/diff'
+import { permissionsForRole } from '../utils/roles'
 import type { Threshold } from '../api/types'
 
 describe('router guard', () => {
@@ -35,6 +36,7 @@ describe('router guard', () => {
     expect(safeRedirect('https://evil.example')).toBe('/dashboard')
     expect(safeRedirect('//evil.example')).toBe('/dashboard')
     expect(safeRedirect('/login?redirect=/x')).toBe('/dashboard')
+    expect(safeRedirect('/')).toBe('/dashboard')
   })
 })
 
@@ -84,5 +86,25 @@ describe('threshold validation', () => {
 describe('audit diff', () => {
   it('返回发生变化的字段', () => {
     expect(changedKeys({ name: 'a', status: 'RUNNING' }, { name: 'b', status: 'RUNNING' })).toEqual(['name'])
+  })
+})
+
+describe('角色权限投影', () => {
+  it('参数库写权限仅 ADMIN；DEVICE_MANAGER 及其余角色只读', () => {
+    expect(permissionsForRole('ADMIN')).toEqual(['*'])
+    for (const role of ['DEVICE_MANAGER', 'OPERATOR', 'MAINTAINER', 'VIEWER'] as const) {
+      const permissions = permissionsForRole(role)
+      expect(permissions).toContain('parameter:read')
+      expect(permissions).not.toContain('parameter:write')
+    }
+  })
+
+  it('写权限仅 ADMIN/DEVICE_MANAGER，只读角色没有设备写入口', () => {
+    expect(permissionsForRole('DEVICE_MANAGER')).toContain('equipment:write')
+    expect(permissionsForRole('DEVICE_MANAGER')).toContain('audit:read')
+    for (const role of ['OPERATOR', 'MAINTAINER', 'VIEWER'] as const) {
+      expect(permissionsForRole(role)).not.toContain('equipment:write')
+      expect(permissionsForRole(role)).not.toContain('audit:read')
+    }
   })
 })

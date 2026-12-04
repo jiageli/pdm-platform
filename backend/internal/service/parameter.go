@@ -131,6 +131,18 @@ func (s *Service) parameterModels(ctx context.Context, parameterID model.ID) ([]
 	return out, nil
 }
 
+func parameterModelsTx(tx *gorm.DB, parameterID model.ID) ([]model.ModelRef, error) {
+	var rows []model.ParameterModel
+	if err := tx.Where("parameter_id = ?", parameterID).Order("model_code asc").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]model.ModelRef, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, model.ModelRef{ModelCode: row.ModelCode, ModelName: row.ModelName})
+	}
+	return out, nil
+}
+
 func parameterSnapshot(pv model.Parameter, models []model.ModelRef) map[string]any {
 	if models == nil {
 		models = []model.ModelRef{}
@@ -201,18 +213,6 @@ func (s *Service) UpdateParameter(ctx context.Context, p *auth.Principal, rawID 
 	if in.Version < 1 {
 		return model.Parameter{}, model.FieldError("version", "MIN", "version 必须大于等于 1")
 	}
-	var current model.Parameter
-	err := s.Store.DB.WithContext(ctx).Where("id = ? AND deleted_at IS NULL", id).First(&current).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return model.Parameter{}, model.NotFound("参数不存在")
-	}
-	if err != nil {
-		return model.Parameter{}, model.NewError(500, model.CodeInternal, "查询参数失败")
-	}
-	currentModels, err := s.parameterModels(ctx, id)
-	if err != nil {
-		return model.Parameter{}, model.NewError(500, model.CodeInternal, "读取关联型号失败")
-	}
 	var nextModels []model.ModelRef
 	if in.RelatedModels != nil {
 		nextModels, aerr = normalizeModelRefs(*in.RelatedModels)
@@ -220,54 +220,72 @@ func (s *Service) UpdateParameter(ctx context.Context, p *auth.Principal, rawID 
 			return model.Parameter{}, aerr
 		}
 	}
-	updates := map[string]any{"version": gorm.Expr("version + 1"), "updated_at": time.Now().UTC()}
-	if in.Name != nil {
-		if strings.TrimSpace(*in.Name) == "" {
-			return model.Parameter{}, model.FieldError("name", "REQUIRED", "参数名称不能为空")
-		}
-		updates["name"] = *in.Name
+	if in.Name != nil && strings.TrimSpace(*in.Name) == "" {
+		return model.Parameter{}, model.FieldError("name", "REQUIRED", "参数名称不能为空")
 	}
-	if in.Unit != nil {
-		updates["unit"] = *in.Unit
+	if in.ValueType != nil && !validEnum(*in.ValueType, []string{model.ValueTypeFloat, model.ValueTypeInt, model.ValueTypeBool}) {
+		return model.Parameter{}, model.FieldError("valueType", "ENUM", "参数值类型不合法")
 	}
-	if in.ValueType != nil {
-		if !validEnum(*in.ValueType, []string{model.ValueTypeFloat, model.ValueTypeInt, model.ValueTypeBool}) {
-			return model.Parameter{}, model.FieldError("valueType", "ENUM", "参数值类型不合法")
-		}
-		updates["value_type"] = *in.ValueType
-	}
-	if in.RangeMin != nil {
-		updates["range_min"] = *in.RangeMin
-	}
-	if in.RangeMax != nil {
-		updates["range_max"] = *in.RangeMax
-	}
-	minV, maxV := current.RangeMin, current.RangeMax
-	if in.RangeMin != nil {
-		minV = in.RangeMin
-	}
-	if in.RangeMax != nil {
-		maxV = in.RangeMax
-	}
-	if minV != nil && maxV != nil && *minV > *maxV {
-		return model.Parameter{}, model.FieldError("rangeMax", "ORDER", "范围上限必须大于等于下限")
-	}
-	if in.Precision != nil {
-		if *in.Precision < 0 || *in.Precision > 6 {
-			return model.Parameter{}, model.FieldError("precision", "RANGE", "精度必须在 0-6 之间")
-		}
-		updates["precision"] = *in.Precision
-	}
-	if in.Description != nil {
-		updates["description"] = *in.Description
+	if in.Precision != nil && (*in.Precision < 0 || *in.Precision > 6) {
+		return model.Parameter{}, model.FieldError("precision", "RANGE", "精度必须在 0-6 之间")
 	}
 	var updated model.Parameter
-	err = s.Store.Tx(ctx, func(tx *gorm.DB) error {
+	var conflictVersion int
+	err := s.Store.Tx(ctx, func(tx *gorm.DB) error {
+		// Lock the parameter row before reading/updating. There is no
+		// check-then-write window: version, related models, update and audit
+		// all run under the same transaction.
+		var current model.Parameter
+		q := s.lockQuery(tx).Where("id = ? AND deleted_at IS NULL", id)
+		if err := q.First(&current).Error; err != nil {
+			return err
+		}
+		if current.Version != in.Version {
+			conflictVersion = current.Version
+			return errVersionConflict
+		}
+		currentModels, err := parameterModelsTx(tx, id)
+		if err != nil {
+			return err
+		}
+		updates := map[string]any{"version": gorm.Expr("version + 1"), "updated_at": time.Now().UTC()}
+		if in.Name != nil {
+			updates["name"] = *in.Name
+		}
+		if in.Unit != nil {
+			updates["unit"] = *in.Unit
+		}
+		if in.ValueType != nil {
+			updates["value_type"] = *in.ValueType
+		}
+		if in.RangeMin != nil {
+			updates["range_min"] = *in.RangeMin
+		}
+		if in.RangeMax != nil {
+			updates["range_max"] = *in.RangeMax
+		}
+		minV, maxV := current.RangeMin, current.RangeMax
+		if in.RangeMin != nil {
+			minV = in.RangeMin
+		}
+		if in.RangeMax != nil {
+			maxV = in.RangeMax
+		}
+		if minV != nil && maxV != nil && *minV > *maxV {
+			return model.FieldError("rangeMax", "ORDER", "范围上限必须大于等于下限")
+		}
+		if in.Precision != nil {
+			updates["precision"] = *in.Precision
+		}
+		if in.Description != nil {
+			updates["description"] = *in.Description
+		}
 		res := tx.Model(&model.Parameter{}).Where("id = ? AND version = ? AND deleted_at IS NULL", id, in.Version).Updates(updates)
 		if res.Error != nil {
 			return res.Error
 		}
 		if res.RowsAffected == 0 {
+			conflictVersion = current.Version
 			return errVersionConflict
 		}
 		if in.RelatedModels != nil {
@@ -292,8 +310,15 @@ func (s *Service) UpdateParameter(ctx context.Context, p *auth.Principal, rawID 
 		return writeAudit(tx, m, "PARAMETER_UPDATE", "parameter", id.String(), nil, parameterSnapshot(current, currentModels), parameterSnapshot(updated, afterModels))
 	})
 	if err != nil {
+		var ae *model.AppError
+		if errors.As(err, &ae) {
+			return model.Parameter{}, ae
+		}
 		if errors.Is(err, errVersionConflict) {
-			return model.Parameter{}, model.VersionConflict(current.Version, in.Version)
+			return model.Parameter{}, model.VersionConflict(conflictVersion, in.Version)
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return model.Parameter{}, model.NotFound("参数不存在")
 		}
 		return model.Parameter{}, model.NewError(500, model.CodeInternal, "更新参数失败")
 	}
@@ -311,38 +336,39 @@ func (s *Service) DeleteParameter(ctx context.Context, p *auth.Principal, rawID 
 	if aerr != nil {
 		return aerr
 	}
-	var current model.Parameter
-	err := s.Store.DB.WithContext(ctx).Where("id = ? AND deleted_at IS NULL", id).First(&current).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return model.NotFound("参数不存在")
-	}
-	if err != nil {
-		return model.NewError(500, model.CodeInternal, "查询参数失败")
-	}
-	refs, err := s.parameterReferences(ctx, current)
-	if err != nil {
-		return model.NewError(500, model.CodeInternal, "统计参数引用失败")
-	}
-	if refs.ReferenceCount > 0 {
-		list := make([]model.Reference, 0)
-		for _, pt := range refs.Points {
-			list = append(list, model.Reference{Type: "point", ID: pt.ID, Code: pt.PointCode})
+	err := s.Store.Tx(ctx, func(tx *gorm.DB) error {
+		// requirement §5.2: lock the parameter row (deleted_at IS NULL) and
+		// count effective references inside the same transaction. A point or
+		// sensor creation locks this row before inserting its child row, so
+		// the two operations are serialised and no dangling reference appears.
+		var current model.Parameter
+		q := s.lockQuery(tx).Where("id = ? AND deleted_at IS NULL", id)
+		if err := q.First(&current).Error; err != nil {
+			return err
 		}
-		for _, sn := range refs.Sensors {
-			list = append(list, model.Reference{Type: "sensor", ID: sn.ID, Code: sn.SensorSN})
+		refs, err := s.parameterReferencesTx(tx, current)
+		if err != nil {
+			return err
 		}
-		for _, md := range refs.Models {
-			list = append(list, model.Reference{Type: "model", ID: md.ModelCode, Code: md.ModelCode})
+		if refs.ReferenceCount > 0 {
+			list := make([]model.Reference, 0)
+			for _, pt := range refs.Points {
+				list = append(list, model.Reference{Type: "point", ID: pt.ID, Code: pt.PointCode})
+			}
+			for _, sn := range refs.Sensors {
+				list = append(list, model.Reference{Type: "sensor", ID: sn.ID, Code: sn.SensorSN})
+			}
+			for _, md := range refs.Models {
+				list = append(list, model.Reference{Type: "model", ID: md.ModelCode, Code: md.ModelCode})
+			}
+			return model.Referenced("参数仍被引用，禁止删除", list)
 		}
-		return model.Referenced("参数仍被引用，禁止删除", list)
-	}
-	currentModels, err := s.parameterModels(ctx, id)
-	if err != nil {
-		return model.NewError(500, model.CodeInternal, "读取关联型号失败")
-	}
-	now := time.Now().UTC()
-	before := current
-	if err := s.Store.Tx(ctx, func(tx *gorm.DB) error {
+		currentModels, err := parameterModelsTx(tx, id)
+		if err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		before := current
 		res := tx.Model(&model.Parameter{}).Where("id = ? AND deleted_at IS NULL", id).
 			Updates(map[string]any{"deleted_at": now, "updated_at": now})
 		if res.Error != nil {
@@ -354,7 +380,15 @@ func (s *Service) DeleteParameter(ctx context.Context, p *auth.Principal, rawID 
 		current.DeletedAt = &now
 		m.Actor = p
 		return writeAudit(tx, m, "PARAMETER_DELETE", "parameter", id.String(), nil, parameterSnapshot(before, currentModels), parameterSnapshot(current, currentModels))
-	}); err != nil {
+	})
+	if err != nil {
+		var ae *model.AppError
+		if errors.As(err, &ae) {
+			return ae
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return model.NotFound("参数不存在")
+		}
 		return model.NewError(500, model.CodeInternal, "删除参数失败")
 	}
 	return nil
@@ -381,7 +415,14 @@ func (s *Service) GetParameterReferences(ctx context.Context, rawID string) (mod
 }
 
 func (s *Service) parameterReferences(ctx context.Context, pv model.Parameter) (model.ParameterReferences, error) {
-	db := s.Store.DB.WithContext(ctx)
+	return s.parameterReferencesTx(s.Store.DB.WithContext(ctx), pv)
+}
+
+// parameterReferencesTx performs the reference count inside the caller's
+// transaction. DeleteParameter holds a FOR UPDATE lock on the parameter row,
+// so a concurrent point/sensor creation (which locks the same row first)
+// cannot turn a successful delete into a dangling reference.
+func (s *Service) parameterReferencesTx(db *gorm.DB, pv model.Parameter) (model.ParameterReferences, error) {
 	out := model.ParameterReferences{
 		Points: []model.ParameterPoint{}, Sensors: []model.ParameterSensor{}, Models: []model.ModelRef{},
 	}

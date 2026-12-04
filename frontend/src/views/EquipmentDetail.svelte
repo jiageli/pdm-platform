@@ -53,7 +53,8 @@
         await deleteEquipment(equipment.id)
         notify('success', `设备 ${equipment.code} 已软删除`)
         pending = null
-        await load()
+        // 软删后详情按契约返回 404，直接回台账；管理员可勾选「含软删记录」再恢复。
+        navigate('/equipments', { replace: true })
       } else {
         await restoreEquipment(equipment.id, equipment.version)
         notify('success', `设备 ${equipment.code} 已恢复`)

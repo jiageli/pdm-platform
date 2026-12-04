@@ -139,7 +139,7 @@
     </div>
     <div class="field" style="min-width:120px">
       <label for="audit-target-id">Target ID</label>
-      <input id="audit-target-id" class="input" bind:value={targetId} inputmode="numeric" placeholder="123" />
+      <input id="audit-target-id" class="input" bind:value={targetId} placeholder="123 或导入批次 hex" />
     </div>
     <div class="field" style="min-width:140px">
       <label for="audit-actor">操作人</label>

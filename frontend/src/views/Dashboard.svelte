@@ -62,11 +62,13 @@
   <div class="card"><ErrorState {error} onretry={load} /></div>
 {:else if stats}
   <div class="stat-grid">
-    <div class="stat-card">
-      <div class="stat-label"><span aria-hidden="true">⚙</span> 设备总数</div>
-      <div class="stat-value">{stats.equipmentTotal ?? '—'}</div>
-      <div class="stat-foot">当前组织范围（含下级闭包）</div>
-    </div>
+    {#if stats.equipmentTotal !== undefined}
+      <div class="stat-card">
+        <div class="stat-label"><span aria-hidden="true">⚙</span> 设备总数</div>
+        <div class="stat-value">{stats.equipmentTotal}</div>
+        <div class="stat-foot">当前组织范围（含下级闭包）</div>
+      </div>
+    {/if}
     <div class="stat-card">
       <div class="stat-label"><span aria-hidden="true">◎</span> 已配置传感器</div>
       <div class="stat-value">{stats.configuredSensors}</div>
@@ -148,8 +150,13 @@
             </div>
             <div class="health-row">
               <span class="health-label">Redis</span>
-              <span class="badge {health.components.redis === 'UP' ? 'badge-green' : 'badge-red'}">{health.components.redis}</span>
+              <span class="badge {health.components.redis === 'UP' ? 'badge-green' : health.components.redis === 'MEMORY' ? 'badge-amber' : 'badge-red'}">{health.components.redis}</span>
             </div>
+            {#if health.components.redis === 'MEMORY'}
+              <div class="field-hint" style="margin-top:6px">
+                非 prod 开发模式未配置 Redis，使用内存缓存；健康响应必须显示 MEMORY 而不是 UP。
+              </div>
+            {/if}
             <div class="health-row">
               <span class="health-label">采集时间</span>
               <span class="cell-muted">{formatDateTime(health.time)}</span>

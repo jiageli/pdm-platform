@@ -16,7 +16,7 @@
    ▲
    │  异步
 AI 服务 FastAPI (ai/)            :8090
-   └── 健康度、故障诊断、知识库问答（Qwen / DeepSeek）
+   └── P0-A 仅 GET /health；P1 健康度、故障诊断、知识库问答（Qwen / DeepSeek）
 ```
 
 ## 端口

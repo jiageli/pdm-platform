@@ -13,12 +13,18 @@ func (a *API) health(w http.ResponseWriter, r *http.Request, _ *auth.Principal) 
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
 	dbStatus := "UP"
-	redisStatus := "UP"
 	if err := a.svc.Store.PingDB(ctx); err != nil {
 		dbStatus = "DOWN"
 	}
-	if err := a.svc.Store.PingCache(ctx); err != nil {
-		redisStatus = "DOWN"
+	// Never report a memory cache as redis UP. In prod memory is unreachable
+	// by construction (config.Load rejects it), so this branch is dev/test only
+	// and the component is explicitly labelled MEMORY.
+	redisStatus := "MEMORY"
+	if a.cfg.RedisMode == "redis" {
+		redisStatus = "UP"
+		if err := a.svc.Store.PingCache(ctx); err != nil {
+			redisStatus = "DOWN"
+		}
 	}
 	status := "UP"
 	code := http.StatusOK

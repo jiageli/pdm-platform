@@ -56,7 +56,9 @@ export async function batchCreateEquipments(items: EquipmentCreate[]): Promise<{
   return data
 }
 
-export async function exportEquipmentsCsv(query: Omit<EquipmentListQuery, 'page' | 'size'> = {}): Promise<Blob> {
+export type EquipmentExportQuery = Pick<EquipmentListQuery, 'keyword' | 'orgId' | 'type' | 'status'>
+
+export async function exportEquipmentsCsv(query: EquipmentExportQuery = {}): Promise<Blob> {
   const { data } = await api.get<Blob>('/api/v1/equipments/export', {
     params: { ...cleanParams(query), format: 'csv' },
     responseType: 'blob'

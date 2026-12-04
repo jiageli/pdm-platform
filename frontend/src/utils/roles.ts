@@ -8,8 +8,8 @@ export const ROLE_NAV: Record<RoleCode, string[]> = {
     'equipment:import',
     'equipment:export',
     'equipment:restore',
+    // 参数库是全局共享字典，写（含关联模型）仅 ADMIN；DEVICE_MANAGER 只读。
     'parameter:read',
-    'parameter:write',
     'sensor:read',
     'sensor:write',
     'point:read',
