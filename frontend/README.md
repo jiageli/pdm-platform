@@ -1,7 +1,8 @@
-# PDM 前端（P0-A）
+# PDM 前端（P0-B）
 
 Svelte 5 + TypeScript + Vite + Axios + ECharts，测试使用 Vitest + `@testing-library/svelte`（jsdom）。
-本目录只实现 P0-A「基座与主数据」范围；时序、告警、健康度、AI 与知识库页面在后续阶段接入。
+P0-A「基座与主数据」保持兼容；P0-B 增量交付在线监测、告警中心、测点趋势（1 h/24 h/7 d）、数据质量与设备 Token 页面能力。
+AI 问答、故障/隐患完整闭环与健康快照仍属 P1，本阶段不伪造结论。
 
 ## 快速开始
 
@@ -36,8 +37,9 @@ npm run check        # svelte-check 类型/模板检查
 
 ```bash
 npm test -- --run    # Vitest + Testing Library；无需后端，覆盖登录/守卫/列表/空态/403/权限隐藏
+npm run check        # svelte-check 类型/模板检查
 npm run check:seed   # 校验 mock 的组织树/闭包/账号与 backend/internal/store/seed.go 完全一致
-npm run smoke        # 本地 mock API 级流程自检（21 项，不作为真实后端 E2E 证据）
+npm run smoke        # 本地 mock API 级流程自检（38 项，含 P0-B 遥测/告警/趋势 maxPoints，不作为真实后端 E2E 证据）
 ```
 
 真实后端 E2E 必须显式提供地址与种子密码；未设置 `PDM_E2E_BASE_URL` 时该用例 skip：
@@ -49,6 +51,7 @@ npm run test:e2e
 ```
 
 E2E 覆盖：登录 → 设备列表 → 无效 token 401 跳登录 → mgr-a 跨组织详情 403（含 requestId）。
+`src/test/pages-mock.test.ts` 另用同一套 mock API + 真实 HTTP/axios 跑通 3 个页面流程：在线监测、告警详情/处理、设备详情最新值/趋势切换。
 mock 仅用于 UI 单测/本地联调，初始主数据为空；账号 `admin`、`mgr-a`、`mgr-b`、`operator`、`maint`、`viewer`，密码任意 ≥8 位（仅 mock）。
 
 ## 目录
@@ -58,7 +61,7 @@ src/
   api/          axios 客户端、统一错误、按 openapi 分域的 API 模块与类型
   stores/       auth（JWT/me/权限/菜单）、notifications
   router/       轻量 history 路由、匹配、权限守卫、401 跳转
-  views/        登录、总览、设备列表/详情/编辑/导入、参数、传感器、测点、阈值、审计
+  views/        登录、总览、在线监测/监测详情、告警中心、设备列表/详情/编辑/导入、参数、传感器、测点、阈值、审计
   components/   AppShell、DataTable 周边、Modal/Confirm、Toast、TrendChart、ThresholdEditor、AuditDiff
   utils/        格式化、权限码、阈值顺序校验、diff
   test/         Vitest 组件/路由/API 用例；e2e-real.test.ts 连真实后端（PDM_E2E_BASE_URL）
@@ -81,9 +84,13 @@ scripts/
 
 ## 已知限制
 
-- P0-A 不接 1Hz 时序：TrendChart/健康度图为空态容器，阈值线配置已传入 ECharts 但无数据时不初始化图表。
+- P0-B 趋势依赖后端 `GET /equipments/{id}/series` 与 `TimeSeriesStore`；无数据时 TrendChart 只展示空态，不初始化 ECharts。
+- 趋势按范围显式传 `maxPoints`（1 h=1200、24 h=1500、7 d=2100）；服务端 `CapSamples` 必须保留最新桶（尾部截断）。页面不客户端截断，也不补造缺失桶。
+- 在线监测/告警使用 3 s / 10 s 轮询；SSE 以 fetch + ReadableStream 携带 Bearer 头，EventSource 无法自定义 Authorization，故未使用 EventSource。
+- 首页“健康度趋势”是本次会话按 3 s 轮询 `/monitor/overview` 的真实均值采样；按日健康快照属 P1，页面不补造历史点。
+- 设备 Token 明文只保留当前页面内存；OpenAPI 未提供 Token 列表接口，因此只能吊销本会话刚创建的 Token。
+- 仓库根 `openapi.yaml` 保持 P0-A 且本节点不改契约；P0-B 前端类型对齐运行工作区根的 P0-B `openapi.yaml`。
 - SSO 仅 mock adapter；真实 IdP 在 P2 接入。
 - 前端未调用批量新增 `/equipments/batch`（API 客户端已就绪，P0-A UI 以 zip 导入为主）。
 - 导出/模板下载依赖浏览器 Blob 下载能力；jsdom 测试不校验真实文件落盘。
-- P0-A 不下发 `/orgs` 菜单/路由；组织树只供电设备表单下拉，避免与后端菜单漂移。
-- 真实后端 E2E 依赖显式 `PDM_E2E_BASE_URL` 与 `PDM_SEED_PASSWORD`；CI 未提供服务时按 A-23 规则 skip。
+- 真实后端 P0-B E2E 依赖显式 `PDM_E2E_BASE_URL` 与 `PDM_SEED_PASSWORD`；当前 checkout 无 P0-B 后端端点时按规则 skip/使用 mock 页面流程。

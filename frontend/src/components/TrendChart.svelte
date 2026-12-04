@@ -98,7 +98,11 @@
     return () => {
       cancelled = true
       window.removeEventListener('resize', onResize)
-      chart?.dispose()
+      try {
+        chart?.dispose()
+      } catch {
+        /* jsdom 无 canvas 时 dispose 可能抛错；真实浏览器不受影响 */
+      }
       chart = null
     }
   })

@@ -18,7 +18,13 @@ export const ROLE_NAV: Record<RoleCode, string[]> = {
     'threshold:write',
     'audit:read',
     'stats:read',
-    'org:read'
+    'org:read',
+    // P0-B：DEVICE_MANAGER 可在组织闭包内处理告警并管理设备 Token。
+    'telemetry:read',
+    'monitor:read',
+    'alarm:read',
+    'alarm:handle',
+    'device_token:manage'
   ],
   OPERATOR: [
     'equipment:read',
@@ -27,7 +33,10 @@ export const ROLE_NAV: Record<RoleCode, string[]> = {
     'point:read',
     'threshold:read',
     'stats:read',
-    'org:read'
+    'org:read',
+    'telemetry:read',
+    'monitor:read',
+    'alarm:read'
   ],
   MAINTAINER: [
     'equipment:read',
@@ -36,9 +45,23 @@ export const ROLE_NAV: Record<RoleCode, string[]> = {
     'point:read',
     'threshold:read',
     'stats:read',
-    'org:read'
+    'org:read',
+    'telemetry:read',
+    'monitor:read',
+    'alarm:read',
+    'alarm:handle'
   ],
-  VIEWER: ['equipment:read', 'parameter:read', 'sensor:read', 'point:read', 'threshold:read', 'stats:read']
+  VIEWER: [
+    'equipment:read',
+    'parameter:read',
+    'sensor:read',
+    'point:read',
+    'threshold:read',
+    'stats:read',
+    'telemetry:read',
+    'monitor:read',
+    'alarm:read'
+  ]
 }
 
 /** Mock-only permission projection; the real backend is authoritative in production. */

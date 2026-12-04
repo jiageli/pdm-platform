@@ -7,6 +7,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/jiageli/pdm-platform/backend/internal/auth"
 	"github.com/jiageli/pdm-platform/backend/internal/config"
 	"github.com/jiageli/pdm-platform/backend/internal/model"
 	"github.com/jiageli/pdm-platform/backend/internal/observability"
@@ -43,6 +44,11 @@ func New(svc *service.Service, cfg *config.Config, log *slog.Logger, metrics *ob
 
 func (a *API) Handler() http.Handler {
 	var h http.Handler = a.mux
+	// Go's ServeMux cannot register /equipments/{id}/series next to the
+	// existing /equipments/import/{batchNo}: the two patterns are ambiguous
+	// for /equipments/import/series. Resolve the series path before the mux so
+	// both OpenAPI paths remain available without changing the import route.
+	h = a.equipmentSeriesFallback(h)
 	h = a.accessLog(h)
 	h = a.recoverer(h)
 	h = a.requestID(h)
@@ -102,6 +108,27 @@ func (a *API) routes() {
 	m.HandleFunc("GET /api/v1/audits", a.authed("audit:read", a.listAudits))
 	m.HandleFunc("GET /api/v1/audits/{id}", a.authed("audit:read", a.getAudit))
 	m.HandleFunc("GET /api/v1/stats/overview", a.authed("stats:read", a.statsOverview))
+
+	// P0-B telemetry ingestion. Both endpoints accept a user JWT with
+	// telemetry:write or a write-only X-Device-Token for the bound device.
+	m.HandleFunc("POST /api/v1/telemetry/points", a.telemetryAuth(auth.PermTelemetryWrite, a.ingestPoints))
+	m.HandleFunc("POST /api/v1/telemetry/heartbeat", a.telemetryAuth(auth.PermTelemetryWrite, a.heartbeat))
+	m.HandleFunc("GET /api/v1/telemetry/latest", a.authed(auth.PermTelemetryRead, a.latestTelemetry))
+	m.HandleFunc("GET /api/v1/telemetry/quality", a.authed(auth.PermTelemetryRead, a.qualityEvents))
+	m.HandleFunc("GET /api/v1/devices/{id}/series", a.authed(auth.PermTelemetryRead, a.equipmentSeries))
+
+	m.HandleFunc("GET /api/v1/alarms", a.authed(auth.PermAlarmRead, a.listAlarms))
+	m.HandleFunc("GET /api/v1/alarms/changes", a.authed(auth.PermAlarmRead, a.alarmChanges))
+	m.HandleFunc("GET /api/v1/alarms/stream", a.authed(auth.PermAlarmRead, a.alarmStream))
+	m.HandleFunc("GET /api/v1/alarms/{id}", a.authed(auth.PermAlarmRead, a.getAlarm))
+	m.HandleFunc("POST /api/v1/alarms/{id}/handle", a.authed(auth.PermAlarmHandle, a.handleAlarm))
+
+	m.HandleFunc("GET /api/v1/monitor/overview", a.authed(auth.PermMonitorRead, a.monitorOverview))
+	m.HandleFunc("GET /api/v1/monitor/devices", a.authed(auth.PermMonitorRead, a.listMonitorDevices))
+	m.HandleFunc("GET /api/v1/monitor/devices/{id}", a.authed(auth.PermMonitorRead, a.getMonitorDevice))
+
+	m.HandleFunc("POST /api/v1/equipments/{id}/tokens", a.authed(auth.PermDeviceTokenManage, a.createDeviceToken))
+	m.HandleFunc("DELETE /api/v1/equipments/{id}/tokens/{tokenId}", a.authed(auth.PermDeviceTokenManage, a.revokeDeviceToken))
 
 	m.HandleFunc("/api/v1/", a.notFound)
 }

@@ -38,6 +38,14 @@ type Metrics struct {
 	Requests *prometheus.CounterVec
 	Latency  *prometheus.HistogramVec
 	Build    *prometheus.GaugeVec
+
+	TelemetryBatches *prometheus.CounterVec
+	TelemetryPoints  *prometheus.CounterVec
+	BatchLatency     *prometheus.HistogramVec
+	AlarmsCreated    *prometheus.CounterVec
+	QualityEvents    *prometheus.CounterVec
+	OfflineDevices   prometheus.Gauge
+	TSQueryLatency   *prometheus.HistogramVec
 }
 
 func NewMetrics(version string) *Metrics {
@@ -52,9 +60,36 @@ func NewMetrics(version string) *Metrics {
 	build := prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace: "pdm", Name: "build_info", Help: "Build information.",
 	}, []string{"version", "phase"})
-	reg.MustRegister(requests, latency, build)
-	build.WithLabelValues(version, "P0-A").Set(1)
-	return &Metrics{Registry: reg, Requests: requests, Latency: latency, Build: build}
+	batches := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "pdm", Subsystem: "telemetry", Name: "batches_total", Help: "Telemetry batches by mode/result.",
+	}, []string{"mode", "result"})
+	points := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "pdm", Subsystem: "telemetry", Name: "points_total", Help: "Telemetry points by result.",
+	}, []string{"result"})
+	batchLatency := prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Namespace: "pdm", Subsystem: "telemetry", Name: "batch_latency_ms", Help: "Telemetry batch latency.",
+		Buckets: []float64{10, 25, 50, 100, 250, 500, 1000, 2000, 5000},
+	}, []string{"mode"})
+	alarms := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "pdm", Subsystem: "alarm", Name: "created_total", Help: "Alarms created by level/type.",
+	}, []string{"level", "type"})
+	quality := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "pdm", Subsystem: "quality", Name: "events_total", Help: "Quality events by type.",
+	}, []string{"type"})
+	offline := prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace: "pdm", Subsystem: "monitor", Name: "offline_devices", Help: "Currently offline devices.",
+	})
+	tsQuery := prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Namespace: "pdm", Subsystem: "timeseries", Name: "query_latency_ms", Help: "Time-series query latency.",
+		Buckets: []float64{5, 10, 25, 50, 100, 250, 500, 1000, 2000},
+	}, []string{"range"})
+	reg.MustRegister(requests, latency, build, batches, points, batchLatency, alarms, quality, offline, tsQuery)
+	build.WithLabelValues(version, "P0-B").Set(1)
+	return &Metrics{
+		Registry: reg, Requests: requests, Latency: latency, Build: build,
+		TelemetryBatches: batches, TelemetryPoints: points, BatchLatency: batchLatency,
+		AlarmsCreated: alarms, QualityEvents: quality, OfflineDevices: offline, TSQueryLatency: tsQuery,
+	}
 }
 
 func (m *Metrics) Observe(method string, status int, started time.Time) {

@@ -4,6 +4,7 @@ import { safeRedirect } from '../utils/format'
 import { validateThresholdLevels, defaultThresholds } from '../utils/thresholds'
 import { changedKeys } from '../utils/diff'
 import { permissionsForRole } from '../utils/roles'
+import { SERIES_MAX_POINTS, seriesMaxPoints } from '../utils/series'
 import type { Threshold } from '../api/types'
 
 describe('router guard', () => {
@@ -11,6 +12,13 @@ describe('router guard', () => {
     const match = matchRoute('/equipments/42/edit')
     expect(match.route?.name).toBe('equipment-edit')
     expect(match.params.id).toBe('42')
+  })
+
+  it('P0-B 路由：在线监测、监测详情、告警中心', () => {
+    expect(matchRoute('/monitor').route?.name).toBe('monitor')
+    expect(matchRoute('/monitor/devices/42').route?.name).toBe('monitor-device')
+    expect(matchRoute('/monitor/devices/42').params.id).toBe('42')
+    expect(matchRoute('/alarms').route?.name).toBe('alarms')
   })
 
   it('未登录访问受保护路由要求跳登录', () => {
@@ -99,6 +107,17 @@ describe('角色权限投影', () => {
     }
   })
 
+  it('P0-B 告警处理与设备 Token 权限按角色投影', () => {
+    expect(permissionsForRole('DEVICE_MANAGER')).toContain('alarm:handle')
+    expect(permissionsForRole('DEVICE_MANAGER')).toContain('device_token:manage')
+    expect(permissionsForRole('MAINTAINER')).toContain('alarm:handle')
+    expect(permissionsForRole('MAINTAINER')).not.toContain('device_token:manage')
+    for (const role of ['OPERATOR', 'VIEWER'] as const) {
+      expect(permissionsForRole(role)).toContain('monitor:read')
+      expect(permissionsForRole(role)).not.toContain('alarm:handle')
+    }
+  })
+
   it('写权限仅 ADMIN/DEVICE_MANAGER，只读角色没有设备写入口', () => {
     expect(permissionsForRole('DEVICE_MANAGER')).toContain('equipment:write')
     expect(permissionsForRole('DEVICE_MANAGER')).toContain('audit:read')
@@ -106,5 +125,15 @@ describe('角色权限投影', () => {
       expect(permissionsForRole(role)).not.toContain('equipment:write')
       expect(permissionsForRole(role)).not.toContain('audit:read')
     }
+  })
+})
+
+describe('趋势桶上限（P0-3 前端契约）', () => {
+  it('1 h/24 h/7 d 分别请求 1200/1500/2100 桶，24 h/7 d 覆盖完整窗口', () => {
+    expect(SERIES_MAX_POINTS).toEqual({ '1h': 1200, '24h': 1500, '7d': 2100 })
+    expect(seriesMaxPoints('24h')).toBe(1500)
+    expect(seriesMaxPoints('7d')).toBe(2100)
+    expect(seriesMaxPoints('24h')).toBeGreaterThanOrEqual(1440)
+    expect(seriesMaxPoints('7d')).toBeGreaterThanOrEqual(2016)
   })
 })

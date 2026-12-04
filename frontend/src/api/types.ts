@@ -8,7 +8,19 @@ export type ValueType = 'FLOAT' | 'INT' | 'BOOL'
 export type ThresholdLevel = 'WARNING' | 'ALARM' | 'CRITICAL' | 'STOP'
 export type ThresholdDirection = 'HIGH' | 'LOW' | 'BOTH'
 export type ThresholdOp = 'GT' | 'GE' | 'LT' | 'LE' | 'OUTSIDE' | 'INSIDE'
-export type AuditTargetType = 'equipment' | 'parameter' | 'sensor' | 'point' | 'threshold' | 'import'
+export type AuditTargetType = 'equipment' | 'parameter' | 'sensor' | 'point' | 'threshold' | 'import' | 'alarm' | 'device_token'
+export type AlarmLevel = 'WARNING' | 'ALARM' | 'CRITICAL' | 'STOP'
+export type AlarmType = 'THRESHOLD' | 'OFFLINE' | 'FLAT_VALUES'
+export type AlarmStatus = 'OPEN' | 'HANDLED'
+export type SeriesRange = '1h' | '24h' | '7d'
+export type ConditionCode = '20HZ' | '30HZ' | '40HZ' | 'UNKNOWN'
+export type QualityEventType =
+  | 'OUT_OF_ORDER'
+  | 'OUT_OF_RANGE'
+  | 'BAD_QUALITY'
+  | 'FLAT_VALUES'
+  | 'WINDOW_SKIPPED_MISSING'
+  | 'OFFLINE'
 
 export interface Page<T> {
   items: T[]
@@ -77,7 +89,11 @@ export interface HealthResponse {
   service: string
   phase?: string
   time: string
-  components: { db: 'UP' | 'DOWN'; redis: 'UP' | 'DOWN' | 'MEMORY' }
+  components: {
+    db: 'UP' | 'DOWN'
+    redis: 'UP' | 'DOWN' | 'MEMORY'
+    timeseries?: 'UP' | 'DOWN' | 'MEMORY'
+  }
 }
 
 export interface Equipment {
@@ -364,4 +380,242 @@ export interface StatsOverview {
   parameterTotal: number
   modelTotal: number
   equipmentTotal?: number
+}
+
+// ---------------------------------------------------------------------------
+// P0-B：在线监测 / 告警 / 时序 / 数据质量 / 设备 Token
+// 字段与 workspace 根 openapi.yaml 的 P0-B 增量一致；P0-A 类型保持兼容。
+// ---------------------------------------------------------------------------
+
+export interface MonitorOverview {
+  generatedAt: string
+  deviceTotal: number
+  onlineCount: number
+  offlineCount: number
+  openAlarmCount: number
+  criticalAlarmCount: number
+  healthAvg: number
+  pointsTotal: number
+}
+
+export interface MonitorPoint {
+  pointId: string
+  pointCode: string
+  paramCode: string
+  unit: string
+  value?: number | null
+  ts?: string | null
+  online: boolean
+  alarmFlag: boolean
+  lastSeenAt?: string | null
+}
+
+export interface MonitorDevice {
+  id: string
+  code: string
+  name: string
+  orgId: string
+  status: EquipmentStatus
+  healthScore: number
+  healthStatus: HealthStatus
+  online: boolean
+  lastSeenAt?: string | null
+  alarmFlag: boolean
+  highestAlarmLevel?: AlarmLevel | null
+  openAlarmCount: number
+  condition: ConditionCode
+  speedHz?: number | null
+  diagnosisEligible: boolean
+  updatedAt: string
+  points?: MonitorPoint[]
+}
+
+export interface MonitorDevicePage {
+  items: MonitorDevice[]
+  total: number
+  page: number
+  size: number
+}
+
+export interface MonitorDeviceQuery {
+  keyword?: string
+  online?: boolean | ''
+  alarmLevel?: AlarmLevel | ''
+  orgId?: string
+  page?: number
+  size?: number
+}
+
+export interface Alarm {
+  id: string
+  dedupKey: string
+  deviceId: string
+  pointId?: string | null
+  paramCode: string
+  type: AlarmType
+  level: AlarmLevel
+  status: AlarmStatus
+  value?: number
+  thresholdValue?: number | null
+  firstTs: string
+  lastTs: string
+  occurrenceCount: number
+  scoreDelta: number
+  restored: boolean
+  handledBy?: string | null
+  handledAt?: string | null
+  handleNote?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AlarmQuery {
+  deviceId?: string
+  pointId?: string
+  level?: AlarmLevel | ''
+  type?: AlarmType | ''
+  status?: AlarmStatus | ''
+  from?: string
+  to?: string
+  page?: number
+  size?: number
+}
+
+export interface AlarmChangePage {
+  items: Alarm[]
+  nextCursor: string
+  serverTime: string
+  hasMore: boolean
+}
+
+export interface AlarmHandleResult {
+  id: string
+  status: AlarmStatus
+  healthScore: number
+  scoreRestored: number
+  idempotent: boolean
+  handledAt: string
+}
+
+export interface SeriesSample {
+  ts: string
+  value: number
+  min: number
+  max: number
+  count: number
+}
+
+export interface SeriesResponse {
+  deviceId: string
+  pointId: string
+  paramCode?: string
+  unit?: string
+  from: string
+  to: string
+  interval: string
+  samples: SeriesSample[]
+  truncated: boolean
+  condition: ConditionCode
+  diagnosisEligible: boolean
+}
+
+export interface SeriesQuery {
+  point: string
+  range?: SeriesRange
+  from?: string
+  to?: string
+  interval?: string
+  maxPoints?: number
+}
+
+export interface TelemetryLatestItem {
+  deviceId: string
+  pointId: string
+  paramCode: string
+  unit: string
+  value: number
+  ts: string
+  quality: 'GOOD' | 'BAD'
+  online: boolean
+  lastSeenAt?: string | null
+  updatedAt: string
+}
+
+export interface TelemetryLatestResponse {
+  items: TelemetryLatestItem[]
+}
+
+export interface QualityEvent {
+  id: string
+  deviceId: string
+  pointId?: string | null
+  type: QualityEventType
+  ts: string
+  detail?: Record<string, unknown> | null
+  requestId?: string
+  createdAt: string
+}
+
+export interface QualityEventQuery {
+  deviceId?: string
+  pointId?: string
+  type?: QualityEventType | ''
+  from?: string
+  to?: string
+  page?: number
+  size?: number
+}
+
+export interface DeviceTokenCreateRequest {
+  name: string
+  ttlDays?: number
+}
+
+export interface DeviceTokenCreated {
+  id: string
+  deviceId: string
+  token: string
+  name: string
+  expiresAt: string
+  createdAt: string
+}
+
+export interface TelemetryPointIn {
+  pointId: string
+  ts: string
+  value: number
+  quality?: 'GOOD' | 'BAD'
+}
+
+export interface TelemetryBatchRequest {
+  batchId: string
+  mode: 'REALTIME' | 'BACKFILL'
+  deviceId: string
+  points: TelemetryPointIn[]
+}
+
+export interface TelemetryRejection {
+  index: number
+  pointId: string
+  ts: string
+  reason: string
+  message: string
+}
+
+export interface TelemetryIngestResult {
+  batchId: string
+  accepted: number
+  rejected: number
+  duplicates: number
+  outOfOrder: number
+  idempotent: boolean
+  traceId: string
+  rejections?: TelemetryRejection[]
+}
+
+export interface CollectorHeartbeatResponse {
+  accepted: boolean
+  offline: boolean
+  traceId: string
+  serverTime: string
 }

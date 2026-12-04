@@ -2,11 +2,12 @@
 // PDM P0-A mock API：零依赖 Node HTTP 服务，覆盖 openapi.yaml 的主数据/导入/审计路径。
 // 仅用于前端联调、组件验收与 smoke，不替代后端实现，不写真实业务库。
 import http from 'node:http'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 const READONLY_PERMISSIONS = [
   'equipment:read', 'parameter:read', 'sensor:read', 'point:read',
-  'threshold:read', 'stats:read', 'org:read'
+  'threshold:read', 'stats:read', 'org:read',
+  'telemetry:read', 'monitor:read', 'alarm:read'
 ]
 
 // 与 requirement §4 一致：参数库全局共享，仅 ADMIN 可写；其余角色只读。
@@ -15,10 +16,11 @@ const ROLE_PERMISSIONS = {
   DEVICE_MANAGER: [
     'equipment:read', 'equipment:write', 'equipment:import', 'equipment:export', 'equipment:restore',
     'parameter:read', 'sensor:read', 'sensor:write', 'point:read', 'point:write',
-    'threshold:read', 'threshold:write', 'audit:read', 'stats:read', 'org:read'
+    'threshold:read', 'threshold:write', 'audit:read', 'stats:read', 'org:read',
+    'telemetry:read', 'monitor:read', 'alarm:read', 'alarm:handle', 'device_token:manage'
   ],
   OPERATOR: READONLY_PERMISSIONS,
-  MAINTAINER: READONLY_PERMISSIONS,
+  MAINTAINER: [...READONLY_PERMISSIONS, 'alarm:handle'],
   VIEWER: READONLY_PERMISSIONS
 }
 
@@ -82,7 +84,9 @@ export const MENUS = [
   { id: 'sensors', title: '传感器', path: '/sensors', icon: '◎', permission: 'sensor:read' },
   { id: 'points', title: '测点与阈值', path: '/points', icon: '⌁', permission: 'point:read' },
   { id: 'import', title: '批量导入', path: '/equipments/import', icon: '⇪', permission: 'equipment:import' },
-  { id: 'audits', title: '审计日志', path: '/audits', icon: '☰', permission: 'audit:read' }
+  { id: 'audits', title: '审计日志', path: '/audits', icon: '☰', permission: 'audit:read' },
+  { id: 'monitor', title: '在线监测', path: '/monitor', icon: '◉', permission: 'monitor:read' },
+  { id: 'alarms', title: '告警中心', path: '/alarms', icon: '⚠', permission: 'alarm:read' }
 ]
 
 const now = () => new Date().toISOString()
@@ -100,7 +104,15 @@ function createState() {
     thresholds: {},
     importBatches: new Map(),
     audits: [],
-    counters: { equipment: 0, parameter: 0, sensor: 0, point: 0, audit: 0 }
+    telemetry: new Map(),
+    batches: new Map(),
+    latest: new Map(),
+    alarms: [],
+    alarmChanges: [],
+    quality: [],
+    health: new Map(),
+    deviceTokens: new Map(),
+    counters: { equipment: 0, parameter: 0, sensor: 0, point: 0, audit: 0, alarm: 0, change: 0, quality: 0, token: 0 }
   }
 }
 
@@ -127,7 +139,7 @@ function parseBody(req) {
 
 function writeCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
-  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Request-ID')
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Request-ID, X-Device-Token')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
 }
 
@@ -299,6 +311,439 @@ function validateThresholds(levels) {
   return check('value', false) || check('valueHigh', true)
 }
 
+
+const ALARM_RANK = { WARNING: 1, ALARM: 2, CRITICAL: 3, STOP: 4 }
+const ALARM_DELTA = { WARNING: -3, ALARM: -10, CRITICAL: -15, STOP: -20 }
+
+function healthLevel(score) {
+  if (score >= 90) return 'HEALTHY'
+  if (score >= 70) return 'SUB_HEALTHY'
+  if (score >= 60) return 'FAULT'
+  return 'SEVERE_FAULT'
+}
+
+function ensureHealth(state, equipmentId) {
+  if (!state.health.has(equipmentId)) state.health.set(equipmentId, 100)
+  return state.health.get(equipmentId)
+}
+
+function adjustHealth(state, equipmentId, delta) {
+  const next = Math.max(0, Math.min(100, ensureHealth(state, equipmentId) + delta))
+  state.health.set(equipmentId, next)
+  const equipment = state.equipments.find((item) => item.id === equipmentId)
+  if (equipment) equipment.healthStatus = healthLevel(next)
+  return next
+}
+
+function dedupKey(parts) {
+  return createHash('sha256').update(parts.join('|')).digest('hex')
+}
+
+function addQuality(state, req, payload) {
+  state.counters.quality += 1
+  state.quality.unshift({
+    id: String(state.counters.quality),
+    deviceId: String(payload.deviceId),
+    pointId: payload.pointId ? String(payload.pointId) : null,
+    type: payload.type,
+    ts: payload.ts || now(),
+    detail: payload.detail || null,
+    requestId: req.headers['x-request-id'] || randomUUID(),
+    createdAt: now()
+  })
+}
+
+function alarmChange(state, alarm) {
+  state.counters.change += 1
+  state.alarmChanges.push({ seq: String(state.counters.change), alarm: { ...alarm }, createdAt: now() })
+}
+
+function createAlarm(state, req, payload) {
+  const date = new Date(payload.ts || Date.now()).toISOString().slice(0, 10)
+  const key = dedupKey([
+    String(payload.deviceId),
+    String(payload.pointId || 'device'),
+    payload.paramCode,
+    payload.type,
+    payload.level,
+    date
+  ])
+  const stamp = payload.ts || now()
+  const existing = state.alarms.find((item) => item.dedupKey === key)
+  if (existing) {
+    existing.occurrenceCount += 1
+    existing.lastTs = stamp
+    existing.value = payload.value ?? existing.value
+    existing.updatedAt = now()
+    return existing
+  }
+  state.counters.alarm += 1
+  const alarm = {
+    id: String(state.counters.alarm),
+    dedupKey: key,
+    deviceId: String(payload.deviceId),
+    pointId: payload.pointId ? String(payload.pointId) : null,
+    paramCode: payload.paramCode,
+    type: payload.type,
+    level: payload.level,
+    status: 'OPEN',
+    value: payload.value ?? 0,
+    thresholdValue: payload.thresholdValue ?? null,
+    firstTs: stamp,
+    lastTs: stamp,
+    occurrenceCount: Math.max(1, Number(payload.occurrenceCount) || 1),
+    scoreDelta: payload.scoreDelta ?? 0,
+    restored: false,
+    handledBy: null,
+    handledAt: null,
+    handleNote: null,
+    createdAt: now(),
+    updatedAt: now()
+  }
+  state.alarms.unshift(alarm)
+  if (alarm.scoreDelta < 0) adjustHealth(state, alarm.deviceId, alarm.scoreDelta)
+  alarmChange(state, alarm)
+  if (payload.type !== 'THRESHOLD') {
+    addQuality(state, req, {
+      deviceId: alarm.deviceId,
+      pointId: alarm.pointId,
+      type: payload.type === 'OFFLINE' ? 'OFFLINE' : 'FLAT_VALUES',
+      ts: stamp,
+      detail: { level: alarm.level }
+    })
+  }
+  return alarm
+}
+
+function latestFor(state, equipmentId, pointId) {
+  return state.latest.get(`${equipmentId}:${pointId}`) || null
+}
+
+function devicePoints(state, equipmentId) {
+  return state.points.filter((point) => point.equipmentId === equipmentId && !point.deletedAt)
+}
+
+function conditionOf(points) {
+  const speed = points.find((point) => Number.isFinite(Number(point.speedHz)))?.speedHz
+  if (speed === null || speed === undefined) return 'UNKNOWN'
+  const value = Number(speed)
+  if (value >= 19 && value <= 21) return '20HZ'
+  if (value >= 28.5 && value <= 31.5) return '30HZ'
+  if (value >= 38 && value <= 42) return '40HZ'
+  return 'UNKNOWN'
+}
+
+function ensureOffline(state, req, equipment) {
+  const points = devicePoints(state, equipment.id)
+  const entries = points.map((point) => latestFor(state, equipment.id, point.id)).filter(Boolean)
+  if (entries.length === 0) return
+  const lastSeen = Math.max(...entries.map((item) => new Date(item.lastSeenAt || item.ts).getTime()))
+  if (Date.now() - lastSeen <= 60_000) return
+  const today = new Date().toISOString().slice(0, 10)
+  const exists = state.alarms.some(
+    (alarm) => alarm.deviceId === equipment.id && alarm.type === 'OFFLINE' && alarm.status === 'OPEN' && alarm.createdAt.slice(0, 10) === today
+  )
+  if (!exists) {
+    createAlarm(state, req, {
+      deviceId: equipment.id,
+      pointId: null,
+      paramCode: 'OFFLINE',
+      type: 'OFFLINE',
+      level: 'ALARM',
+      value: 0,
+      thresholdValue: null,
+      scoreDelta: 0,
+      ts: new Date(lastSeen + 61_000).toISOString()
+    })
+  }
+}
+
+function monitorPointView(state, equipmentId, point) {
+  const latest = latestFor(state, equipmentId, point.id)
+  const online = Boolean(latest && Date.now() - new Date(latest.lastSeenAt || latest.ts).getTime() <= 60_000)
+  const open = state.alarms.filter(
+    (alarm) => alarm.deviceId === equipmentId && alarm.pointId === point.id && alarm.status === 'OPEN'
+  )
+  return {
+    pointId: point.id,
+    pointCode: point.pointCode,
+    paramCode: point.paramCode,
+    unit: point.unit || '',
+    value: online && latest ? latest.value : null,
+    ts: latest ? latest.ts : null,
+    online,
+    alarmFlag: open.length > 0,
+    lastSeenAt: latest ? latest.lastSeenAt || latest.ts : null
+  }
+}
+
+function monitorDeviceView(state, req, equipment, withPoints = false) {
+  const points = devicePoints(state, equipment.id)
+  ensureOffline(state, req, equipment)
+  const entries = points.map((point) => latestFor(state, equipment.id, point.id)).filter(Boolean)
+  const lastSeen = entries.length
+    ? new Date(Math.max(...entries.map((item) => new Date(item.lastSeenAt || item.ts).getTime()))).toISOString()
+    : null
+  const online = Boolean(lastSeen && Date.now() - new Date(lastSeen).getTime() <= 60_000)
+  const open = state.alarms.filter((alarm) => alarm.deviceId === equipment.id && alarm.status === 'OPEN')
+  const highest = open.reduce(
+    (best, alarm) => (!best || ALARM_RANK[alarm.level] > ALARM_RANK[best] ? alarm.level : best),
+    null
+  )
+  const score = ensureHealth(state, equipment.id)
+  const point = points[0]
+  return {
+    id: equipment.id,
+    code: equipment.code,
+    name: equipment.name,
+    orgId: equipment.orgId,
+    status: equipment.status,
+    healthScore: score,
+    healthStatus: healthLevel(score),
+    online,
+    lastSeenAt: lastSeen,
+    alarmFlag: open.length > 0,
+    highestAlarmLevel: highest,
+    openAlarmCount: open.length,
+    condition: conditionOf(points),
+    speedHz: point?.speedHz ?? null,
+    diagnosisEligible: conditionOf(points) !== 'UNKNOWN',
+    updatedAt: lastSeen || equipment.updatedAt,
+    ...(withPoints ? { points: points.map((item) => monitorPointView(state, equipment.id, item)) } : {})
+  }
+}
+
+function visibleEquipments(state, user) {
+  return state.equipments.filter((equipment) => !equipment.deletedAt && inScope(user, equipment.orgId))
+}
+
+function evaluateThresholds(state, req, equipment, point, ts) {
+  const thresholdSet = state.thresholds[point.id]
+  if (!thresholdSet || !Array.isArray(thresholdSet.levels) || thresholdSet.levels.length === 0) return
+  const values = [...state.telemetry.values()]
+    .filter((item) => item.pointId === point.id && item.equipmentId === equipment.id && item.qualityFlag !== 'OUT_OF_ORDER')
+    .sort((a, b) => new Date(a.ts) - new Date(b.ts))
+  const parameter = state.parameters.find((item) => item.paramCode === point.paramCode)
+  const hits = (level, value) => {
+    const threshold = level
+    if (threshold.direction === 'HIGH') return value > threshold.value
+    if (threshold.direction === 'LOW') return value < threshold.value
+    return value < threshold.value || value > (threshold.valueHigh ?? threshold.value)
+  }
+  let matched = null
+  let matchedNeed = 3
+  for (const level of thresholdSet.levels) {
+    if (!hits(level, Number(pointValueOrNaN(values.at(-1))))) continue
+    const need = Math.max(3, Number(level.durationPoints) || 3)
+    if (values.length < need) continue
+    const sample = values.slice(-need)
+    if (sample.every((item) => hits(level, item.value))) {
+      if (!matched || ALARM_RANK[level.level] > ALARM_RANK[matched.level]) {
+        matched = level
+        matchedNeed = need
+      }
+    }
+  }
+  if (!matched) return
+  createAlarm(state, req, {
+    deviceId: equipment.id,
+    pointId: point.id,
+    paramCode: point.paramCode,
+    type: 'THRESHOLD',
+    level: matched.level,
+    value: Number(values.at(-1).value),
+    thresholdValue: matched.value,
+    scoreDelta: ALARM_DELTA[matched.level] || 0,
+    occurrenceCount: matchedNeed,
+    ts
+  })
+  if (parameter) return parameter.paramCode
+}
+
+function pointValueOrNaN(entry) {
+  return entry ? entry.value : NaN
+}
+
+function seriesView(state, equipment, pointIdOrCode, url) {
+  const points = devicePoints(state, equipment.id)
+  const point = points.find((item) => item.id === String(pointIdOrCode) || item.pointCode === String(pointIdOrCode))
+  if (!point) return null
+  const range = url.searchParams.get('range') || '24h'
+  const presets = {
+    '1h': { ms: 3_600_000, interval: '10s', bucket: 10_000 },
+    '24h': { ms: 86_400_000, interval: '1m', bucket: 60_000 },
+    '7d': { ms: 604_800_000, interval: '5m', bucket: 300_000 }
+  }
+  const preset = presets[range] || presets['24h']
+  const to = url.searchParams.get('to') ? new Date(url.searchParams.get('to')) : new Date()
+  const from = url.searchParams.get('from') ? new Date(url.searchParams.get('from')) : new Date(to.getTime() - preset.ms)
+  const intervalParam = url.searchParams.get('interval') || preset.interval
+  const bucket = intervalParam.endsWith('s')
+    ? Number(intervalParam.slice(0, -1)) * 1000
+    : intervalParam.endsWith('m')
+      ? Number(intervalParam.slice(0, -1)) * 60_000
+      : Number(intervalParam.slice(0, -1)) * 3_600_000
+  const rows = [...state.telemetry.values()]
+    .filter((item) => item.equipmentId === equipment.id && item.pointId === point.id)
+    .filter((item) => {
+      const ts = new Date(item.ts)
+      return ts >= from && ts <= to && item.qualityFlag !== 'OUT_OF_ORDER'
+    })
+    .sort((a, b) => new Date(a.ts) - new Date(b.ts))
+  const buckets = new Map()
+  for (const row of rows) {
+    const ts = new Date(row.ts).getTime()
+    const key = Math.floor(ts / bucket) * bucket
+    const entry = buckets.get(key) || { values: [], min: Infinity, max: -Infinity, count: 0 }
+    entry.values.push(row.value)
+    entry.min = Math.min(entry.min, row.value)
+    entry.max = Math.max(entry.max, row.value)
+    entry.count += 1
+    buckets.set(key, entry)
+  }
+  const samples = [...buckets.entries()].map(([ts, entry]) => ({
+    ts: new Date(ts).toISOString(),
+    value: entry.values.reduce((sum, value) => sum + value, 0) / entry.count,
+    min: entry.min,
+    max: entry.max,
+    count: entry.count
+  }))
+  const maxPoints = Math.min(5000, Math.max(1, Number(url.searchParams.get('maxPoints') || 1200)))
+  return {
+    deviceId: equipment.id,
+    pointId: point.id,
+    paramCode: point.paramCode,
+    unit: point.unit || '',
+    from: from.toISOString(),
+    to: to.toISOString(),
+    interval: intervalParam,
+    samples: samples.slice(-maxPoints),
+    truncated: samples.length > maxPoints,
+    condition: conditionOf(points),
+    diagnosisEligible: conditionOf(points) !== 'UNKNOWN'
+  }
+}
+
+function handleTelemetryIngest(req, res, state, principal, json) {
+  if (!json || typeof json !== 'object') return fail(res, 400, 'VALIDATION_FAILED', '请求体必须是 JSON 对象')
+  if (!json.batchId || String(json.batchId).length < 8) return fail(res, 400, 'VALIDATION_FAILED', 'batchId 长度需 8–64')
+  if (!Array.isArray(json.points) || json.points.length === 0) return fail(res, 400, 'VALIDATION_FAILED', 'points 不能为空')
+  if (json.points.length > 1000) {
+    return fail(res, 400, 'BATCH_TOO_LARGE', '单批最多 1000 点', { limit: 1000, received: json.points.length })
+  }
+  const equipment = state.equipments.find((item) => item.id === String(principal.equipmentId) && !item.deletedAt)
+  if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+  if (String(json.deviceId) !== String(equipment.id)) return fail(res, 403, 'DEVICE_SCOPE', '设备 Token 只能绑定设备上报')
+
+  const requestSha = createHash('sha256').update(JSON.stringify(json)).digest('hex')
+  const previous = state.batches.get(String(json.batchId))
+  if (previous && previous.requestSha === requestSha) {
+    return send(res, 200, { ...previous.result, idempotent: true })
+  }
+  if (previous && previous.requestSha !== requestSha) return fail(res, 409, 'BATCH_CONFLICT', '同 batchId 请求体不一致')
+
+  const result = {
+    batchId: String(json.batchId),
+    accepted: 0,
+    rejected: 0,
+    duplicates: 0,
+    outOfOrder: 0,
+    idempotent: false,
+    traceId: req.headers['x-request-id'] || randomUUID(),
+    rejections: []
+  }
+  const seen = new Set()
+  const acceptedRealtime = []
+  const params = new Map(state.parameters.map((item) => [item.paramCode, item]))
+
+  json.points.forEach((point, index) => {
+    const pointId = String(point?.pointId || '')
+    const pointConfig = state.points.find((item) => item.id === pointId && !item.deletedAt)
+    const reason = (code, message) => {
+      result.rejected += 1
+      result.rejections.push({ index, pointId, ts: point?.ts || '', reason: code, message })
+    }
+    if (!pointConfig || pointConfig.equipmentId !== equipment.id) return reason('UNKNOWN_POINT', '测点不存在或不属于该设备')
+    if (point.quality === 'BAD') {
+      addQuality(state, req, { deviceId: equipment.id, pointId, type: 'BAD_QUALITY', ts: point.ts, detail: { value: point.value } })
+      return reason('BAD_QUALITY', '坏质量位拒绝入库')
+    }
+    const tsDate = new Date(point.ts)
+    if (!point.ts || Number.isNaN(tsDate.getTime())) return reason('TS_INVALID', 'ts 必须是 RFC3339 UTC')
+    if (!Number.isFinite(Number(point.value))) return reason('TS_INVALID', 'value 必须是有限数')
+    const key = `${pointId}:${tsDate.toISOString()}`
+    if (seen.has(key) || state.telemetry.has(`${equipment.id}:${key}`)) {
+      result.duplicates += 1
+      return reason('DUPLICATE', '同 (pointId,ts) 已入库')
+    }
+    seen.add(key)
+    const parameter = params.get(pointConfig.paramCode)
+    const value = Number(point.value)
+    if (parameter && ((parameter.rangeMin !== null && parameter.rangeMin !== undefined && value < parameter.rangeMin) ||
+      (parameter.rangeMax !== null && parameter.rangeMax !== undefined && value > parameter.rangeMax))) {
+      addQuality(state, req, { deviceId: equipment.id, pointId, type: 'OUT_OF_RANGE', ts: point.ts, detail: { value, rangeMin: parameter.rangeMin, rangeMax: parameter.rangeMax } })
+      return reason('OUT_OF_RANGE', '值超出参数库量程')
+    }
+    const latestKey = `${equipment.id}:${pointId}`
+    const latest = state.latest.get(latestKey)
+    const mode = json.mode === 'BACKFILL' ? 'BACKFILL' : 'REALTIME'
+    const outOfOrder = mode === 'REALTIME' && latest && tsDate.getTime() < new Date(latest.ts).getTime() - 5000
+    state.telemetry.set(`${equipment.id}:${key}`, {
+      equipmentId: equipment.id,
+      pointId,
+      paramCode: pointConfig.paramCode,
+      ts: tsDate.toISOString(),
+      value,
+      quality: point.quality || 'GOOD',
+      qualityFlag: outOfOrder ? 'OUT_OF_ORDER' : 'OK',
+      mode,
+      batchId: result.batchId,
+      createdAt: now()
+    })
+    result.accepted += 1
+    if (outOfOrder) {
+      result.outOfOrder += 1
+      addQuality(state, req, { deviceId: equipment.id, pointId, type: 'OUT_OF_ORDER', ts: point.ts, detail: { latestTs: latest.ts } })
+      return
+    }
+    if (mode === 'BACKFILL') return
+    if (!latest || tsDate.getTime() > new Date(latest.ts).getTime()) {
+      state.latest.set(latestKey, {
+        deviceId: equipment.id,
+        pointId,
+        paramCode: pointConfig.paramCode,
+        unit: pointConfig.unit || '',
+        value,
+        ts: tsDate.toISOString(),
+        quality: point.quality || 'GOOD',
+        lastSeenAt: tsDate.toISOString(),
+        updatedAt: now()
+      })
+    } else {
+      state.latest.set(latestKey, { ...latest, lastSeenAt: new Date().toISOString(), updatedAt: now() })
+    }
+    acceptedRealtime.push({ equipment, point: pointConfig, ts: tsDate.toISOString() })
+  })
+
+  for (const item of acceptedRealtime) {
+    evaluateThresholds(state, req, item.equipment, item.point, item.ts)
+  }
+
+  state.batches.set(result.batchId, { requestSha, result })
+  return send(res, 200, result)
+}
+
+function resolveDevicePrincipal(state, req) {
+  const header = req.headers['x-device-token']
+  if (!header || typeof header !== 'string') return null
+  const hash = createHash('sha256').update(header).digest('hex')
+  const found = [...state.deviceTokens.values()].find((item) => item.tokenHash === hash)
+  if (!found || found.status !== 'ACTIVE') return null
+  if (new Date(found.expiresAt).getTime() <= Date.now()) return null
+  found.lastUsedAt = now()
+  return found
+}
+
 export function createMockServer() {
   const state = createState()
   const sessions = new Map()
@@ -318,7 +763,7 @@ export function createMockServer() {
 
     try {
       if (path === '/api/v1/health' && method === 'GET') {
-        return send(res, 200, { status: 'UP', service: 'pdm-mock', phase: 'P0-A', time: now(), components: { db: 'UP', redis: 'UP' } })
+        return send(res, 200, { status: 'UP', service: 'pdm-mock', phase: 'P0-B', time: now(), components: { db: 'UP', redis: 'UP', timeseries: 'MEMORY' } })
       }
       if (path === '/api/v1/auth/login' && method === 'POST') {
         if (!json || !json.username || !json.password || json.password.length < 8) {
@@ -341,7 +786,25 @@ export function createMockServer() {
       if (path === '/api/v1/auth/sso/authorize' && method === 'GET') {
         return send(res, 200, { mode: 'mock', authorizeUrl: 'https://sso.mock.local/authorize?client=pdm', state: 'mock-state' })
       }
-      if (!user) return fail(res, 401, 'UNAUTHORIZED', '未登录或 token 已失效')
+      const devicePrincipal = resolveDevicePrincipal(state, req)
+      if (!user && !devicePrincipal) return fail(res, 401, 'UNAUTHORIZED', '未登录或 token 已失效')
+      if (devicePrincipal) {
+        if (path === '/api/v1/telemetry/points' && method === 'POST') {
+          return handleTelemetryIngest(req, res, state, devicePrincipal, json)
+        }
+        if (path === '/api/v1/telemetry/heartbeat' && method === 'POST') {
+          if (String(json?.deviceId) !== String(devicePrincipal.equipmentId)) {
+            return fail(res, 403, 'DEVICE_SCOPE', '设备 Token 只能绑定设备上报')
+          }
+          return send(res, 200, {
+            accepted: true,
+            offline: false,
+            traceId: req.headers['x-request-id'] || randomUUID(),
+            serverTime: now()
+          })
+        }
+        return fail(res, 403, 'DEVICE_SCOPE', '设备 Token 仅允许上报与心跳，读取列表被拒绝')
+      }
       if (path === '/api/v1/auth/logout' && method === 'POST') {
         sessions.delete(token)
         return send(res, 204)
@@ -361,6 +824,238 @@ export function createMockServer() {
         })
         return send(res, 200, { items: prune(ORGS) })
       }
+      // ------------------------------------------------------------------
+      // P0-B：遥测 / 趋势 / 监测 / 告警 / 设备 Token
+      // ------------------------------------------------------------------
+      if (path === '/api/v1/telemetry/points' && method === 'POST') {
+        if (!hasPerm(user, 'telemetry:write') && !user.roles.includes('ADMIN')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        return handleTelemetryIngest(req, res, state, { equipmentId: json?.deviceId }, json)
+      }
+      if (path === '/api/v1/telemetry/heartbeat' && method === 'POST') {
+        if (!json?.deviceId) return fail(res, 400, 'VALIDATION_FAILED', 'deviceId 必填')
+        const equipment = state.equipments.find((item) => item.id === String(json.deviceId) && !item.deletedAt)
+        if (!equipment || !inScope(user, equipment.orgId)) return fail(res, 403, 'DEVICE_SCOPE', '设备不在数据范围')
+        return send(res, 200, { accepted: true, offline: false, traceId: req.headers['x-request-id'] || randomUUID(), serverTime: now() })
+      }
+      if (path === '/api/v1/telemetry/latest' && method === 'GET') {
+        if (!hasPerm(user, 'telemetry:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const deviceId = url.searchParams.get('deviceId')
+        if (!deviceId) return fail(res, 400, 'VALIDATION_FAILED', 'deviceId 必填')
+        const equipment = state.equipments.find((item) => item.id === String(deviceId) && !item.deletedAt)
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        const pointId = url.searchParams.get('pointId') || ''
+        const items = [...state.latest.values()]
+          .filter((item) => item.deviceId === equipment.id && (!pointId || item.pointId === pointId))
+          .map((item) => ({
+            ...item,
+            online: Date.now() - new Date(item.lastSeenAt || item.ts).getTime() <= 60_000
+          }))
+        return send(res, 200, { items })
+      }
+      if (path === '/api/v1/telemetry/quality' && method === 'GET') {
+        if (!hasPerm(user, 'telemetry:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        let items = state.quality.filter((item) => inScope(user, state.equipments.find((equipment) => equipment.id === item.deviceId)?.orgId || user.orgId))
+        const deviceId = url.searchParams.get('deviceId') || ''
+        const pointId = url.searchParams.get('pointId') || ''
+        const type = url.searchParams.get('type') || ''
+        if (deviceId) items = items.filter((item) => item.deviceId === deviceId)
+        if (pointId) items = items.filter((item) => item.pointId === pointId)
+        if (type) items = items.filter((item) => item.type === type)
+        return send(res, 200, paginated(items, url))
+      }
+
+      if (path === '/api/v1/monitor/overview' && method === 'GET') {
+        if (!hasPerm(user, 'monitor:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const devices = visibleEquipments(state, user).map((equipment) => monitorDeviceView(state, req, equipment))
+        const healthAvg = devices.length ? devices.reduce((sum, item) => sum + item.healthScore, 0) / devices.length : 100
+        return send(res, 200, {
+          generatedAt: now(),
+          deviceTotal: devices.length,
+          onlineCount: devices.filter((item) => item.online).length,
+          offlineCount: devices.filter((item) => !item.online).length,
+          openAlarmCount: state.alarms.filter((alarm) => alarm.status === 'OPEN' && devices.some((device) => device.id === alarm.deviceId)).length,
+          criticalAlarmCount: state.alarms.filter((alarm) => alarm.status === 'OPEN' && ['CRITICAL', 'STOP'].includes(alarm.level) && devices.some((device) => device.id === alarm.deviceId)).length,
+          healthAvg,
+          pointsTotal: devices.reduce((sum, device) => sum + devicePoints(state, device.id).length, 0)
+        })
+      }
+      if (path === '/api/v1/monitor/devices' && method === 'GET') {
+        if (!hasPerm(user, 'monitor:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const keyword = (url.searchParams.get('keyword') || '').toLowerCase()
+        const onlineFilter = url.searchParams.get('online')
+        const alarmLevel = url.searchParams.get('alarmLevel') || ''
+        const orgId = url.searchParams.get('orgId') || ''
+        let items = visibleEquipments(state, user)
+          .filter((equipment) => !keyword || equipment.code.toLowerCase().includes(keyword) || equipment.name.toLowerCase().includes(keyword))
+          .filter((equipment) => !orgId || equipment.orgId === orgId)
+          .map((equipment) => monitorDeviceView(state, req, equipment))
+        if (onlineFilter === 'true' || onlineFilter === 'false') {
+          const expected = onlineFilter === 'true'
+          items = items.filter((item) => item.online === expected)
+        }
+        if (alarmLevel) items = items.filter((item) => item.highestAlarmLevel === alarmLevel)
+        items = items.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
+        return send(res, 200, paginated(items, url))
+      }
+      const monitorDeviceMatch = path.match(/^\/api\/v1\/monitor\/devices\/(\d+)$/)
+      if (monitorDeviceMatch && method === 'GET') {
+        if (!hasPerm(user, 'monitor:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const equipment = state.equipments.find((item) => item.id === monitorDeviceMatch[1] && !item.deletedAt)
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        return send(res, 200, monitorDeviceView(state, req, equipment, true))
+      }
+
+      if (path === '/api/v1/alarms/changes' && method === 'GET') {
+        if (!hasPerm(user, 'alarm:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const since = Number(url.searchParams.get('since') || 0)
+        const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') || 200)))
+        const changes = state.alarmChanges
+          .filter((item) => Number(item.seq) > since)
+          .filter((item) => inScope(user, state.equipments.find((equipment) => equipment.id === item.alarm.deviceId)?.orgId || user.orgId))
+          .slice(0, limit)
+        return send(res, 200, {
+          items: changes.map((item) => item.alarm),
+          nextCursor: changes.length ? changes[changes.length - 1].seq : String(since),
+          serverTime: now(),
+          hasMore: changes.length === limit
+        })
+      }
+      if (path === '/api/v1/alarms/stream' && method === 'GET') {
+        if (!hasPerm(user, 'alarm:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const since = Number(url.searchParams.get('since') || 0)
+        const changes = state.alarmChanges.filter((item) => Number(item.seq) > since)
+        res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
+        res.write(': pdm mock sse\n\n')
+        for (const item of changes) {
+          res.write(`id: ${item.seq}\nevent: alarm\ndata: ${JSON.stringify(item.alarm)}\n\n`)
+        }
+        return res.end()
+      }
+      if (path === '/api/v1/alarms' && method === 'GET') {
+        if (!hasPerm(user, 'alarm:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const deviceId = url.searchParams.get('deviceId') || ''
+        const pointId = url.searchParams.get('pointId') || ''
+        const level = url.searchParams.get('level') || ''
+        const type = url.searchParams.get('type') || ''
+        const status = url.searchParams.get('status') || ''
+        let items = state.alarms.filter((alarm) => {
+          const equipment = state.equipments.find((item) => item.id === alarm.deviceId)
+          return equipment && inScope(user, equipment.orgId)
+        })
+        if (deviceId) items = items.filter((alarm) => alarm.deviceId === deviceId)
+        if (pointId) items = items.filter((alarm) => alarm.pointId === pointId)
+        if (level) items = items.filter((alarm) => alarm.level === level)
+        if (type) items = items.filter((alarm) => alarm.type === type)
+        if (status) items = items.filter((alarm) => alarm.status === status)
+        items = [...items].sort((a, b) => new Date(b.lastTs) - new Date(a.lastTs))
+        return send(res, 200, paginated(items, url))
+      }
+      const alarmMatch = path.match(/^\/api\/v1\/alarms\/(\d+)$/)
+      if (alarmMatch && method === 'GET') {
+        if (!hasPerm(user, 'alarm:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const alarm = state.alarms.find((item) => item.id === alarmMatch[1])
+        if (!alarm) return fail(res, 404, 'NOT_FOUND', '告警不存在')
+        const equipment = state.equipments.find((item) => item.id === alarm.deviceId)
+        if (!equipment || !inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '告警不在数据范围')
+        return send(res, 200, alarm)
+      }
+      const handleMatch = path.match(/^\/api\/v1\/alarms\/(\d+)\/handle$/)
+      if (handleMatch && method === 'POST') {
+        if (!hasPerm(user, 'alarm:handle')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const alarm = state.alarms.find((item) => item.id === handleMatch[1])
+        if (!alarm) return fail(res, 404, 'NOT_FOUND', '告警不存在')
+        const equipment = state.equipments.find((item) => item.id === alarm.deviceId)
+        if (!equipment || !inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '告警不在数据范围')
+        if (!json?.note || !String(json.note).trim()) return fail(res, 400, 'VALIDATION_FAILED', '处理说明必填', { field: 'note' })
+        if (alarm.status === 'HANDLED') {
+          return send(res, 200, {
+            id: alarm.id,
+            status: 'HANDLED',
+            healthScore: ensureHealth(state, alarm.deviceId),
+            scoreRestored: 0,
+            idempotent: true,
+            handledAt: alarm.handledAt
+          })
+        }
+        alarm.status = 'HANDLED'
+        alarm.handledBy = user.displayName
+        alarm.handledAt = now()
+        alarm.handleNote = String(json.note).trim()
+        alarm.restored = true
+        alarm.updatedAt = now()
+        const score = alarm.scoreDelta < 0 ? adjustHealth(state, alarm.deviceId, -alarm.scoreDelta) : ensureHealth(state, alarm.deviceId)
+        alarmChange(state, alarm)
+        addAudit(state, user, req, 'ALARM_HANDLE', 'alarm', alarm.id, { status: 'OPEN' }, { status: 'HANDLED', note: alarm.handleNote })
+        return send(res, 200, {
+          id: alarm.id,
+          status: 'HANDLED',
+          healthScore: score,
+          scoreRestored: alarm.scoreDelta < 0 ? -alarm.scoreDelta : 0,
+          idempotent: false,
+          handledAt: alarm.handledAt
+        })
+      }
+
+      const seriesMatch = path.match(/^\/api\/v1\/equipments\/(\d+)\/series$/)
+      if (seriesMatch && method === 'GET') {
+        if (!hasPerm(user, 'telemetry:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const equipment = state.equipments.find((item) => item.id === seriesMatch[1] && !item.deletedAt)
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        const point = url.searchParams.get('point')
+        if (!point) return fail(res, 400, 'VALIDATION_FAILED', 'point 必填', { field: 'point' })
+        const series = seriesView(state, equipment, point, url)
+        if (!series) return fail(res, 404, 'NOT_FOUND', '测点不存在')
+        return send(res, 200, series)
+      }
+
+      const tokensMatch = path.match(/^\/api\/v1\/equipments\/(\d+)\/tokens$/)
+      if (tokensMatch && method === 'POST') {
+        if (!hasPerm(user, 'device_token:manage')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const equipment = state.equipments.find((item) => item.id === tokensMatch[1] && !item.deletedAt)
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        if (!json?.name || String(json.name).trim().length === 0) return fail(res, 400, 'VALIDATION_FAILED', 'name 必填', { field: 'name' })
+        state.counters.token += 1
+        const plaintext = `pdm_dev_${randomUUID().replace(/-/g, '')}${randomUUID().replace(/-/g, '')}`
+        const ttl = Math.min(365, Math.max(1, Number(json.ttlDays || 90)))
+        const record = {
+          id: String(state.counters.token),
+          equipmentId: equipment.id,
+          name: String(json.name).trim(),
+          tokenHash: createHash('sha256').update(plaintext).digest('hex'),
+          status: 'ACTIVE',
+          expiresAt: new Date(Date.now() + ttl * 86_400_000).toISOString(),
+          createdAt: now(),
+          lastUsedAt: null
+        }
+        state.deviceTokens.set(String(state.counters.token), record)
+        addAudit(state, user, req, 'DEVICE_TOKEN_CREATE', 'device_token', record.id, null, { equipmentId: equipment.id, name: record.name, expiresAt: record.expiresAt })
+        return send(res, 201, {
+          id: record.id,
+          deviceId: equipment.id,
+          token: plaintext,
+          name: record.name,
+          expiresAt: record.expiresAt,
+          createdAt: record.createdAt
+        })
+      }
+      const tokenDeleteMatch = path.match(/^\/api\/v1\/equipments\/(\d+)\/tokens\/(\d+)$/)
+      if (tokenDeleteMatch && method === 'DELETE') {
+        if (!hasPerm(user, 'device_token:manage')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const equipment = state.equipments.find((item) => item.id === tokenDeleteMatch[1])
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        const record = state.deviceTokens.get(tokenDeleteMatch[2])
+        if (!record || record.equipmentId !== equipment.id) return fail(res, 404, 'NOT_FOUND', 'Token 不存在')
+        record.status = 'REVOKED'
+        record.revokedAt = now()
+        addAudit(state, user, req, 'DEVICE_TOKEN_REVOKE', 'device_token', record.id, { status: 'ACTIVE' }, { status: 'REVOKED' })
+        return send(res, 204)
+      }
+
       if (path === '/api/v1/stats/overview' && method === 'GET') {
         const visibleEquipments = state.equipments.filter((item) => !item.deletedAt && inScope(user, item.orgId))
         const visibleEquipmentIds = new Set(visibleEquipments.map((item) => item.id))

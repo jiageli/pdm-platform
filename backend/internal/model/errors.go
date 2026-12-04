@@ -14,6 +14,9 @@ const (
 	CodeReadOnlyField         = "READ_ONLY_FIELD"
 	CodeCodeImmutable         = "CODE_IMMUTABLE"
 	CodeBatchTooLarge         = "BATCH_TOO_LARGE"
+	CodeBatchConflict         = "BATCH_CONFLICT"
+	CodeDeviceScope           = "DEVICE_SCOPE"
+	CodePayloadTooLarge       = "PAYLOAD_TOO_LARGE"
 	CodeImportHeaderMissing   = "IMPORT_HEADER_MISSING"
 	CodeImportHasErrors       = "IMPORT_HAS_ERRORS"
 	CodeImportLimitExceeded   = "IMPORT_LIMIT_EXCEEDED"
@@ -50,6 +53,18 @@ func BadRequest(message string, details map[string]any) *AppError {
 
 func FieldError(field, rule, message string) *AppError {
 	return &AppError{Status: 400, Code: CodeValidationFailed, Message: message, Details: map[string]any{"field": field, "rule": rule}}
+}
+
+func BatchConflict(message string) *AppError {
+	return NewError(409, CodeBatchConflict, message)
+}
+
+func DeviceScope(message string) *AppError {
+	return NewError(403, CodeDeviceScope, message)
+}
+
+func PayloadTooLarge(message string, details map[string]any) *AppError {
+	return &AppError{Status: 413, Code: CodePayloadTooLarge, Message: message, Details: details}
 }
 
 func DependencyUnavailable(message string) *AppError {

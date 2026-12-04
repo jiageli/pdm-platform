@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/svelte'
+import { AxiosError } from 'axios'
 import App from '../App.svelte'
 import { auth, clearSession } from '../stores/auth'
+import { api } from '../api/client'
 import { clearNotifications } from '../stores/notifications'
 import { setTestAuth } from './helpers'
 
@@ -58,6 +60,27 @@ describe('应用路由守卫（真实 App 组件）', () => {
     expect(forbidden).toHaveTextContent('audit:read')
     expect(screen.queryByTestId('audit-table')).not.toBeInTheDocument()
     expect(window.location.pathname).toBe('/audits')
+  })
+
+
+  it('受保护页面 API 返回 401 → 清 token 并跳 /login，保留 redirect', async () => {
+    window.history.replaceState({}, '', '/equipments?page=2')
+    setTestAuth({ roles: ['VIEWER'], permissions: ['equipment:read'] })
+    render(App)
+    await screen.findByText('当前条件下没有设备')
+
+    const failure = (config: any) => {
+      const response = { status: 401, statusText: 'UNAUTHORIZED', headers: {}, config, data: { code: 'UNAUTHORIZED', message: '登录已失效', requestId: 'req-app-401' } }
+      return Promise.reject(new AxiosError('Request failed', AxiosError.ERR_BAD_REQUEST, config, undefined, response as never))
+    }
+    await expect(api.get('/api/v1/expired', { adapter: failure })).rejects.toMatchObject({
+      status: 401,
+      requestId: 'req-app-401'
+    })
+
+    await waitFor(() => expect(window.location.pathname).toBe('/login'))
+    expect(window.location.search).toContain('redirect=%2Fequipments%3Fpage%3D2')
+    expect(window.localStorage.getItem('pdm_token')).toBeNull()
   })
 
   it('未登录访问未知路由也先跳登录并保留 redirect', async () => {

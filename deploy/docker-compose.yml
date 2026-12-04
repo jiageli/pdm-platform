@@ -1,7 +1,6 @@
-# PDM P0-A local stack. Host ports come from delivery.yaml and can be
+# PDM P0-A/P0-B local stack. Host ports come from delivery.yaml and can be
 # overridden through deploy/.env; only the nginx entrypoint is public.
 # Every credential is mandatory: there are no usable defaults in this file.
-name: pdm
 
 services:
   mysql:
@@ -101,12 +100,26 @@ services:
       PDM_IMPORT_DIR: /app/data/imports
       PDM_AUTO_MIGRATE: "false"
       PDM_LOG_LEVEL: "${PDM_LOG_LEVEL:-info}"
+      # P0-B telemetry/alarm/jobs knobs (no secrets; safe defaults).
+      PDM_TS_RETENTION_DAYS: "${PDM_TS_RETENTION_DAYS:-90}"
+      PDM_TS_ROLLUP_DAYS: "${PDM_TS_ROLLUP_DAYS:-400}"
+      PDM_TS_ARCHIVE_DIR: "/app/data/ts-archive"
+      PDM_ROLLUP_WINDOW_MINUTES: "${PDM_ROLLUP_WINDOW_MINUTES:-10}"
+      PDM_QUALITY_RETENTION_DAYS: "${PDM_QUALITY_RETENTION_DAYS:-30}"
+      PDM_OFFLINE_SECONDS: "${PDM_OFFLINE_SECONDS:-60}"
+      PDM_ALARM_MIN_POINTS: "${PDM_ALARM_MIN_POINTS:-3}"
+      PDM_TELEMETRY_MAX_BATCH: "${PDM_TELEMETRY_MAX_BATCH:-1000}"
+      PDM_TELEMETRY_MAX_BYTES: "${PDM_TELEMETRY_MAX_BYTES:-2097152}"
+      PDM_TELEMETRY_RATE_LIMIT: "${PDM_TELEMETRY_RATE_LIMIT:-200}"
+      PDM_DEVICE_TOKEN_TTL_DAYS: "${PDM_DEVICE_TOKEN_TTL_DAYS:-90}"
+      PDM_JOBS_ENABLED: "${PDM_JOBS_ENABLED:-true}"
       # Only nginx's fixed container address may supply forwarding headers.
       PDM_TRUSTED_PROXIES: "${PDM_TRUSTED_PROXIES:-172.31.240.10/32}"
     ports:
       - "127.0.0.1:${PDM_BACKEND_PORT:-8080}:8080"
     volumes:
       - import-data:/app/data/imports
+      - ts-archive:/app/data/ts-archive
     depends_on:
       mysql:
         condition: service_healthy
@@ -161,7 +174,8 @@ services:
       backend:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      # Verify the full public edge path, not just the SPA root.
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/api/v1/health"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -177,6 +191,7 @@ volumes:
   mysql-data:
   redis-data:
   import-data:
+  ts-archive:
 
 networks:
   # Dedicated bridge with a fixed nginx address. The backend trusts only

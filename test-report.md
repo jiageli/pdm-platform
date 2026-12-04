@@ -1,8 +1,8 @@
 # 测试门禁报告
 
-- 时间：2026-12-04 12:59:32 +0800
-- 分支：p0a-foundation-master-data-12041247
-- 提交：f90e605
+- 时间：2026-12-04 21:25:28 +0800
+- 分支：p0b-telemetry-alarm-ingest-12040632
+- 提交：895294f
 
 ## 门禁结果
 
@@ -17,14 +17,21 @@ CONTRACT_OK
 ```text
 ?   	github.com/jiageli/pdm-platform/backend/cmd/server	[no test files]
 ?   	github.com/jiageli/pdm-platform/backend/internal/ai	[no test files]
+?   	github.com/jiageli/pdm-platform/backend/internal/alarm	[no test files]
+?   	github.com/jiageli/pdm-platform/backend/internal/jobs	[no test files]
 ?   	github.com/jiageli/pdm-platform/backend/internal/observability	[no test files]
 ?   	github.com/jiageli/pdm-platform/backend/internal/store	[no test files]
 ?   	github.com/jiageli/pdm-platform/backend/migrations	[no test files]
-ok  	github.com/jiageli/pdm-platform/backend/internal/api	35.041s
-ok  	github.com/jiageli/pdm-platform/backend/internal/auth	0.771s
+ok  	github.com/jiageli/pdm-platform/backend/internal/api	69.134s
+ok  	github.com/jiageli/pdm-platform/backend/internal/auth	0.775s
+ok  	github.com/jiageli/pdm-platform/backend/internal/collector	0.005s
 ok  	github.com/jiageli/pdm-platform/backend/internal/config	0.004s
 ok  	github.com/jiageli/pdm-platform/backend/internal/model	0.002s
-ok  	github.com/jiageli/pdm-platform/backend/internal/service	2.178s
+ok  	github.com/jiageli/pdm-platform/backend/internal/monitor	0.002s
+ok  	github.com/jiageli/pdm-platform/backend/internal/service	3.386s
+ok  	github.com/jiageli/pdm-platform/backend/internal/service/health	0.002s
+ok  	github.com/jiageli/pdm-platform/backend/internal/telemetry	63.184s
+ok  	github.com/jiageli/pdm-platform/backend/internal/timeseries	0.142s
 ```
 - 结果：PASS
 
@@ -33,21 +40,26 @@ ok  	github.com/jiageli/pdm-platform/backend/internal/service	2.178s
 npm warn deprecated whatwg-encoding@3.1.1: Use @exodus/bytes instead for a more spec-conformant and faster implementation
 npm warn deprecated @testing-library/jest-dom@6.10.0: Incorrect minor release with breaking changes (Node >=22 and required @testing-library/dom peer). Use 6.9.1 for the 6.x line, or upgrade to 7.0.0.
 
-added 171 packages in 16s
+added 171 packages in 9m
+npm notice
+npm notice New major version of npm available! 10.9.9 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
 
 > pdm-frontend@0.2.0 build
 > node scripts/build.mjs
 
 vite v6.4.6 building for production...
 transforming...
-✓ 812 modules transformed.
+✓ 821 modules transformed.
 rendering chunks...
 computing gzip size...
 dist/index.html                      0.58 kB │ gzip:   0.39 kB
-dist/assets/index-D0B53Chy.css      22.04 kB │ gzip:   5.37 kB
-dist/assets/index-9xWGTTdI.js      283.81 kB │ gzip:  95.47 kB
+dist/assets/index-Ba7aPwYg.css      24.19 kB │ gzip:   5.72 kB
+dist/assets/index-D5-mxFor.js      344.48 kB │ gzip: 114.94 kB
 dist/assets/echarts-DSzJ3VcN.js  1,143.20 kB │ gzip: 384.93 kB
-✓ built in 5.08s
+✓ built in 5.02s
 
 > pdm-frontend@0.2.0 test
 > node scripts/test.mjs --run
@@ -55,34 +67,40 @@ dist/assets/echarts-DSzJ3VcN.js  1,143.20 kB │ gzip: 384.93 kB
 
 [1m[46m RUN [49m[22m [36mv3.2.7 [39m[90m/workspace/pdm-platform/frontend[39m
 
- [32m✓[39m src/test/api-client.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 80[2mms[22m[39m
- [32m✓[39m src/test/TrendChart.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 80[2mms[22m[39m
- [32m✓[39m src/test/unit.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 40[2mms[22m[39m
- [32m✓[39m src/test/PermissionGate.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 43[2mms[22m[39m
- [32m✓[39m src/test/Dashboard.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 147[2mms[22m[39m
- [32m✓[39m src/test/ParameterLibrary.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 156[2mms[22m[39m
- [32m✓[39m src/test/EquipmentList.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 258[2mms[22m[39m
- [32m✓[39m src/test/Thresholds.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 333[2mms[22m[39m
- [32m✓[39m src/test/Audits.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 389[2mms[22m[39m
-   [33m[2m✓[22m[39m 审计日志页面[2m > [22m渲染 action/操作人/IP/requestId，并可按条件查询 [33m 323[2mms[22m[39m
+ [32m✓[39m src/test/api-client.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 132[2mms[22m[39m
+ [32m✓[39m src/test/AlarmFeed.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 34[2mms[22m[39m
+ [32m✓[39m src/test/unit.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 34[2mms[22m[39m
+ [32m✓[39m src/test/ParameterLibrary.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 159[2mms[22m[39m
+ [32m✓[39m src/test/MonitorDevice.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 176[2mms[22m[39m
+ [32m✓[39m src/test/Dashboard.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 226[2mms[22m[39m
+ [32m✓[39m src/test/EquipmentList.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 329[2mms[22m[39m
+ [32m✓[39m src/test/Monitor.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 456[2mms[22m[39m
+ [32m✓[39m src/test/Audits.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 497[2mms[22m[39m
+   [33m[2m✓[22m[39m 审计日志页面[2m > [22m渲染 action/操作人/IP/requestId，并可按条件查询 [33m 390[2mms[22m[39m
+ [32m✓[39m src/test/Alarms.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 609[2mms[22m[39m
+ [32m✓[39m src/test/Login.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 629[2mms[22m[39m
+ [32m✓[39m src/test/EquipmentTrend.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 679[2mms[22m[39m
  [2m[90m↓[39m[22m src/test/e2e-real.test.ts [2m([22m[2m4 tests[22m[2m | [22m[33m4 skipped[39m[2m)[22m
- [32m✓[39m src/test/Login.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 477[2mms[22m[39m
- [32m✓[39m src/test/AppAccess.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 127[2mms[22m[39m
+ [32m✓[39m src/test/AppAccess.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 201[2mms[22m[39m
+ [32m✓[39m src/test/TrendChart.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 77[2mms[22m[39m
+ [32m✓[39m src/test/PermissionGate.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 31[2mms[22m[39m
+ [32m✓[39m src/test/Thresholds.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 272[2mms[22m[39m
+ [32m✓[39m src/test/pages-mock.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 635[2mms[22m[39m
 
-[2m Test Files [22m [1m[32m11 passed[39m[22m[2m | [22m[33m1 skipped[39m[90m (12)[39m
-[2m      Tests [22m [1m[32m48 passed[39m[22m[2m | [22m[33m4 skipped[39m[90m (52)[39m
-[2m   Start at [22m 13:00:30
-[2m   Duration [22m 2.65s[2m (transform 3.52s, setup 7.66s, collect 7.84s, tests 2.13s, environment 5.85s, prepare 1.49s)[22m
+[2m Test Files [22m [1m[32m17 passed[39m[22m[2m | [22m[33m1 skipped[39m[90m (18)[39m
+[2m      Tests [22m [1m[32m75 passed[39m[22m[2m | [22m[33m4 skipped[39m[90m (79)[39m
+[2m   Start at [22m 21:35:15
+[2m   Duration [22m 4.04s[2m (transform 5.79s, setup 11.47s, collect 15.30s, tests 5.18s, environment 9.86s, prepare 2.06s)[22m
 
 ```
 - 结果：PASS
 
-### AI 单元测试（干净 Python unittest）
+### AI 单元测试（干净 unittest 优先，缺依赖回落 venv）
 ```text
 ----------------------------------------------------------------------
-Ran 11 tests in 0.054s
+Ran 63 tests in 0.091s
 
-OK
+OK (skipped=36)
 ```
 - 结果：PASS
 

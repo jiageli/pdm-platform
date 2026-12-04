@@ -32,7 +32,14 @@
   const groups: NavGroup[] = [
     {
       label: '概览',
-      items: [{ path: '/dashboard', label: '运行总览', icon: '◫', permission: 'stats:read' }]
+      items: [
+        { path: '/dashboard', label: '运行总览', icon: '◫', permission: 'stats:read' },
+        { path: '/monitor', label: '在线监测', icon: '◉', permission: 'monitor:read' }
+      ]
+    },
+    {
+      label: '告警',
+      items: [{ path: '/alarms', label: '告警中心', icon: '⚠', permission: 'alarm:read' }]
     },
     {
       label: '主数据',
@@ -64,6 +71,7 @@
   function isActive(path: string): boolean {
     if (path === '/equipments') return activePath === '/equipments' || activePath.startsWith('/equipments/')
     if (path === '/points') return activePath === '/points' || activePath.startsWith('/points/')
+    if (path === '/monitor') return activePath === '/monitor' || activePath.startsWith('/monitor/')
     return activePath === path
   }
 
@@ -80,7 +88,7 @@
       <div class="brand-mark">P</div>
       <div>
         <div class="brand-title">PDM 预测性维护</div>
-        <div class="brand-sub">P0-A · Foundation</div>
+        <div class="brand-sub">P0-B · Telemetry &amp; Alarm</div>
       </div>
     </div>
 
@@ -108,8 +116,8 @@
     {/each}
 
     <div class="sidebar-foot">
-      <div><strong>阶段</strong> P0-A 基座与主数据</div>
-      <div>组织范围已由服务端闭包过滤</div>
+      <div><strong>阶段</strong> P0-B 时序接入与告警</div>
+      <div>监测 3 s 轮询 · 告警 10 s 增量 · 组织闭包由服务端过滤</div>
     </div>
   </aside>
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/jiageli/pdm-platform/backend/internal/auth"
 	"github.com/jiageli/pdm-platform/backend/internal/model"
+	"github.com/jiageli/pdm-platform/backend/internal/timeseries"
 )
 
 func (a *API) health(w http.ResponseWriter, r *http.Request, _ *auth.Principal) {
@@ -26,15 +27,21 @@ func (a *API) health(w http.ResponseWriter, r *http.Request, _ *auth.Principal) 
 			redisStatus = "DOWN"
 		}
 	}
+	tsStatus := "UP"
+	if prober, ok := a.svc.TS.(timeseries.Prober); ok {
+		if err := prober.Ping(ctx); err != nil {
+			tsStatus = "DOWN"
+		}
+	}
 	status := "UP"
 	code := http.StatusOK
-	if dbStatus == "DOWN" || redisStatus == "DOWN" {
+	if dbStatus == "DOWN" || redisStatus == "DOWN" || tsStatus == "DOWN" {
 		status = "DOWN"
 		code = http.StatusServiceUnavailable
 	}
 	writeJSON(w, code, model.HealthResponse{
-		Status: status, Service: "pdm-backend", Phase: "P0-A",
+		Status: status, Service: "pdm-backend", Phase: "P0-B",
 		Time:       time.Now().UTC().Format(time.RFC3339),
-		Components: map[string]string{"db": dbStatus, "redis": redisStatus},
+		Components: map[string]string{"db": dbStatus, "redis": redisStatus, "timeseries": tsStatus},
 	})
 }

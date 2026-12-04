@@ -16,22 +16,30 @@ import (
 )
 
 const (
-	PermEquipmentRead    = "equipment:read"
-	PermEquipmentWrite   = "equipment:write"
-	PermEquipmentImport  = "equipment:import"
-	PermEquipmentExport  = "equipment:export"
-	PermEquipmentRestore = "equipment:restore"
-	PermParameterRead    = "parameter:read"
-	PermParameterWrite   = "parameter:write"
-	PermSensorRead       = "sensor:read"
-	PermSensorWrite      = "sensor:write"
-	PermPointRead        = "point:read"
-	PermPointWrite       = "point:write"
-	PermThresholdRead    = "threshold:read"
-	PermThresholdWrite   = "threshold:write"
-	PermAuditRead        = "audit:read"
-	PermStatsRead        = "stats:read"
-	PermOrgRead          = "org:read"
+	PermEquipmentRead     = "equipment:read"
+	PermEquipmentWrite    = "equipment:write"
+	PermEquipmentImport   = "equipment:import"
+	PermEquipmentExport   = "equipment:export"
+	PermEquipmentRestore  = "equipment:restore"
+	PermParameterRead     = "parameter:read"
+	PermParameterWrite    = "parameter:write"
+	PermSensorRead        = "sensor:read"
+	PermSensorWrite       = "sensor:write"
+	PermPointRead         = "point:read"
+	PermPointWrite        = "point:write"
+	PermThresholdRead     = "threshold:read"
+	PermThresholdWrite    = "threshold:write"
+	PermAuditRead         = "audit:read"
+	PermStatsRead         = "stats:read"
+	PermOrgRead           = "org:read"
+	PermTelemetryWrite    = "telemetry:write"
+	PermTelemetryRead     = "telemetry:read"
+	PermMonitorRead       = "monitor:read"
+	PermAlarmRead         = "alarm:read"
+	PermAlarmHandle       = "alarm:handle"
+	PermDeviceTokenManage = "device_token:manage"
+
+	KindDevice = "DEVICE"
 )
 
 var allPermissions = []string{
@@ -41,11 +49,23 @@ var allPermissions = []string{
 	PermPointRead, PermPointWrite,
 	PermThresholdRead, PermThresholdWrite,
 	PermAuditRead, PermStatsRead, PermOrgRead,
+	PermTelemetryWrite, PermTelemetryRead, PermMonitorRead, PermAlarmRead, PermAlarmHandle, PermDeviceTokenManage,
 }
 
 var readonlyPermissions = []string{
 	PermEquipmentRead, PermParameterRead, PermSensorRead, PermPointRead, PermThresholdRead, PermStatsRead, PermOrgRead,
+	PermTelemetryRead, PermMonitorRead, PermAlarmRead,
 }
+
+// P0-B role matrix: OPERATOR/VIEWER read telemetry/alarms only; MAINTAINER may
+// additionally handle alarms; DEVICE_MANAGER manages tokens in its closure.
+var operatorPermissions = readonlyPermissions
+var maintainerPermissions = func() []string {
+	out := append([]string{}, readonlyPermissions...)
+	out = append(out, PermAlarmHandle)
+	return out
+}()
+var viewerPermissions = readonlyPermissions
 
 // DEVICE_MANAGER gets every permission except parameter:write: the parameter
 // library is a global dictionary whose writes are ADMIN-only (requirement
@@ -63,9 +83,9 @@ var managerPermissions = func() []string {
 var rolePermissions = map[string][]string{
 	model.RoleAdmin:         allPermissions,
 	model.RoleDeviceManager: managerPermissions,
-	model.RoleOperator:      readonlyPermissions,
-	model.RoleMaintainer:    readonlyPermissions,
-	model.RoleViewer:        readonlyPermissions,
+	model.RoleOperator:      operatorPermissions,
+	model.RoleMaintainer:    maintainerPermissions,
+	model.RoleViewer:        viewerPermissions,
 }
 
 type Claims struct {
@@ -75,6 +95,8 @@ type Claims struct {
 }
 
 type Principal struct {
+	Kind        string
+	DeviceID    model.ID
 	UserID      model.ID
 	Username    string
 	DisplayName string
@@ -85,7 +107,12 @@ type Principal struct {
 	ExpiresAt   time.Time
 }
 
+func (p *Principal) IsDevice() bool { return p != nil && p.Kind == KindDevice }
+
 func (p *Principal) Has(perm string) bool {
+	if p == nil || p.IsDevice() {
+		return false
+	}
 	for _, x := range p.Permissions {
 		if x == perm {
 			return true
@@ -95,6 +122,9 @@ func (p *Principal) Has(perm string) bool {
 }
 
 func (p *Principal) IsAdmin() bool {
+	if p == nil || p.IsDevice() {
+		return false
+	}
 	for _, r := range p.Roles {
 		if r == model.RoleAdmin {
 			return true
@@ -287,6 +317,8 @@ func MenuFor(perms []string) []model.MenuItem {
 		{ID: "points", Title: "测点", Path: "/points", Icon: "point", Permission: PermPointRead},
 		{ID: "import", Title: "导入导出", Path: "/import", Icon: "import", Permission: PermEquipmentImport},
 		{ID: "audits", Title: "审计日志", Path: "/audits", Icon: "audit", Permission: PermAuditRead},
+		{ID: "monitor", Title: "在线监测", Path: "/monitor", Icon: "monitor", Permission: PermMonitorRead},
+		{ID: "alarms", Title: "告警中心", Path: "/alarms", Icon: "alarm", Permission: PermAlarmRead},
 	}
 	out := make([]model.MenuItem, 0, len(all))
 	for _, m := range all {
