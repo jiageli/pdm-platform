@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/svelte'
 import ParameterLibrary from '../views/ParameterLibrary.svelte'
 import { listParameters } from '../api/parameters'
+import { permissionsForRole } from '../utils/roles'
 import { setTestAuth } from './helpers'
 
 vi.mock('../api/parameters', () => ({
@@ -46,12 +47,13 @@ describe('参数库权限与关联型号', () => {
   it('DEVICE_MANAGER 只读：不渲染新增/编辑/删除按钮', async () => {
     setTestAuth({
       roles: ['DEVICE_MANAGER'],
-      permissions: ['parameter:read', 'equipment:read']
+      permissions: permissionsForRole('DEVICE_MANAGER')
     })
     render(ParameterLibrary)
 
     const row = (await screen.findByText('VIB_X')).closest('tr')
     expect(row).not.toBeNull()
+    expect(permissionsForRole('DEVICE_MANAGER')).not.toContain('parameter:write')
     expect(screen.queryByTestId('create-parameter')).not.toBeInTheDocument()
     expect(within(row as HTMLElement).queryByText('编辑')).not.toBeInTheDocument()
     expect(within(row as HTMLElement).getByText('只读')).toBeInTheDocument()

@@ -149,7 +149,7 @@
     exporting = true
     actionError = null
     try {
-      const blob = await exportEquipmentsCsv({ keyword, orgId, type, status, sort, order })
+      const blob = await exportEquipmentsCsv({ keyword, orgId, type, status })
       downloadBlob(blob, `equipments-${new Date().toISOString().slice(0, 10)}.csv`)
       notify('success', 'CSV 导出已开始（UTF-8 BOM，最多 50000 行）')
     } catch (err) {

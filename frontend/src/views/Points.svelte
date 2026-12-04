@@ -4,7 +4,7 @@
   import { listAllEquipments } from '../api/equipments'
   import { listAllParameters } from '../api/parameters'
   import { createPoint, deletePoint, listPoints, updatePoint } from '../api/points'
-  import { listSensors } from '../api/sensors'
+  import { listAllSensors } from '../api/sensors'
   import type { Equipment, Page, Parameter, Point, PointStatus, PointUpdate, Sensor } from '../api/types'
   import ConfirmDialog from '../components/ConfirmDialog.svelte'
   import EmptyState from '../components/EmptyState.svelte'
@@ -87,8 +87,8 @@
     sensorOptions = []
     if (!equipment) return
     try {
-      const result = await listSensors({ page: 1, size: 200 })
-      sensorOptions = result.items.filter(
+      const sensors = await listAllSensors()
+      sensorOptions = sensors.filter(
         (sensor) => !sensor.equipmentId || sensor.equipmentId === equipment
       )
     } catch {
@@ -193,7 +193,7 @@
         name: form.name.trim(),
         sensorId: form.sensorId,
         paramCode: form.paramCode,
-        unit: form.unit.trim() || undefined,
+        unit: form.unit.trim(),
         speedHz: form.speedHz === '' ? undefined : Number(form.speedHz),
         status: form.status
       }

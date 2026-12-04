@@ -77,7 +77,7 @@ export interface HealthResponse {
   service: string
   phase?: string
   time: string
-  components: { db: 'UP' | 'DOWN'; redis: 'UP' | 'DOWN' }
+  components: { db: 'UP' | 'DOWN'; redis: 'UP' | 'DOWN' | 'MEMORY' }
 }
 
 export interface Equipment {

@@ -94,4 +94,21 @@ describe('api client', () => {
       })
     ).rejects.toMatchObject({ code: 'NETWORK_ERROR', status: 0 })
   })
+
+  it('blob 响应的 JSON 错误体保留业务码与 requestId（导出超限）', async () => {
+    const blob = new Blob(
+      [JSON.stringify({ code: 'EXPORT_LIMIT_EXCEEDED', message: '导出最多 50000 行', requestId: 'req-export' })],
+      { type: 'application/json' }
+    )
+    await expect(
+      api.get('/api/v1/equipments/export', {
+        responseType: 'blob',
+        adapter: failureAdapter(400, blob as unknown as Record<string, unknown>)
+      })
+    ).rejects.toMatchObject({
+      code: 'EXPORT_LIMIT_EXCEEDED',
+      status: 400,
+      requestId: 'req-export'
+    })
+  })
 })

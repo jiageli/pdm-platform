@@ -98,6 +98,55 @@ function makeRequestId(): string {
   return `web-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
 }
 
+/**
+ * `responseType: 'blob'`（导出/模板下载）失败时，axios 仍会把 JSON 错误体放进 Blob。
+ * 这里还原统一错误体，避免把 EXPORT_LIMIT_EXCEEDED 等业务码吞成 INTERNAL。
+ */
+async function readBlobText(body: unknown): Promise<string | null> {
+  const candidate = body as { text?: () => Promise<string> } | null
+  if (candidate && typeof candidate.text === 'function') {
+    try {
+      return await candidate.text()
+    } catch {
+      return null
+    }
+  }
+  // jsdom 的部分 Blob 实现缺少 text()，用 FileReader 兜底；真实浏览器不会走到这里。
+  if (typeof FileReader !== 'undefined' && body && typeof body === 'object') {
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result ?? ''))
+        reader.onerror = () => reject(reader.error)
+        reader.readAsText(body as Blob)
+      })
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
+async function decodeErrorBody(body: unknown): Promise<ApiErrorBody | undefined> {
+  // 跨 realm（浏览器/jsdom/worker）时 instanceof Blob 可能不可靠，改用 Blob 的文本读取契约判断。
+  const text = await readBlobText(body)
+  if (text !== null) {
+    try {
+      return JSON.parse(text) as ApiErrorBody
+    } catch {
+      return undefined
+    }
+  }
+  if (typeof body === 'string') {
+    try {
+      return JSON.parse(body) as ApiErrorBody
+    } catch {
+      return undefined
+    }
+  }
+  return body as ApiErrorBody | undefined
+}
+
 export function createApiClient(): AxiosInstance {
   const client = axios.create({
     baseURL: resolveApiBaseURL(),
@@ -118,9 +167,9 @@ export function createApiClient(): AxiosInstance {
 
   client.interceptors.response.use(
     (response) => response,
-    (error: AxiosError<ApiErrorBody>) => {
+    async (error: AxiosError<ApiErrorBody>) => {
       const status = error.response?.status ?? 0
-      const body = error.response?.data
+      const body = await decodeErrorBody(error.response?.data)
       const isLoginRequest = String(error.config?.url || '').includes('/auth/login')
       const apiError = new ApiError(body, status, error.message || '网络异常，请稍后重试')
 

@@ -130,5 +130,6 @@ export function safeRedirect(target: string | null | undefined): string {
   if (!target) return '/dashboard'
   if (!target.startsWith('/') || target.startsWith('//')) return '/dashboard'
   if (target.startsWith('/login')) return '/dashboard'
+  if (target === '/' || target.startsWith('/?')) return '/dashboard'
   return target
 }

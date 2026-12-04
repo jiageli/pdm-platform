@@ -159,11 +159,11 @@
     try {
       const common = {
         type: form.type.trim(),
-        manufacturer: form.manufacturer.trim() || undefined,
-        model: form.model.trim() || undefined,
+        manufacturer: form.manufacturer.trim(),
+        model: form.model.trim(),
         equipmentId: form.equipmentId || undefined,
         paramCodes: form.paramCodes,
-        installPosition: form.installPosition.trim() || undefined,
+        installPosition: form.installPosition.trim(),
         status: form.status
       }
       if (editing) {
