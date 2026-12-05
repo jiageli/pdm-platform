@@ -38,6 +38,8 @@
   let msgLoading = $state(false)
   let msgError = $state<unknown>(null)
   let initialLoaded = $state(false)
+  // 防止旧会话的慢请求覆盖当前会话消息（切会话/新会话/提问并发时）。
+  let messageRequest = 0
 
   let question = $state('')
   let asking = $state(false)
@@ -103,10 +105,13 @@
 
   async function loadMessages(nextPage: number): Promise<void> {
     if (!selectedId) return
+    const requestId = ++messageRequest
+    const sessionId = selectedId
     msgLoading = true
     msgError = null
     try {
-      const result = await listQaMessages(selectedId, { page: nextPage, size: PAGE_SIZE })
+      const result = await listQaMessages(sessionId, { page: nextPage, size: PAGE_SIZE })
+      if (requestId !== messageRequest || sessionId !== selectedId) return
       if (nextPage === 1) {
         messages = result.items
         msgPage = 1
@@ -119,9 +124,9 @@
       msgTotal = result.total
       initialLoaded = true
     } catch (err) {
-      msgError = err
+      if (requestId === messageRequest && sessionId === selectedId) msgError = err
     } finally {
-      msgLoading = false
+      if (requestId === messageRequest && sessionId === selectedId) msgLoading = false
     }
   }
 
@@ -209,7 +214,9 @@
         msgTotal = 2
         initialLoaded = true
       } else {
-        // 追加新消息，不重置已加载的历史分页。
+        // 追加新消息，不重置已加载的历史分页；同时作废切会话前未完成的旧消息请求。
+        messageRequest += 1
+        msgLoading = false
         messages = [...messages, userMessage, answerToMessage(answer)]
         msgTotal += 2
       }
