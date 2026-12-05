@@ -391,15 +391,15 @@ func (s *Service) resolveAdviceContext(ctx context.Context, p *auth.Principal, i
 }
 
 type adviceResult struct {
-	status, source, modelVersion, analysis, safetyNotice, citationMode, reason string
-	suggestions                                                                []string
-	actions                                                                    []model.SuggestionAction
-	citations                                                                  []model.Citation
-	degraded                                                                   bool
-	retryable                                                                  bool
-	llmCalled                                                                  bool
-	safetyRetries                                                              int
-	latencyMs                                                                  int
+	status, source, modelVersion, analysis, safetyNotice, citationMode, reason, reasonCode string
+	suggestions                                                                            []string
+	actions                                                                                []model.SuggestionAction
+	citations                                                                              []model.Citation
+	degraded                                                                               bool
+	retryable                                                                              bool
+	llmCalled                                                                              bool
+	safetyRetries                                                                          int
+	latencyMs                                                                              int
 }
 
 func normalizeSuggestions(list []string) ([]string, bool) {
@@ -667,7 +667,7 @@ func (s *Service) GenerateAdvice(ctx context.Context, p *auth.Principal, in mode
 				"citationIds": citationIDs(result.citations), "modelVersion": advice.ModelVersion,
 				"provider": providerOf(advice.ModelVersion), "llmCalled": result.llmCalled,
 				"durationMs": advice.LatencyMs, "degraded": advice.DegradedReason != "",
-				"degradedReasonCode": degradedCode(advice.DegradedReason), "retryable": advice.Retryable,
+				"degradedReasonCode": adviceReasonCode(result.reasonCode, advice.DegradedReason), "retryable": advice.Retryable,
 				"diagnosisId": strPtrOrNil(advice.DiagnosisID), "faultId": strPtrOrNil(advice.FaultID), "alarmId": strPtrOrNil(advice.AlarmID),
 			})
 	})

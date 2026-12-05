@@ -93,18 +93,19 @@ type AIResponseCitation struct {
 }
 
 type QAResponse struct {
-	Status         string               `json:"status"`
-	Answer         string               `json:"answer"`
-	Citations      []AIResponseCitation `json:"citations"`
-	CitationMode   string               `json:"citationMode"`
-	NoHit          bool                 `json:"noHit"`
-	Blocked        bool                 `json:"blocked"`
-	Source         string               `json:"source"`
-	SafetyNotice   string               `json:"safetyNotice"`
-	Degraded       bool                 `json:"degraded"`
-	DegradedReason string               `json:"degradedReason"`
-	ModelVersion   string               `json:"modelVersion"`
-	LlmCalled      bool                 `json:"llmCalled"`
+	Status             string               `json:"status"`
+	Answer             string               `json:"answer"`
+	Citations          []AIResponseCitation `json:"citations"`
+	CitationMode       string               `json:"citationMode"`
+	NoHit              bool                 `json:"noHit"`
+	Blocked            bool                 `json:"blocked"`
+	Source             string               `json:"source"`
+	SafetyNotice       string               `json:"safetyNotice"`
+	Degraded           bool                 `json:"degraded"`
+	DegradedReason     string               `json:"degradedReason"`
+	DegradedReasonCode string               `json:"degradedReasonCode"`
+	ModelVersion       string               `json:"modelVersion"`
+	LlmCalled          bool                 `json:"llmCalled"`
 }
 
 type DiagnosisAIRequest struct {
@@ -132,19 +133,20 @@ type ActionResponse struct {
 }
 
 type DiagnosisAIResponse struct {
-	Status         string               `json:"status"`
-	Analysis       string               `json:"analysis"`
-	Suggestions    []string             `json:"suggestions"`
-	Actions        []ActionResponse     `json:"actions"`
-	SafetyNotice   string               `json:"safetyNotice"`
-	Citations      []AIResponseCitation `json:"citations"`
-	CitationMode   string               `json:"citationMode"`
-	Source         string               `json:"source"`
-	Degraded       bool                 `json:"degraded"`
-	DegradedReason string               `json:"degradedReason"`
-	SafetyRetries  int                  `json:"safetyRetries"`
-	ModelVersion   string               `json:"modelVersion"`
-	LlmCalled      bool                 `json:"llmCalled"`
+	Status             string               `json:"status"`
+	Analysis           string               `json:"analysis"`
+	Suggestions        []string             `json:"suggestions"`
+	Actions            []ActionResponse     `json:"actions"`
+	SafetyNotice       string               `json:"safetyNotice"`
+	Citations          []AIResponseCitation `json:"citations"`
+	CitationMode       string               `json:"citationMode"`
+	Source             string               `json:"source"`
+	Degraded           bool                 `json:"degraded"`
+	DegradedReason     string               `json:"degradedReason"`
+	DegradedReasonCode string               `json:"degradedReasonCode"`
+	SafetyRetries      int                  `json:"safetyRetries"`
+	ModelVersion       string               `json:"modelVersion"`
+	LlmCalled          bool                 `json:"llmCalled"`
 }
 
 func (c *Client) post(ctx context.Context, path string, in any, out any) error {

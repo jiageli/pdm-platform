@@ -199,6 +199,7 @@ type qaGenerated struct {
 	modelVersion string
 	degraded     bool
 	reason       string
+	reasonCode   string
 	retryable    bool
 	noHit        bool
 	blocked      bool
@@ -240,6 +241,7 @@ func (s *Service) callQA(ctx context.Context, question string, kbCodes []string,
 				if bad, ok := ai.CitationIDsAllowed(answer, allowedSources); !ok {
 					fb := s.extractiveFallback(hits, "AI 生成失败：CITATION_OUT_OF_SCOPE（引用越界 "+bad+"），已返回知识库摘录")
 					fb.llmCalled = res.LlmCalled
+					fb.reasonCode = "CITATION_OUT_OF_SCOPE"
 					return fb
 				}
 				cites := make([]model.Citation, 0, len(res.Citations))
@@ -251,12 +253,15 @@ func (s *Service) callQA(ctx context.Context, question string, kbCodes []string,
 				if len(cites) == 0 {
 					fb := s.extractiveFallback(hits, "AI 生成失败：CITATION_OUT_OF_SCOPE（有效引用为 0），已返回知识库摘录")
 					fb.llmCalled = res.LlmCalled
+					fb.reasonCode = "CITATION_OUT_OF_SCOPE"
 					return fb
 				}
 				safety := ai.CheckOutput(answer)
 				if !safety.OK {
 					fb := s.extractiveFallback(hits, "AI 生成失败：SAFETY_CHECK_FAILED，已返回知识库摘录")
 					fb.llmCalled = res.LlmCalled
+					fb.reasonCode = "SAFETY_CHECK_FAILED"
+					fb.reasonCode = "CITATION_OUT_OF_SCOPE"
 					return fb
 				}
 				status := model.AiStatusOK
@@ -285,7 +290,8 @@ func (s *Service) callQA(ctx context.Context, question string, kbCodes []string,
 				}
 				return qaGenerated{answer: answer, citations: cites, citationMode: mode, status: status,
 					source: source, modelVersion: res.ModelVersion, degraded: degraded, reason: reason,
-					retryable: degraded, safetyNotice: notice, llmCalled: res.LlmCalled}
+					reasonCode: res.DegradedReasonCode, retryable: degraded, safetyNotice: notice,
+					llmCalled: res.LlmCalled}
 			}
 		}
 		fb := s.extractiveFallback(hits, "AI 生成失败：LLM_UNAVAILABLE，已返回知识库摘录")
@@ -401,8 +407,9 @@ func (s *Service) askQA(ctx context.Context, p *auth.Principal, in model.QaAskRe
 			map[string]any{
 				"status": gen.status, "answerLength": len([]rune(gen.answer)), "questionLength": len([]rune(question)),
 				"citationIds": citationIDs(gen.citations), "modelVersion": gen.modelVersion, "provider": providerOf(gen.modelVersion),
-				"llmCalled": gen.llmCalled, "degraded": gen.degraded, "degradedReasonCode": degradedCode(gen.reason),
-				"sessionId": sess.ID.String(), "messageId": assistant.ID.String(), "retryable": gen.retryable,
+				"llmCalled": gen.llmCalled, "degraded": gen.degraded,
+				"degradedReasonCode": adviceReasonCode(gen.reasonCode, gen.reason),
+				"sessionId":          sess.ID.String(), "messageId": assistant.ID.String(), "retryable": gen.retryable,
 				"citationMode": gen.citationMode, "webStatus": "DISABLED",
 			})
 	})
@@ -441,6 +448,16 @@ func degradedCode(reason string) string {
 		}
 	}
 	return ""
+}
+
+// adviceReasonCode prefers the code reported by the ai service over string
+// matching: the human-readable degraded reason is localized and does not
+// necessarily contain the machine code.
+func adviceReasonCode(explicit, reason string) string {
+	if explicit != "" {
+		return explicit
+	}
+	return degradedCode(reason)
 }
 
 func (s *Service) RegenerateQA(ctx context.Context, p *auth.Principal, rawMessageID string, m Meta) (model.QaAnswer, *model.AppError) {
