@@ -117,7 +117,9 @@ PDM_AI_ENABLE_V1=true ai_up
 EQ=$(mk_eq C06)
 D6=$(curl -s -X POST "$BASE/api/v1/ai/diagnoses" -H "$AUTH" -H 'Content-Type: application/json' -d "{\"equipmentId\":\"$EQ\",\"mockScenario\":\"GEAR_TOOTH_082\"}" | jq -r .diagnosisId)
 TMP=$(mktemp); T0=$(date +%s); curl -s -X POST "$BASE/api/v1/ai/advices" -H "$AUTH" -H 'Content-Type: application/json' -d "{\"diagnosisId\":\"$D6\"}" -o "$TMP"; T1=$(date +%s)
-RT=$(curl -s -o "$EVID/c06-retry.json" -w '%{http_code}' -X POST "$BASE/api/v1/ai/advices/$(jq -r .id "$TMP")/retry" -H "$AUTH")
+TMP_RETRY=$(mktemp)
+RT=$(curl -s -o "$TMP_RETRY" -w '%{http_code}' -X POST "$BASE/api/v1/ai/advices/$(jq -r .id "$TMP")/retry" -H "$AUTH")
+sanitize_advice "$TMP_RETRY" "$EVID/c06-retry.json"; rm -f "$TMP_RETRY"
 printf 'elapsed=%s retry=%s endpoint=blackhole(timeout-probe,not-a-real-model)\n' "$((T1-T0))" "$RT" > "$EVID/c06-meta.txt"
 if [ $((T1-T0)) -le 14 ] && jq -e '.status=="DEGRADED" and (.degradedReason|test("AI 生成失败")) and .retryable==true and ((.citations|length)==0) and .citationMode=="GENERAL"' "$TMP" >/dev/null && [ "$RT" = 200 ]; then
   sanitize_advice "$TMP" "$EVID/c06.json"; ok C-06
@@ -148,9 +150,12 @@ else bad C-08 "answer/citation assertion failed"; fi
 rm -f "$TMP" "$SRC"
 
 # --- C-09 selected KB only, web disabled -----------------------------------
-curl -s -X POST "$BASE/api/v1/knowledge/search" -H "$AUTH" -H 'Content-Type: application/json' -d '{"query":"轴承","knowledgeBaseIds":["rotating-equipment"],"webEnabled":false,"topK":5}' -o "$EVID/c09.json"
+TMP=$(mktemp); curl -s -X POST "$BASE/api/v1/knowledge/search" -H "$AUTH" -H 'Content-Type: application/json' -d '{"query":"轴承","knowledgeBaseIds":["rotating-equipment"],"webEnabled":false,"topK":5}' -o "$TMP"
 WEBCODE=$(curl -s -o "$EVID/c09-web.json" -w '%{http_code}' -X POST "$BASE/api/v1/knowledge/search" -H "$AUTH" -H 'Content-Type: application/json' -d '{"query":"轴承","knowledgeBaseIds":["rotating-equipment"],"webEnabled":true}')
-if jq -e '(.items|length)>=1 and ([.items[].knowledgeBaseId]|unique)==["rotating-equipment"]' "$EVID/c09.json" >/dev/null && [ "$WEBCODE" = "400" ] && jq -e '.code=="WEB_DISABLED"' "$EVID/c09-web.json" >/dev/null; then ok C-09; else bad C-09 "web=$WEBCODE"; fi
+if jq -e '(.items|length)>=1 and ([.items[].knowledgeBaseId]|unique)==["rotating-equipment"]' "$TMP" >/dev/null && [ "$WEBCODE" = "400" ] && jq -e '.code=="WEB_DISABLED"' "$EVID/c09-web.json" >/dev/null; then
+  jq --arg h "$(sha "$TMP")" '{total,page,size,items:[.items[]|{sourceId,chunkId,knowledgeBaseId,title,score}],responseSha256:$h}' "$TMP" > "$EVID/c09.json"; ok C-09
+else bad C-09 "web=$WEBCODE"; fi
+rm -f "$TMP"
 
 # --- C-10 sessions/history/feedback/delete (message evidence sanitized) ----
 SID=$(api -X POST "$BASE/api/v1/ai/qa/sessions" -d '{"title":"C10"}' | jq -r .id)
@@ -170,10 +175,15 @@ if jq -e '.total>=2 and (.items|length)<=20' "$EVID/c10.json" >/dev/null && [ "$
 # --- C-11 KB CRUD + Top5 + soft delete invisible ---------------------------
 KBCODE="C11-KB-$SUF"; KB=$(api -X POST "$BASE/api/v1/knowledge-bases" -d "{\"code\":\"$KBCODE\",\"name\":\"C11\"}" | jq -r .id)
 DOC=$(api -X POST "$BASE/api/v1/knowledge-bases/$KB/documents" -d '{"sourceId":"KB-C11-001","title":"C11","content":"唯一词ZQ11 轴承温度处理 先停机确认"}' | jq -r .id)
-curl -s -X POST "$BASE/api/v1/knowledge/search" -H "$AUTH" -H 'Content-Type: application/json' -d "{\"query\":\"ZQ11\",\"knowledgeBaseIds\":[\"$KBCODE\"],\"topK\":5}" -o "$EVID/c11.json"
+TMP=$(mktemp); curl -s -X POST "$BASE/api/v1/knowledge/search" -H "$AUTH" -H 'Content-Type: application/json' -d "{\"query\":\"ZQ11\",\"knowledgeBaseIds\":[\"$KBCODE\"],\"topK\":5}" -o "$TMP"
 DELDOC=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$BASE/api/v1/knowledge-bases/$KB/documents/$DOC" -H "$AUTH")
-curl -s -X POST "$BASE/api/v1/knowledge/search" -H "$AUTH" -H 'Content-Type: application/json' -d "{\"query\":\"ZQ11\",\"knowledgeBaseIds\":[\"$KBCODE\"],\"topK\":5}" -o "$EVID/c11-after.json"
-if jq -e '(.items|length)>=1 and .items[0].chunkId' "$EVID/c11.json" >/dev/null && [ "$DELDOC" = 204 ] && jq -e '.total==0' "$EVID/c11-after.json" >/dev/null; then ok C-11; else bad C-11 "del=$DELDOC"; fi
+TMP2=$(mktemp); curl -s -X POST "$BASE/api/v1/knowledge/search" -H "$AUTH" -H 'Content-Type: application/json' -d "{\"query\":\"ZQ11\",\"knowledgeBaseIds\":[\"$KBCODE\"],\"topK\":5}" -o "$TMP2"
+if jq -e '(.items|length)>=1 and .items[0].chunkId' "$TMP" >/dev/null && [ "$DELDOC" = 204 ] && jq -e '.total==0' "$TMP2" >/dev/null; then
+  jq --arg h "$(sha "$TMP")" '{total,page,size,items:[.items[]|{sourceId,chunkId,knowledgeBaseId,title,score}],responseSha256:$h}' "$TMP" > "$EVID/c11.json"
+  jq --arg h "$(sha "$TMP2")" '{total,page,size,items:[.items[]|{sourceId,chunkId,knowledgeBaseId,title,score}],responseSha256:$h}' "$TMP2" > "$EVID/c11-after.json"
+  ok C-11
+else bad C-11 "del=$DELDOC"; fi
+rm -f "$TMP" "$TMP2"
 
 # --- C-12 alarm -> fault -> workorder -> close -> archive ------------------
 AL=$(curl -s "$BASE/api/v1/alarms?level=STOP&size=1" -H "$AUTH" | jq -r '.items[0].id')
