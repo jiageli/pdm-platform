@@ -292,11 +292,19 @@ func (s *Service) UpdateWorkOrder(ctx context.Context, p *auth.Principal, rawID 
 			return model.WorkOrder{}, aerr
 		}
 	}
+	sc, serr := s.scopeFor(ctx, p)
+	if serr != nil {
+		return model.WorkOrder{}, model.NewError(500, model.CodeInternal, "读取数据范围失败")
+	}
 	m.Actor = p
 	err := s.Store.Tx(ctx, func(tx *gorm.DB) error {
 		var cur model.WorkOrder
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&cur).Error; err != nil {
 			return err
+		}
+		// Validate scope under the row lock before any update/audit write.
+		if !sc.Contains(cur.OrgID) {
+			return model.Forbidden("无权访问该组织的数据")
 		}
 		if cur.Status == model.WorkOrderStatusClosed || cur.Status == model.WorkOrderStatusCancelled {
 			return model.InvalidTransition("终态工单不可修改")
@@ -360,12 +368,21 @@ func (s *Service) TransitionWorkOrder(ctx context.Context, p *auth.Principal, ra
 	if !validEnum(in.Action, []string{model.WorkOrderActionAssign, model.WorkOrderActionStart, model.WorkOrderActionComplete, model.WorkOrderActionClose, model.WorkOrderActionCancel}) {
 		return model.WorkOrder{}, model.FieldError("action", "ENUM", "action 不合法")
 	}
+	// ASSIGN is a dispatch (write) operation. workorder:handle alone must not
+	// let a MAINTAINER self-assign an arbitrary work order and then process it.
+	if in.Action == model.WorkOrderActionAssign && !p.Has(auth.PermWorkOrderWrite) {
+		return model.WorkOrder{}, model.Forbidden("派工需要 workorder:write")
+	}
 	var assignee *model.ID
 	if in.Action == model.WorkOrderActionAssign {
 		assignee, aerr = s.scopedAssignee(ctx, p, in.AssigneeID)
 		if aerr != nil {
 			return model.WorkOrder{}, aerr
 		}
+	}
+	sc, serr := s.scopeFor(ctx, p)
+	if serr != nil {
+		return model.WorkOrder{}, model.NewError(500, model.CodeInternal, "读取数据范围失败")
 	}
 	var out model.WorkOrder
 	m.Actor = p
@@ -374,6 +391,11 @@ func (s *Service) TransitionWorkOrder(ctx context.Context, p *auth.Principal, ra
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&cur).Error; err != nil {
 			return err
 		}
+		// Scope check under the lock, before status/assignee writes and before
+		// any cascaded fault/hazard/health/archive/audit mutation.
+		if !sc.Contains(cur.OrgID) {
+			return model.Forbidden("无权访问该组织的数据")
+		}
 		if cur.Version != in.Version {
 			return model.VersionConflict(cur.Version, in.Version)
 		}
@@ -381,11 +403,17 @@ func (s *Service) TransitionWorkOrder(ctx context.Context, p *auth.Principal, ra
 		if err := tx.Where("id = ? AND deleted_at IS NULL", cur.EquipmentID).First(&eq).Error; err != nil {
 			return err
 		}
+		if !sc.Contains(eq.OrgID) {
+			return model.Forbidden("无权访问该组织的数据")
+		}
 		now := time.Now().UTC()
 		next := cur
 		from := cur.Status
 		switch in.Action {
 		case model.WorkOrderActionAssign:
+			if !p.Has(auth.PermWorkOrderWrite) {
+				return model.Forbidden("派工需要 workorder:write")
+			}
 			if !validEnum(cur.Status, []string{model.WorkOrderStatusPending, model.WorkOrderStatusAssigned}) {
 				return model.InvalidTransition("只有待派工/已派工工单可以派工")
 			}
@@ -432,6 +460,33 @@ func (s *Service) TransitionWorkOrder(ctx context.Context, p *auth.Principal, ra
 			next.Status = model.WorkOrderStatusCancelled
 			next.ClosedAt = &now
 		}
+		// Pre-lock linked fault/hazard and verify they belong to the same org and
+		// equipment before mutating anything. This guarantees a cross-org link
+		// cannot cascade a close/health change/archive row.
+		var linkedFault *model.FaultEvent
+		var linkedHazard *model.Hazard
+		if in.Action == model.WorkOrderActionClose {
+			if next.FaultID != nil {
+				var f model.FaultEvent
+				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", *next.FaultID).First(&f).Error; err != nil {
+					return err
+				}
+				if f.OrgID != eq.OrgID || f.EquipmentID != eq.ID {
+					return model.Forbidden("关联故障与工单不属于同一组织/设备")
+				}
+				linkedFault = &f
+			}
+			if next.HazardID != nil {
+				var h model.Hazard
+				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", *next.HazardID).First(&h).Error; err != nil {
+					return err
+				}
+				if h.OrgID != eq.OrgID || h.EquipmentID != eq.ID {
+					return model.Forbidden("关联隐患与工单不属于同一组织/设备")
+				}
+				linkedHazard = &h
+			}
+		}
 		next.Version++
 		next.UpdatedAt = now
 		if err := tx.Save(&next).Error; err != nil {
@@ -441,47 +496,37 @@ func (s *Service) TransitionWorkOrder(ctx context.Context, p *auth.Principal, ra
 			return err
 		}
 		if in.Action == model.WorkOrderActionClose {
-			if next.FaultID != nil {
-				var f model.FaultEvent
-				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", *next.FaultID).First(&f).Error; err != nil {
+			if linkedFault != nil && linkedFault.Status != model.FaultStatusClosed {
+				f := linkedFault
+				f.Status = model.FaultStatusClosed
+				f.ClosedAt = &now
+				f.Version++
+				f.UpdatedAt = now
+				if err := tx.Save(f).Error; err != nil {
 					return err
 				}
-				if f.Status != model.FaultStatusClosed {
-					f.Status = model.FaultStatusClosed
-					f.ClosedAt = &now
-					f.Version++
-					f.UpdatedAt = now
-					if err := tx.Save(&f).Error; err != nil {
-						return err
-					}
-					if _, err := s.applyHealthDelta(tx, eq, 30, "FAULT_RESTORE", f.ID.String(), "FAULT:"+f.ID.String()+":RESTORE", "故障关闭回补", now); err != nil {
-						return err
-					}
-					if err := s.writeEquipmentEvent(tx, eq, model.ArchiveFault, "FAULT", f.ID.String()+":CLOSE", "故障关闭："+f.FaultName, next.CloseNote, now); err != nil {
-						return err
-					}
+				if _, err := s.applyHealthDelta(tx, eq, 30, "FAULT_RESTORE", f.ID.String(), "FAULT:"+f.ID.String()+":RESTORE", "故障关闭回补", now); err != nil {
+					return err
+				}
+				if err := s.writeEquipmentEvent(tx, eq, model.ArchiveFault, "FAULT", f.ID.String()+":CLOSE", "故障关闭："+f.FaultName, next.CloseNote, now); err != nil {
+					return err
 				}
 			}
-			if next.HazardID != nil {
-				var h model.Hazard
-				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", *next.HazardID).First(&h).Error; err != nil {
+			if linkedHazard != nil && linkedHazard.Status != model.HazardStatusClosed {
+				h := linkedHazard
+				h.Status = model.HazardStatusClosed
+				h.ClosedAt = &now
+				h.CloseNote = next.CloseNote
+				h.Version++
+				h.UpdatedAt = now
+				if err := tx.Save(h).Error; err != nil {
 					return err
 				}
-				if h.Status != model.HazardStatusClosed {
-					h.Status = model.HazardStatusClosed
-					h.ClosedAt = &now
-					h.CloseNote = next.CloseNote
-					h.Version++
-					h.UpdatedAt = now
-					if err := tx.Save(&h).Error; err != nil {
-						return err
-					}
-					if _, err := s.applyHealthDelta(tx, eq, 15, "HIDDEN_RESTORE", h.ID.String(), "HAZARD:"+h.ID.String()+":RESTORE", "隐患关闭回补", now); err != nil {
-						return err
-					}
-					if err := s.writeEquipmentEvent(tx, eq, model.ArchiveHazard, "HAZARD", h.ID.String()+":CLOSE", "隐患关闭："+h.Title, next.CloseNote, now); err != nil {
-						return err
-					}
+				if _, err := s.applyHealthDelta(tx, eq, 15, "HIDDEN_RESTORE", h.ID.String(), "HAZARD:"+h.ID.String()+":RESTORE", "隐患关闭回补", now); err != nil {
+					return err
+				}
+				if err := s.writeEquipmentEvent(tx, eq, model.ArchiveHazard, "HAZARD", h.ID.String()+":CLOSE", "隐患关闭："+h.Title, next.CloseNote, now); err != nil {
+					return err
 				}
 			}
 			if err := s.writeEquipmentEvent(tx, eq, model.ArchiveWorkOrder, "WORKORDER", next.ID.String()+":CLOSE", "工单关闭："+next.Title, next.CloseNote, now); err != nil {

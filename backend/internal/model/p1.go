@@ -338,16 +338,18 @@ type AIAdvice struct {
 func (AIAdvice) TableName() string { return "ai_advices" }
 
 type AIAdviceTask struct {
-	ID            ID        `gorm:"primaryKey;autoIncrement" json:"id"`
-	AlarmID       ID        `gorm:"column:alarm_id;uniqueIndex;not null" json:"alarmId"`
-	EquipmentID   ID        `gorm:"column:equipment_id;index;not null" json:"equipmentId"`
-	Status        string    `gorm:"size:16;not null" json:"status"`
-	Attempts      int       `gorm:"not null;default:0" json:"attempts"`
-	NextRunAt     time.Time `gorm:"column:next_run_at;index;not null" json:"nextRunAt"`
-	LastErrorCode string    `gorm:"column:last_error_code;size:64" json:"lastErrorCode"`
-	AdviceID      *ID       `gorm:"column:advice_id" json:"adviceId"`
-	CreatedAt     time.Time `json:"createdAt"`
-	UpdatedAt     time.Time `json:"updatedAt"`
+	ID            ID         `gorm:"primaryKey;autoIncrement" json:"id"`
+	AlarmID       ID         `gorm:"column:alarm_id;uniqueIndex;not null" json:"alarmId"`
+	EquipmentID   ID         `gorm:"column:equipment_id;index;not null" json:"equipmentId"`
+	Status        string     `gorm:"size:16;not null" json:"status"`
+	Attempts      int        `gorm:"not null;default:0" json:"attempts"`
+	NextRunAt     time.Time  `gorm:"column:next_run_at;index;not null" json:"nextRunAt"`
+	LastErrorCode string     `gorm:"column:last_error_code;size:64" json:"lastErrorCode"`
+	AdviceID      *ID        `gorm:"column:advice_id" json:"adviceId"`
+	LockedUntil   *time.Time `gorm:"column:locked_until;index" json:"-"`
+	LockedBy      string     `gorm:"column:locked_by;size:96" json:"-"`
+	CreatedAt     time.Time  `json:"createdAt"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
 }
 
 func (AIAdviceTask) TableName() string { return "ai_advice_tasks" }

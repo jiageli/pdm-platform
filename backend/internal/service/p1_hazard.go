@@ -144,8 +144,10 @@ func (s *Service) CreateHazard(ctx context.Context, p *auth.Principal, in model.
 	}
 	m.Actor = p
 	err := s.Store.Tx(ctx, func(tx *gorm.DB) error {
+		// Idempotency is scoped to the operator's target organization so a
+		// guessed sourceId can never return another organization's hazard.
 		var existing model.Hazard
-		if err := tx.Where("source_type = ? AND source_id = ?", sourceType, sourceID).First(&existing).Error; err == nil {
+		if err := tx.Where("source_type = ? AND source_id = ? AND org_id = ?", sourceType, sourceID, eq.OrgID).First(&existing).Error; err == nil {
 			out = existing
 			return nil
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -153,7 +155,12 @@ func (s *Service) CreateHazard(ctx context.Context, p *auth.Principal, in model.
 		}
 		if err := tx.Create(&out).Error; err != nil {
 			if isDuplicate(err) {
-				return tx.Where("source_type = ? AND source_id = ?", sourceType, sourceID).First(&out).Error
+				var own model.Hazard
+				if err := tx.Where("source_type = ? AND source_id = ? AND org_id = ?", sourceType, sourceID, eq.OrgID).First(&own).Error; err == nil {
+					out = own
+					return nil
+				}
+				return model.Duplicated("sourceId", "幂等键已被其他组织占用")
 			}
 			return err
 		}
@@ -167,6 +174,10 @@ func (s *Service) CreateHazard(ctx context.Context, p *auth.Principal, in model.
 			nil, map[string]any{"hazardNo": out.HazardNo, "status": out.Status, "severity": out.Severity, "sourceType": out.SourceType})
 	})
 	if err != nil {
+		var ae *model.AppError
+		if errors.As(err, &ae) {
+			return model.Hazard{}, ae
+		}
 		return model.Hazard{}, model.NewError(500, model.CodeInternal, "创建隐患失败")
 	}
 	return out, nil
@@ -190,12 +201,20 @@ func (s *Service) UpdateHazard(ctx context.Context, p *auth.Principal, rawID str
 	if aerr != nil {
 		return model.Hazard{}, aerr
 	}
+	sc, serr := s.scopeFor(ctx, p)
+	if serr != nil {
+		return model.Hazard{}, model.NewError(500, model.CodeInternal, "读取数据范围失败")
+	}
 	var out model.Hazard
 	m.Actor = p
 	err := s.Store.Tx(ctx, func(tx *gorm.DB) error {
 		var cur model.Hazard
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&cur).Error; err != nil {
 			return err
+		}
+		// The org scope is checked under the lock and before tx.Save/audit.
+		if !sc.Contains(cur.OrgID) {
+			return model.Forbidden("无权访问该组织的数据")
 		}
 		if cur.Version != in.Version {
 			return model.VersionConflict(cur.Version, in.Version)
@@ -248,9 +267,6 @@ func (s *Service) UpdateHazard(ctx context.Context, p *auth.Principal, rawID str
 		}
 		return model.Hazard{}, model.NewError(500, model.CodeInternal, "更新隐患失败")
 	}
-	if _, aerr := s.loadEquipmentInScope(ctx, p, out.EquipmentID.String()); aerr != nil {
-		return model.Hazard{}, aerr
-	}
 	return out, nil
 }
 
@@ -262,6 +278,10 @@ func (s *Service) CloseHazard(ctx context.Context, p *auth.Principal, rawID stri
 	if in.Version < 1 {
 		return model.Hazard{}, model.FieldError("version", "REQUIRED", "version 必须提供")
 	}
+	sc, serr := s.scopeFor(ctx, p)
+	if serr != nil {
+		return model.Hazard{}, model.NewError(500, model.CodeInternal, "读取数据范围失败")
+	}
 	var out model.Hazard
 	m.Actor = p
 	err := s.Store.Tx(ctx, func(tx *gorm.DB) error {
@@ -269,9 +289,17 @@ func (s *Service) CloseHazard(ctx context.Context, p *auth.Principal, rawID stri
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&cur).Error; err != nil {
 			return err
 		}
+		// Scope is validated before the idempotent return or any health/audit
+		// mutation. Cross-org close must leave zero side effects.
+		if !sc.Contains(cur.OrgID) {
+			return model.Forbidden("无权访问该组织的数据")
+		}
 		var eq model.Equipment
 		if err := tx.Where("id = ? AND deleted_at IS NULL", cur.EquipmentID).First(&eq).Error; err != nil {
 			return err
+		}
+		if !sc.Contains(eq.OrgID) {
+			return model.Forbidden("无权访问该组织的数据")
 		}
 		if cur.Status == model.HazardStatusClosed {
 			out = cur
@@ -315,9 +343,6 @@ func (s *Service) CloseHazard(ctx context.Context, p *auth.Principal, rawID stri
 			return model.Hazard{}, ae
 		}
 		return model.Hazard{}, model.NewError(500, model.CodeInternal, "关闭隐患失败")
-	}
-	if _, aerr := s.loadEquipmentInScope(ctx, p, out.EquipmentID.String()); aerr != nil {
-		return model.Hazard{}, aerr
 	}
 	return out, nil
 }

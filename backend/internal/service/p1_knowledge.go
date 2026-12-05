@@ -293,9 +293,13 @@ func (s *Service) CreateKnowledgeDocument(ctx context.Context, p *auth.Principal
 }
 
 func (s *Service) writeChunksTx(tx *gorm.DB, kbID, docID model.ID, sourceID, content string, now time.Time, actor model.ID) error {
+	// chunk_id is globally unique in MySQL. Scope it by document + write
+	// generation so the same sourceId in another KB, or a content rewrite
+	// that soft-deletes the old chunks, cannot collide with a tombstone.
+	generation := fmt.Sprintf("%s@%s@%d", sourceID, docID.String(), now.UnixNano())
 	for i, piece := range knowledge.ChunkText(content) {
 		row := model.KnowledgeChunk{
-			KbID: kbID, DocID: docID, ChunkNo: i + 1, ChunkID: knowledge.ChunkID(sourceID, i+1),
+			KbID: kbID, DocID: docID, ChunkNo: i + 1, ChunkID: knowledge.ChunkID(generation, i+1),
 			Content: piece, NgramText: piece, CreatedAt: now,
 		}
 		if err := tx.Create(&row).Error; err != nil {

@@ -74,7 +74,7 @@ func (s *Store) migrateSQLite() error {
 		&model.HealthDeduction{}, &model.HealthRule{}, &model.QualityEvent{},
 		&model.CollectorHeartbeat{}, &model.DeviceCredential{},
 		// P1 business closure and AI persistence (MySQL authoritative DDL is
-		// migrations/000014..000019; SQLite is the local/test fallback).
+		// migrations/000014..000020; SQLite is the local/test fallback).
 		&model.FaultEvent{}, &model.Hazard{}, &model.WorkOrder{}, &model.WorkOrderEvent{},
 		&model.HealthChange{}, &model.EquipmentEvent{}, &model.AIDiagnosis{},
 		&model.AIAdvice{}, &model.AIAdviceTask{}, &model.QaSession{}, &model.QaMessage{},
@@ -102,7 +102,7 @@ func (s *Store) migrateSQLite() error {
 		`UPDATE sensors SET org_id = (SELECT org_id FROM equipments WHERE equipments.id = sensors.equipment_id)
 		 WHERE org_id IS NULL AND equipment_id IS NOT NULL`,
 		// P1 active-uniqueness. MySQL uses generated columns/unique keys from
-		// migrations/000014..000019; SQLite uses partial unique indexes.
+		// migrations/000014..000020; SQLite uses partial unique indexes.
 		`CREATE UNIQUE INDEX IF NOT EXISTS uk_fault_source ON fault_events(source, source_id)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS uk_fault_alarm ON fault_events(alarm_id, source) WHERE alarm_id IS NOT NULL`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS uk_hazard_source ON hazards(source_type, source_id)`,

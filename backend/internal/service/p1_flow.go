@@ -175,7 +175,7 @@ func (s *Service) CreateFault(ctx context.Context, p *auth.Principal, in model.F
 	err := s.Store.Tx(ctx, func(tx *gorm.DB) error {
 		if in.ClientRequestID != "" {
 			var existing model.FaultEvent
-			if err := tx.Where("source = ? AND source_id = ?", model.FaultSourceManual, sourceID).First(&existing).Error; err == nil {
+			if err := tx.Where("source = ? AND source_id = ? AND org_id = ?", model.FaultSourceManual, sourceID, eq.OrgID).First(&existing).Error; err == nil {
 				out = existing
 				return nil
 			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -184,7 +184,15 @@ func (s *Service) CreateFault(ctx context.Context, p *auth.Principal, in model.F
 		}
 		if err := tx.Create(&out).Error; err != nil {
 			if isDuplicate(err) && in.ClientRequestID != "" {
-				return tx.Where("source = ? AND source_id = ?", model.FaultSourceManual, sourceID).First(&out).Error
+				// Never return a row from another organization: the idempotency
+				// lookup is scoped by org_id. A global source-id collision is a
+				// 409 rather than a cross-org data disclosure.
+				var existing model.FaultEvent
+				if err := tx.Where("source = ? AND source_id = ? AND org_id = ?", model.FaultSourceManual, sourceID, eq.OrgID).First(&existing).Error; err == nil {
+					out = existing
+					return nil
+				}
+				return model.Duplicated("clientRequestId", "幂等键已被其他组织占用")
 			}
 			return err
 		}
@@ -198,6 +206,10 @@ func (s *Service) CreateFault(ctx context.Context, p *auth.Principal, in model.F
 			nil, map[string]any{"faultNo": out.FaultNo, "status": out.Status, "source": out.Source, "confidenceLabel": out.ConfidenceLabel, "severity": out.Severity})
 	})
 	if err != nil {
+		var ae *model.AppError
+		if errors.As(err, &ae) {
+			return model.FaultEvent{}, ae
+		}
 		return model.FaultEvent{}, model.NewError(500, model.CodeInternal, "创建故障失败")
 	}
 	return out, nil
@@ -235,12 +247,20 @@ func (s *Service) UpdateFault(ctx context.Context, p *auth.Principal, rawID stri
 	if in.Description != nil && len([]rune(*in.Description)) > 1024 {
 		return model.FaultEvent{}, model.FieldError("description", "MAX_LENGTH", "description 最多 1024 字符")
 	}
+	sc, serr := s.scopeFor(ctx, p)
+	if serr != nil {
+		return model.FaultEvent{}, model.NewError(500, model.CodeInternal, "读取数据范围失败")
+	}
 	var out model.FaultEvent
 	m.Actor = p
 	err := s.Store.Tx(ctx, func(tx *gorm.DB) error {
 		var cur model.FaultEvent
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&cur).Error; err != nil {
 			return err
+		}
+		// Data-scope check happens under the row lock and before any write.
+		if !sc.Contains(cur.OrgID) {
+			return model.Forbidden("无权访问该组织的数据")
 		}
 		if cur.Version != in.Version {
 			return model.VersionConflict(cur.Version, in.Version)
@@ -281,9 +301,6 @@ func (s *Service) UpdateFault(ctx context.Context, p *auth.Principal, rawID stri
 		}
 		return model.FaultEvent{}, model.NewError(500, model.CodeInternal, "更新故障失败")
 	}
-	if _, aerr := s.loadEquipmentInScope(ctx, p, out.EquipmentID.String()); aerr != nil {
-		return model.FaultEvent{}, aerr
-	}
 	return out, nil
 }
 
@@ -314,6 +331,10 @@ func (s *Service) CloseFault(ctx context.Context, p *auth.Principal, rawID strin
 	if len([]rune(in.CloseNote)) > 512 {
 		return model.FaultEvent{}, model.FieldError("closeNote", "MAX_LENGTH", "closeNote 最多 512 字符")
 	}
+	sc, serr := s.scopeFor(ctx, p)
+	if serr != nil {
+		return model.FaultEvent{}, model.NewError(500, model.CodeInternal, "读取数据范围失败")
+	}
 	var out model.FaultEvent
 	m.Actor = p
 	err := s.Store.Tx(ctx, func(tx *gorm.DB) error {
@@ -321,9 +342,17 @@ func (s *Service) CloseFault(ctx context.Context, p *auth.Principal, rawID strin
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&cur).Error; err != nil {
 			return err
 		}
+		// Validate scope under the lock before the idempotent early return or
+		// any mutation of fault/health/archive/audit rows.
+		if !sc.Contains(cur.OrgID) {
+			return model.Forbidden("无权访问该组织的数据")
+		}
 		var eq model.Equipment
 		if err := tx.Where("id = ? AND deleted_at IS NULL", cur.EquipmentID).First(&eq).Error; err != nil {
 			return err
+		}
+		if !sc.Contains(eq.OrgID) {
+			return model.Forbidden("无权访问该组织的数据")
 		}
 		if cur.Status == model.FaultStatusClosed {
 			out = cur
@@ -366,9 +395,6 @@ func (s *Service) CloseFault(ctx context.Context, p *auth.Principal, rawID strin
 			return model.FaultEvent{}, ae
 		}
 		return model.FaultEvent{}, model.NewError(500, model.CodeInternal, "关闭故障失败")
-	}
-	if _, aerr := s.loadEquipmentInScope(ctx, p, out.EquipmentID.String()); aerr != nil {
-		return model.FaultEvent{}, aerr
 	}
 	return out, nil
 }

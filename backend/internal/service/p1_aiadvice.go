@@ -566,9 +566,13 @@ func (s *Service) GenerateAdvice(ctx context.Context, p *auth.Principal, in mode
 					if !strings.Contains(reason, "AI 生成失败") {
 						reason = "AI 生成失败：" + reason
 					}
+					mode := model.CitationModeGeneral
+					if len(cites) > 0 {
+						mode = model.CitationModeKB
+					}
 					result = adviceResult{status: model.AiStatusDegraded, source: model.AiSourceRules, modelVersion: res.ModelVersion,
 						analysis: res.Analysis, suggestions: sugs, actions: actions, safetyNotice: res.SafetyNotice,
-						citationMode: model.CitationModeKB, citations: cites, degraded: true, reason: reason, retryable: true}
+						citationMode: mode, citations: cites, degraded: true, reason: reason, retryable: true}
 					if result.safetyNotice == "" {
 						result.safetyNotice = ai.SafetyNotice(result.analysis)
 					}
