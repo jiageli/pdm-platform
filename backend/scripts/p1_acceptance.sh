@@ -196,12 +196,17 @@ if jq -e '(.items|length)>=1 and .items[0].chunkId' "$TMP" >/dev/null && [ "$DEL
 else bad C-11 "del=$DELDOC"; fi
 rm -f "$TMP" "$TMP2"
 
-# --- C-12 alarm -> fault -> workorder -> close -> archive ------------------
+# --- C-12 alarm -> fault -> HANDLING -> workorder -> close -> archive ------
 AL=$(curl -s "$BASE/api/v1/alarms?level=STOP&size=1" -H "$AUTH" | jq -r '.items[0].id')
 F=$(curl -s -X POST "$BASE/api/v1/alarms/$AL/fault" -H "$AUTH" -H 'Content-Type: application/json' -d '{}' | jq -r .id)
 W=$(api -X POST "$BASE/api/v1/workorders" -d "{\"faultId\":\"$F\",\"title\":\"C12检修\",\"priority\":\"HIGH\"}" | jq -r .id)
+# R5-3: linked fault must be HANDLING before the work order starts.
+VF=$(curl -s "$BASE/api/v1/faults/$F" -H "$AUTH" | jq -r .version)
+C12H=$(curl -s -o "$EVID/c12-fault-handling.json" -w '%{http_code}' -X PUT "$BASE/api/v1/faults/$F" -H "$AUTH" -H 'Content-Type: application/json' -d "{\"version\":$VF,\"status\":\"HANDLING\"}")
 C12OK=1
+if [ "$C12H" != 200 ]; then bad C-12 "fault to HANDLING code=$C12H"; C12OK=0; fi
 for ACT in ASSIGN START COMPLETE CLOSE; do
+  [ "$C12OK" = 1 ] || break
   VV=$(curl -s "$BASE/api/v1/workorders/$W" -H "$AUTH" | jq -r .version)
   CODE=$(curl -s -o "$EVID/c12-$ACT.json" -w '%{http_code}' -X POST "$BASE/api/v1/workorders/$W/transitions" -H "$AUTH" -H 'Content-Type: application/json' -d "{\"action\":\"$ACT\",\"version\":$VV,\"assigneeId\":\"$UID_ADMIN\"}")
   if [ "$CODE" != 200 ]; then bad C-12 "transition $ACT code=$CODE"; C12OK=0; break; fi
@@ -209,7 +214,8 @@ done
 curl -s "$BASE/api/v1/faults/$F" -H "$AUTH" -o "$EVID/c12-fault.json"
 EQ12=$(jq -r .equipmentId "$EVID/c12-fault.json")
 curl -s "$BASE/api/v1/equipments/$EQ12/archive?eventTypes=FAULT,WORKORDER&page=1&size=50" -H "$AUTH" -o "$EVID/c12-archive.json"
-if [ "$C12OK" = 1 ] && jq -e '.status=="CLOSED"' "$EVID/c12-fault.json" >/dev/null && jq -e '([.items[].eventType]|unique|length)>=2' "$EVID/c12-archive.json" >/dev/null; then ok C-12; fi
+curl -s "$BASE/api/v1/audits?action=FAULT_CLOSE&targetId=$F&size=5" -H "$AUTH" -o "$EVID/c12-close-audit.json"
+if [ "$C12OK" = 1 ] && jq -e '.status=="CLOSED"' "$EVID/c12-fault.json" >/dev/null && jq -e '([.items[].eventType]|unique|length)>=2' "$EVID/c12-archive.json" >/dev/null && jq -e '.total>=1' "$EVID/c12-close-audit.json" >/dev/null; then ok C-12; elif [ "$C12OK" = 1 ]; then bad C-12 "final fault/archive/FAULT_CLOSE assertion failed"; fi
 
 # --- C-13 VIEWER diagnosis/KB write -> 403 ---------------------------------
 C13D=$(curl -s -o "$EVID/c13-diag.json" -w '%{http_code}' -X POST "$BASE/api/v1/ai/diagnoses" -H "Authorization: Bearer $V" -H 'Content-Type: application/json' -d '{"equipmentId":"1","mockScenario":"GEAR_TOOTH_082"}')
@@ -340,13 +346,38 @@ if [ "$C" = 403 ] && jq -e '.code=="FORBIDDEN"' "$EVID/n12.json" >/dev/null && [
 curl -s "$BASE/api/v1/audits?targetType=fault&size=5" -H "$AUTH" -o "$EVID/n13.json"
 if jq -e '.total>=1 and ([.items[].targetType]|unique)==["fault"]' "$EVID/n13.json" >/dev/null; then ok N-13; else bad N-13 "$(jq -c '{code,total}' "$EVID/n13.json")"; fi
 
+# --- N-15 linked fault/hazard must be HANDLING before workorder START -------
+EQ15=$(mk_eq N15); F15=$(mk_fault "$EQ15" N15)
+W15=$(api -X POST "$BASE/api/v1/workorders" -d "{\"faultId\":\"$F15\",\"title\":\"N15\",\"priority\":\"HIGH\"}" | jq -r .id)
+VW15=$(curl -s "$BASE/api/v1/workorders/$W15" -H "$AUTH" | jq -r .version)
+C15A=$(curl -s -o "$EVID/n15-assign.json" -w '%{http_code}' -X POST "$BASE/api/v1/workorders/$W15/transitions" -H "$AUTH" -H 'Content-Type: application/json' -d "{\"action\":\"ASSIGN\",\"version\":$VW15,\"assigneeId\":\"$UID_ADMIN\"}")
+curl -s "$BASE/api/v1/equipments/$EQ15/health" -H "$AUTH" -o "$EVID/n15-health-before.json"
+VW15=$(curl -s "$BASE/api/v1/workorders/$W15" -H "$AUTH" | jq -r .version)
+C15=$(curl -s -o "$EVID/n15.json" -w '%{http_code}' -X POST "$BASE/api/v1/workorders/$W15/transitions" -H "$AUTH" -H 'Content-Type: application/json' -d "{\"action\":\"START\",\"version\":$VW15}")
+F15ST=$(curl -s "$BASE/api/v1/faults/$F15" -H "$AUTH" | jq -r .status)
+W15ST=$(curl -s "$BASE/api/v1/workorders/$W15" -H "$AUTH" | jq -r .status)
+curl -s "$BASE/api/v1/equipments/$EQ15/health" -H "$AUTH" -o "$EVID/n15-health-after.json"
+A15=$(curl -s "$BASE/api/v1/audits?action=FAULT_CLOSE&targetId=$F15&size=1" -H "$AUTH" | jq -r .total)
+if [ "$C15A" = "200" ] && [ "$C15" = "409" ] && jq -e '.code=="INVALID_TRANSITION"' "$EVID/n15.json" >/dev/null && [ "$F15ST" = "RECORDED" ] && [ "$W15ST" = "ASSIGNED" ] && diff -q "$EVID/n15-health-before.json" "$EVID/n15-health-after.json" >/dev/null && [ "$A15" = "0" ]; then ok N-15; else bad N-15 "assign=$C15A start=$C15 fault=$F15ST wo=$W15ST audits=$A15"; fi
+
+# --- N-16 KB/doc delete-update concurrency (real Go test) ------------------
+GO_BIN=${GO_BIN:-$(command -v go 2>/dev/null || echo /usr/local/go/bin/go)}
+N16_OUT=$(cd "$ROOT/backend" && "$GO_BIN" test ./internal/service -run TestP1KnowledgeDeleteUpdateNoResurrect -count=1 2>&1)
+N16_RC=$?
+printf '%s\n' "$N16_OUT" > "$EVID/n16-go-test.txt"
+if [ "$N16_RC" = "0" ] && printf '%s' "$N16_OUT" | grep -q '^ok'; then ok N-16; else bad N-16 "go test rc=$N16_RC"; fi
+
 # --- summary ---------------------------------------------------------------
 RUN_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-printf 'SUMMARY pass=%s fail=%s unverified=%s cases=C-01..C-14+N-01..N-14\n' "$PASS" "$FAIL" "$UNVERIFIED" | tee "$EVID/run-summary.txt"
-python3 - "$EVID" "$CODE_COMMIT" "$RUN_AT" "$PASS" "$FAIL" "$UNVERIFIED" "$BRANCH" <<'PY'
+# Derive the counters from the same case-status lines the JSON serializes, so
+# cases/caseStatus/pass cannot disagree (R5-6).
+PASS=$(grep -c ' PASS$' "$STATUS_FILE")
+FAIL=$(grep -c ' FAIL$' "$STATUS_FILE")
+UNVERIFIED=$(grep -c ' UNVERIFIED$' "$STATUS_FILE")
+printf 'SUMMARY pass=%s fail=%s unverified=%s cases=%s (C-01..C-14 + C-14 subcases + N-01..N-16 + N-AUDIT-ZERO)\n' "$PASS" "$FAIL" "$UNVERIFIED" "$(wc -l < "$STATUS_FILE")" | tee "$EVID/run-summary.txt"
+python3 - "$EVID" "$CODE_COMMIT" "$RUN_AT" "$BRANCH" <<'PY'
 import json, os, sys
-evid, commit, run_at, p, f, u, branch = sys.argv[1:8]
-cases = [f"C-{i:02d}" for i in range(1, 15)] + [f"N-{i:02d}" for i in range(1, 15)]
+evid, commit, run_at, branch = sys.argv[1:5]
 observed = {}
 try:
     for line in open(os.path.join(evid, "case-status.txt"), encoding="utf-8"):
@@ -355,12 +386,16 @@ try:
             observed[parts[0]] = parts[1]
 except FileNotFoundError:
     pass
-case_status = {c: observed.get(c, "UNKNOWN") for c in cases}
+counts = {"PASS": 0, "FAIL": 0, "UNVERIFIED": 0}
+for status in observed.values():
+    if status in counts:
+        counts[status] += 1
 payload = {
     "codeCommit": commit, "runAt": run_at, "branch": branch,
-    "cases": cases, "caseStatus": case_status,
-    "pass": int(p), "fail": int(f), "unverified": int(u),
-    "stack": {"mysql": "8.0.x", "redis": "7.x", "edge": "nginx :30030", "health": "/api/v1/health phase=P1"},
+    "cases": list(observed.keys()), "caseStatus": observed,
+    "caseCount": len(observed),
+    "pass": counts["PASS"], "fail": counts["FAIL"], "unverified": counts["UNVERIFIED"],
+    "stack": {"mysql": "8.0.46", "redis": "7.4.12", "edge": "nginx 1.27.5 :30030", "health": "/api/v1/health phase=P1"},
     "evidence": "artifacts/p1/* (metadata + sha256 only; no question/answer/snippet/prompt/model raw text)",
 }
 json.dump(payload, open(os.path.join(evid, "run-summary.json"), "w"), ensure_ascii=False, indent=2)

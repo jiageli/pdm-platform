@@ -83,6 +83,17 @@ func TestP1AlarmFaultWorkOrderArchive(t *testing.T) {
 	}
 	woID := wo["id"].(string)
 	adminID := e.mustMe(t)
+	// R5-3/N-15: the linked fault must be HANDLING before the work order may
+	// start; the work order CLOSE then cascades the close and writes FAULT_CLOSE.
+	code, curFault := e.request(t, http.MethodGet, "/api/v1/faults/"+faultID, e.tokens["admin"], nil)
+	if code != 200 {
+		t.Fatalf("get fault: %d %v", code, curFault)
+	}
+	code, curFault = e.request(t, http.MethodPut, "/api/v1/faults/"+faultID, e.tokens["admin"],
+		map[string]any{"status": "HANDLING", "version": int(curFault["version"].(float64))})
+	if code != 200 || curFault["status"] != "HANDLING" {
+		t.Fatalf("fault to HANDLING: %d %v", code, curFault)
+	}
 	for _, action := range []string{"ASSIGN", "START", "COMPLETE", "CLOSE"} {
 		code, cur := e.request(t, http.MethodGet, "/api/v1/workorders/"+woID, e.tokens["admin"], nil)
 		if code != 200 {
@@ -110,6 +121,10 @@ func TestP1AlarmFaultWorkOrderArchive(t *testing.T) {
 	}
 	if !types["FAULT"] || !types["WORKORDER"] {
 		t.Fatalf("archive missing events: %v", types)
+	}
+	code, audits := e.request(t, http.MethodGet, "/api/v1/audits?action=FAULT_CLOSE&targetId="+faultID+"&size=5", e.tokens["admin"], nil)
+	if code != 200 || audits["total"].(float64) < 1 {
+		t.Fatalf("workorder close did not write FAULT_CLOSE audit: %d %v", code, audits)
 	}
 }
 

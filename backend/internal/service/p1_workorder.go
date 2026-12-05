@@ -462,10 +462,11 @@ func (s *Service) TransitionWorkOrder(ctx context.Context, p *auth.Principal, ra
 		}
 		// Pre-lock linked fault/hazard and verify they belong to the same org and
 		// equipment before mutating anything. This guarantees a cross-org link
-		// cannot cascade a close/health change/archive row.
+		// cannot cascade a close/health change/archive row. START and CLOSE both
+		// need the linked objects so the work order cannot skip HANDLING (N-15).
 		var linkedFault *model.FaultEvent
 		var linkedHazard *model.Hazard
-		if in.Action == model.WorkOrderActionClose {
+		if in.Action == model.WorkOrderActionStart || in.Action == model.WorkOrderActionClose {
 			if next.FaultID != nil {
 				var f model.FaultEvent
 				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", *next.FaultID).First(&f).Error; err != nil {
@@ -473,6 +474,9 @@ func (s *Service) TransitionWorkOrder(ctx context.Context, p *auth.Principal, ra
 				}
 				if f.OrgID != eq.OrgID || f.EquipmentID != eq.ID {
 					return model.Forbidden("关联故障与工单不属于同一组织/设备")
+				}
+				if f.Status != model.FaultStatusHandling && f.Status != model.FaultStatusClosed {
+					return model.InvalidTransition("关联故障必须先进入 HANDLING 才能开始/关闭工单")
 				}
 				linkedFault = &f
 			}
@@ -483,6 +487,9 @@ func (s *Service) TransitionWorkOrder(ctx context.Context, p *auth.Principal, ra
 				}
 				if h.OrgID != eq.OrgID || h.EquipmentID != eq.ID {
 					return model.Forbidden("关联隐患与工单不属于同一组织/设备")
+				}
+				if h.Status != model.HazardStatusHandling && h.Status != model.HazardStatusClosed {
+					return model.InvalidTransition("关联隐患必须先进入 HANDLING 才能开始/关闭工单")
 				}
 				linkedHazard = &h
 			}
@@ -498,6 +505,7 @@ func (s *Service) TransitionWorkOrder(ctx context.Context, p *auth.Principal, ra
 		if in.Action == model.WorkOrderActionClose {
 			if linkedFault != nil && linkedFault.Status != model.FaultStatusClosed {
 				f := linkedFault
+				fromStatus, fromVersion := f.Status, f.Version
 				f.Status = model.FaultStatusClosed
 				f.ClosedAt = &now
 				f.Version++
@@ -511,9 +519,15 @@ func (s *Service) TransitionWorkOrder(ctx context.Context, p *auth.Principal, ra
 				if err := s.writeEquipmentEvent(tx, eq, model.ArchiveFault, "FAULT", f.ID.String()+":CLOSE", "故障关闭："+f.FaultName, next.CloseNote, now); err != nil {
 					return err
 				}
+				if err := writeAudit(tx, m, "FAULT_CLOSE", "fault", f.ID.String(), &f.OrgID,
+					map[string]any{"status": fromStatus, "version": fromVersion},
+					map[string]any{"status": model.FaultStatusClosed, "version": f.Version, "closeNoteLength": len([]rune(next.CloseNote)), "via": "WORKORDER"}); err != nil {
+					return err
+				}
 			}
 			if linkedHazard != nil && linkedHazard.Status != model.HazardStatusClosed {
 				h := linkedHazard
+				fromStatus, fromVersion := h.Status, h.Version
 				h.Status = model.HazardStatusClosed
 				h.ClosedAt = &now
 				h.CloseNote = next.CloseNote
@@ -526,6 +540,11 @@ func (s *Service) TransitionWorkOrder(ctx context.Context, p *auth.Principal, ra
 					return err
 				}
 				if err := s.writeEquipmentEvent(tx, eq, model.ArchiveHazard, "HAZARD", h.ID.String()+":CLOSE", "隐患关闭："+h.Title, next.CloseNote, now); err != nil {
+					return err
+				}
+				if err := writeAudit(tx, m, "HAZARD_CLOSE", "hazard", h.ID.String(), &h.OrgID,
+					map[string]any{"status": fromStatus, "version": fromVersion},
+					map[string]any{"status": model.HazardStatusClosed, "version": h.Version, "closeNoteLength": len([]rune(next.CloseNote)), "via": "WORKORDER"}); err != nil {
 					return err
 				}
 			}

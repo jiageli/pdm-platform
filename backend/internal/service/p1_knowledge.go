@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/jiageli/pdm-platform/backend/internal/auth"
 	"github.com/jiageli/pdm-platform/backend/internal/knowledge"
@@ -116,7 +117,7 @@ func (s *Service) UpdateKnowledgeBase(ctx context.Context, p *auth.Principal, ra
 	m.Actor = p
 	err := s.Store.Tx(ctx, func(tx *gorm.DB) error {
 		var cur model.KnowledgeBase
-		if err := tx.Where("id = ? AND deleted_at IS NULL", id).First(&cur).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND deleted_at IS NULL", id).First(&cur).Error; err != nil {
 			return err
 		}
 		if cur.Version != in.Version {
@@ -162,7 +163,7 @@ func (s *Service) DeleteKnowledgeBase(ctx context.Context, p *auth.Principal, ra
 	m.Actor = p
 	err := s.Store.Tx(ctx, func(tx *gorm.DB) error {
 		var cur model.KnowledgeBase
-		if err := tx.Where("id = ? AND deleted_at IS NULL", id).First(&cur).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND deleted_at IS NULL", id).First(&cur).Error; err != nil {
 			return err
 		}
 		now := time.Now().UTC()
@@ -357,7 +358,7 @@ func (s *Service) UpdateKnowledgeDocument(ctx context.Context, p *auth.Principal
 	m.Actor = p
 	err := s.Store.Tx(ctx, func(tx *gorm.DB) error {
 		var cur model.KnowledgeDocument
-		if err := tx.Where("id = ? AND kb_id = ? AND deleted_at IS NULL", id, kb.ID).First(&cur).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND kb_id = ? AND deleted_at IS NULL", id, kb.ID).First(&cur).Error; err != nil {
 			return err
 		}
 		if cur.Version != in.Version {
@@ -426,7 +427,7 @@ func (s *Service) DeleteKnowledgeDocument(ctx context.Context, p *auth.Principal
 	m.Actor = p
 	err := s.Store.Tx(ctx, func(tx *gorm.DB) error {
 		var cur model.KnowledgeDocument
-		if err := tx.Where("id = ? AND kb_id = ? AND deleted_at IS NULL", id, kb.ID).First(&cur).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND kb_id = ? AND deleted_at IS NULL", id, kb.ID).First(&cur).Error; err != nil {
 			return err
 		}
 		now := time.Now().UTC()
