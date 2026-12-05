@@ -279,6 +279,13 @@ func (s *Service) resolveAdviceContext(ctx context.Context, p *auth.Principal, i
 			return out, model.NewError(500, model.CodeInternal, "查询诊断失败")
 		}
 		out.Diagnosis = &d
+		// Scope is resolved and enforced before any mechanism decision, so a
+		// cross-org id can never fall through to the 409/audit branch.
+		deq, aerr := s.loadEquipmentInScope(ctx, p, d.EquipmentID.String())
+		if aerr != nil {
+			return out, aerr
+		}
+		out.Equipment = deq
 		if d.MechanismJSON == "" {
 			return out, model.MechanismRequired("缺少机理结论，请先完成设备诊断")
 		}
@@ -300,6 +307,14 @@ func (s *Service) resolveAdviceContext(ctx context.Context, p *auth.Principal, i
 			return out, model.NewError(500, model.CodeInternal, "查询故障失败")
 		}
 		out.Fault = &f
+		feq, aerr := s.loadEquipmentInScope(ctx, p, f.EquipmentID.String())
+		if aerr != nil {
+			return out, aerr
+		}
+		if out.Equipment.ID != 0 && out.Equipment.ID != feq.ID {
+			return out, model.FieldError("faultId", "MISMATCH", "faultId 与 diagnosisId 不属于同一设备")
+		}
+		out.Equipment = feq
 		if f.MechanismMode == model.MechanismModeManual || f.Source == model.FaultSourceManual || f.Confidence < 0.60 {
 			return out, model.MechanismRequired("该故障没有机理结论，请先诊断后再生成建议")
 		}
@@ -325,6 +340,14 @@ func (s *Service) resolveAdviceContext(ctx context.Context, p *auth.Principal, i
 			return out, model.NewError(500, model.CodeInternal, "查询告警失败")
 		}
 		out.Alarm = &a
+		aeq, aerr := s.loadEquipmentInScope(ctx, p, a.EquipmentID.String())
+		if aerr != nil {
+			return out, aerr
+		}
+		if out.Equipment.ID != 0 && out.Equipment.ID != aeq.ID {
+			return out, model.FieldError("alarmId", "MISMATCH", "alarmId 与其他来源不属于同一设备")
+		}
+		out.Equipment = aeq
 		if out.Mechanism.Faults == nil {
 			p := 0.60
 			switch a.Level {
@@ -354,12 +377,14 @@ func (s *Service) resolveAdviceContext(ctx context.Context, p *auth.Principal, i
 	if eqID == "" {
 		return out, model.FieldError("diagnosisId", "REQUIRED", "diagnosisId/faultId/alarmId 至少提供一个")
 	}
-	eq, aerr := s.loadEquipmentInScope(ctx, p, eqID)
-	if aerr != nil {
-		return out, aerr
+	if out.Equipment.ID == 0 {
+		eq, aerr := s.loadEquipmentInScope(ctx, p, eqID)
+		if aerr != nil {
+			return out, aerr
+		}
+		out.Equipment = eq
 	}
-	out.Equipment = eq
-	dc := s.buildDiagnosisContext(ctx, eq)
+	dc := s.buildDiagnosisContext(ctx, out.Equipment)
 	out.Telemetry = dc.Telemetry
 	out.Alarms = dc.Alarms
 	return out, nil
@@ -372,6 +397,7 @@ type adviceResult struct {
 	citations                                                                  []model.Citation
 	degraded                                                                   bool
 	retryable                                                                  bool
+	llmCalled                                                                  bool
 	safetyRetries                                                              int
 	latencyMs                                                                  int
 }
@@ -639,7 +665,7 @@ func (s *Service) GenerateAdvice(ctx context.Context, p *auth.Principal, in mode
 			map[string]any{
 				"status": advice.Status, "source": advice.Source, "analysisLength": len([]rune(advice.Analysis)),
 				"citationIds": citationIDs(result.citations), "modelVersion": advice.ModelVersion,
-				"provider": providerOf(advice.ModelVersion), "llmCalled": s.AI.Enabled() && advice.Status != model.AiStatusBlocked,
+				"provider": providerOf(advice.ModelVersion), "llmCalled": result.llmCalled,
 				"durationMs": advice.LatencyMs, "degraded": advice.DegradedReason != "",
 				"degradedReasonCode": degradedCode(advice.DegradedReason), "retryable": advice.Retryable,
 				"diagnosisId": strPtrOrNil(advice.DiagnosisID), "faultId": strPtrOrNil(advice.FaultID), "alarmId": strPtrOrNil(advice.AlarmID),

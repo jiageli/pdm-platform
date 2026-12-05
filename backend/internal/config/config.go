@@ -36,6 +36,7 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	LogLevel        string
 	MetricsEnabled  bool
+	CleanupTZ       string
 	TrustedProxies  []string
 
 	// P0-B telemetry / alarm / health / device-token knobs. Every value is
@@ -87,6 +88,7 @@ func Load() (*Config, error) {
 		ShutdownTimeout: envDuration("PDM_SHUTDOWN_TIMEOUT", 15*time.Second),
 		LogLevel:        env("PDM_LOG_LEVEL", "info"),
 		MetricsEnabled:  envBool("PDM_METRICS_ENABLED", true),
+		CleanupTZ:       env("PDM_CLEANUP_TZ", "Asia/Shanghai"),
 
 		TSRetentionDays:      envInt("PDM_TS_RETENTION_DAYS", 90),
 		TSRollupDays:         envInt("PDM_TS_ROLLUP_DAYS", 400),
@@ -201,6 +203,9 @@ func Load() (*Config, error) {
 	}
 	if c.LoginRateLimit <= 0 {
 		c.LoginRateLimit = 5
+	}
+	if _, err := time.LoadLocation(c.CleanupTZ); err != nil {
+		return nil, fmt.Errorf("PDM_CLEANUP_TZ must be a valid IANA timezone: %w", err)
 	}
 	if c.TSRetentionDays < 1 || c.TSRetentionDays > 3650 {
 		return nil, fmt.Errorf("PDM_TS_RETENTION_DAYS must be between 1 and 3650")

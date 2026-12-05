@@ -370,22 +370,25 @@ type QaSession struct {
 func (QaSession) TableName() string { return "qa_sessions" }
 
 type QaMessage struct {
-	ID              ID           `gorm:"primaryKey;autoIncrement" json:"id"`
-	SessionID       ID           `gorm:"column:session_id;index;not null" json:"sessionId"`
-	OrgID           ID           `gorm:"column:org_id;index;not null" json:"-"`
-	UserID          ID           `gorm:"column:user_id;index;not null" json:"-"`
-	Role            string       `gorm:"size:16;not null" json:"role"`
-	Content         string       `gorm:"type:text" json:"content"`
-	Citations       CitationList `gorm:"column:citations_json;type:text" json:"citations"`
-	Status          string       `gorm:"size:16" json:"status"`
-	Source          string       `gorm:"size:16" json:"source"`
-	ModelVersion    string       `gorm:"column:model_version;size:96" json:"modelVersion"`
-	Degraded        bool         `gorm:"not null;default:false" json:"degraded"`
-	DegradedReason  string       `gorm:"column:degraded_reason;size:255" json:"degradedReason"`
-	FeedbackRating  string       `gorm:"column:feedback_rating;size:16" json:"feedbackRating"`
-	FeedbackReason  string       `gorm:"column:feedback_reason;size:500" json:"feedbackReason"`
-	RegeneratedFrom *ID          `gorm:"column:regenerated_from" json:"regeneratedFrom"`
-	CreatedAt       time.Time    `json:"createdAt"`
+	ID             ID           `gorm:"primaryKey;autoIncrement" json:"id"`
+	SessionID      ID           `gorm:"column:session_id;index;not null" json:"sessionId"`
+	OrgID          ID           `gorm:"column:org_id;index;not null" json:"-"`
+	UserID         ID           `gorm:"column:user_id;index;not null" json:"-"`
+	Role           string       `gorm:"size:16;not null" json:"role"`
+	Content        string       `gorm:"type:text" json:"content"`
+	Citations      CitationList `gorm:"column:citations_json;type:text" json:"citations"`
+	Status         string       `gorm:"size:16" json:"status"`
+	Source         string       `gorm:"size:16" json:"source"`
+	ModelVersion   string       `gorm:"column:model_version;size:96" json:"modelVersion"`
+	Degraded       bool         `gorm:"not null;default:false" json:"degraded"`
+	DegradedReason string       `gorm:"column:degraded_reason;size:255" json:"degradedReason"`
+	FeedbackRating string       `gorm:"column:feedback_rating;size:16" json:"feedbackRating"`
+	FeedbackReason string       `gorm:"column:feedback_reason;size:500" json:"feedbackReason"`
+	// KnowledgeBaseIDs preserves the original multi-KB selection so a
+	// regenerate never silently widens to every visible KB.
+	KnowledgeBaseIDs StringList `gorm:"column:knowledge_base_ids_json;type:text" json:"-"`
+	RegeneratedFrom  *ID        `gorm:"column:regenerated_from" json:"regeneratedFrom"`
+	CreatedAt        time.Time  `json:"createdAt"`
 }
 
 func (QaMessage) TableName() string { return "qa_messages" }
@@ -536,7 +539,19 @@ type ArchiveEventOut struct {
 	OccurredAt string `json:"occurredAt"`
 }
 
+const (
+	HealthSourceAlarm  = "ALARM"
+	HealthSourceFault  = "FAULT"
+	HealthSourceHazard = "HAZARD"
+	HealthKindDeduct   = "DEDUCT"
+	HealthKindRestore  = "RESTORE"
+)
+
 type HealthDeductionOut struct {
+	SourceType string `json:"sourceType"`
+	SourceID   string `json:"sourceId"`
+	Kind       string `json:"kind"`
+	Restored   bool   `json:"restored"`
 	RuleCode   string `json:"ruleCode"`
 	Delta      int    `json:"delta"`
 	Reason     string `json:"reason"`
@@ -549,6 +564,8 @@ type HealthSnapshot struct {
 	Score            int                  `json:"score"`
 	Level            string               `json:"level"`
 	Deductions       []HealthDeductionOut `json:"deductions"`
+	DeductionTotal   int                  `json:"deductionTotal"`
+	ScoreReconciled  bool                 `json:"scoreReconciled"`
 	SameDayDedup     bool                 `json:"sameDayDedup"`
 	LastCalculatedAt string               `json:"lastCalculatedAt"`
 }
@@ -571,6 +588,8 @@ type HealthReport struct {
 	Level           string               `json:"level"`
 	WindowDays      int                  `json:"windowDays"`
 	Deductions      []HealthDeductionOut `json:"deductions"`
+	DeductionTotal  int                  `json:"deductionTotal"`
+	ScoreReconciled bool                 `json:"scoreReconciled"`
 	TopFaults       []FaultEvent         `json:"topFaults"`
 	Recommendations []string             `json:"recommendations"`
 	Disclaimer      string               `json:"disclaimer"`

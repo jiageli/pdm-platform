@@ -9,7 +9,8 @@ project:
 repository:
   provider: github
   slug: jiageli/pdm-platform
-  cloneUrl: https://github.com/jiageli/pdm-platform.git
+  # 内网镜像为唯一 clone/fetch/push 通道；GitHub 同步由平台外部任务完成
+  cloneUrl: git://172.17.0.1:9418/pdm-platform.git
   defaultBranch: main
   workBranchPrefix: loopforge/
 
@@ -30,6 +31,8 @@ commands:
   ai: 'cd ai && PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v'
   composeUp: 'test -n "$PDM_DB_ROOT_PASSWORD" && test -n "$PDM_DB_PASSWORD" && test -n "$PDM_REDIS_PASSWORD" && test -n "$PDM_JWT_SECRET" && test -n "$PDM_SEED_PASSWORD" && docker compose -f deploy/docker-compose.yml up -d'
   health: "bash scripts/healthcheck.sh http://127.0.0.1:30030/api/v1/health"
+  openapi: "python3 -c \"import yaml; d=yaml.safe_load(open('openapi.yaml')); assert d.get('openapi','').startswith('3.')\""
+  acceptance: "bash backend/scripts/p1_acceptance.sh"
 
 # 端口唯一口径：改端口先改这里，脚本/文档/镜像都从本段对齐
 ports:

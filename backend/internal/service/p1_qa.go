@@ -239,7 +239,7 @@ func (s *Service) callQA(ctx context.Context, question string, kbCodes []string,
 			if answer != "" {
 				if bad, ok := ai.CitationIDsAllowed(answer, allowedSources); !ok {
 					fb := s.extractiveFallback(hits, "AI 生成失败：CITATION_OUT_OF_SCOPE（引用越界 "+bad+"），已返回知识库摘录")
-					fb.llmCalled = true
+					fb.llmCalled = res.LlmCalled
 					return fb
 				}
 				cites := make([]model.Citation, 0, len(res.Citations))
@@ -250,13 +250,13 @@ func (s *Service) callQA(ctx context.Context, question string, kbCodes []string,
 				}
 				if len(cites) == 0 {
 					fb := s.extractiveFallback(hits, "AI 生成失败：CITATION_OUT_OF_SCOPE（有效引用为 0），已返回知识库摘录")
-					fb.llmCalled = true
+					fb.llmCalled = res.LlmCalled
 					return fb
 				}
 				safety := ai.CheckOutput(answer)
 				if !safety.OK {
 					fb := s.extractiveFallback(hits, "AI 生成失败：SAFETY_CHECK_FAILED，已返回知识库摘录")
-					fb.llmCalled = true
+					fb.llmCalled = res.LlmCalled
 					return fb
 				}
 				status := model.AiStatusOK
@@ -285,11 +285,13 @@ func (s *Service) callQA(ctx context.Context, question string, kbCodes []string,
 				}
 				return qaGenerated{answer: answer, citations: cites, citationMode: mode, status: status,
 					source: source, modelVersion: res.ModelVersion, degraded: degraded, reason: reason,
-					retryable: degraded, safetyNotice: notice, llmCalled: true}
+					retryable: degraded, safetyNotice: notice, llmCalled: res.LlmCalled}
 			}
 		}
 		fb := s.extractiveFallback(hits, "AI 生成失败：LLM_UNAVAILABLE，已返回知识库摘录")
-		fb.llmCalled = true
+		// The backend->AI HTTP call failed before an llmCalled flag was
+		// observed; never assert a request was sent without evidence.
+		fb.llmCalled = false
 		return fb
 	}
 	return s.extractiveFallback(hits, "AI 生成失败：LLM_NOT_CONFIGURED，已返回知识库摘录")
@@ -366,7 +368,8 @@ func (s *Service) askQA(ctx context.Context, p *auth.Principal, in model.QaAskRe
 	err := s.Store.Tx(ctx, func(tx *gorm.DB) error {
 		if saveUser {
 			userMsg := model.QaMessage{SessionID: sess.ID, OrgID: p.OrgID, UserID: p.UserID, Role: model.QaRoleUser,
-				Content: question, Citations: model.CitationList{}, CreatedAt: now}
+				Content: question, Citations: model.CitationList{},
+				KnowledgeBaseIDs: model.StringList(append([]string{}, in.KnowledgeBaseIDs...)), CreatedAt: now}
 			if err := tx.Create(&userMsg).Error; err != nil {
 				return err
 			}
@@ -460,27 +463,64 @@ func (s *Service) RegenerateQA(ctx context.Context, p *auth.Principal, rawMessag
 		Order("id desc").First(&userMsg).Error; err != nil {
 		return model.QaAnswer{}, model.NotFound("原问题不存在，无法重新生成")
 	}
-	in := model.QaAskRequest{SessionID: msg.SessionID.String(), Question: userMsg.Content, WebEnabled: false}
+	kbCodes := []string(userMsg.KnowledgeBaseIDs)
+	if len(kbCodes) == 0 {
+		// No explicit selection on the original question: reuse the most
+		// recent selection in this session instead of silently widening to
+		// every visible knowledge base.
+		var recent model.QaMessage
+		if err := s.Store.DB.WithContext(ctx).
+			Where("session_id = ? AND user_id = ? AND role = ? AND id < ? AND knowledge_base_ids_json IS NOT NULL AND knowledge_base_ids_json <> ?",
+				msg.SessionID, p.UserID, model.QaRoleUser, msg.ID, "[]").
+			Order("id desc").First(&recent).Error; err == nil {
+			kbCodes = []string(recent.KnowledgeBaseIDs)
+		}
+	}
+	if len(kbCodes) > 0 {
+		if _, _, aerr := s.resolveKnowledgeBases(ctx, kbCodes); aerr != nil {
+			return model.QaAnswer{}, aerr
+		}
+	}
+	in := model.QaAskRequest{SessionID: msg.SessionID.String(), Question: userMsg.Content, KnowledgeBaseIDs: kbCodes, WebEnabled: false}
 	return s.askQA(ctx, p, in, m, &msg.ID, false)
 }
 
-// PurgeExpiredQaMessages hard-deletes at most 5000 messages from sessions
-// that were soft-deleted more than 180 days ago. It is bounded on purpose:
-// the daily job never loads a whole table into memory.
+// PurgeExpiredQaMessages hard-deletes messages from sessions soft-deleted
+// more than 180 days ago. It walks qa_messages.id in ascending cursor order,
+// at most 5000 rows per transaction, so a large backlog never becomes one
+// long DELETE and no table is loaded into memory.
 func (s *Service) PurgeExpiredQaMessages(ctx context.Context, now time.Time) (int64, error) {
 	cutoff := now.UTC().AddDate(0, 0, -model.SoftDeleteRetentionDays)
-	var sessionIDs []model.ID
-	if err := s.Store.DB.WithContext(ctx).Model(&model.QaSession{}).
-		Where("deleted_at IS NOT NULL AND deleted_at < ?", cutoff).
-		Order("id asc").Limit(5000).Pluck("id", &sessionIDs).Error; err != nil {
-		return 0, err
+	var total int64
+	cursor := model.ID(0)
+	for {
+		var ids []model.ID
+		if err := s.Store.DB.WithContext(ctx).
+			Table("qa_messages AS m").
+			Joins("JOIN qa_sessions AS s ON s.id = m.session_id").
+			Where("s.deleted_at IS NOT NULL AND s.deleted_at < ? AND m.id > ?", cutoff, cursor).
+			Order("m.id asc").Limit(5000).Pluck("m.id", &ids).Error; err != nil {
+			return total, err
+		}
+		if len(ids) == 0 {
+			return total, nil
+		}
+		cursor = ids[len(ids)-1]
+		var deleted int64
+		err := s.Store.Tx(ctx, func(tx *gorm.DB) error {
+			res := tx.Where("id IN ?", ids).Delete(&model.QaMessage{})
+			if res.Error != nil {
+				return res.Error
+			}
+			deleted = res.RowsAffected
+			return nil
+		})
+		if err != nil {
+			return total, err
+		}
+		total += deleted
+		if len(ids) < 5000 {
+			return total, nil
+		}
 	}
-	if len(sessionIDs) == 0 {
-		return 0, nil
-	}
-	res := s.Store.DB.WithContext(ctx).Where("session_id IN ?", sessionIDs).Delete(&model.QaMessage{})
-	if res.Error != nil {
-		return 0, res.Error
-	}
-	return res.RowsAffected, nil
 }

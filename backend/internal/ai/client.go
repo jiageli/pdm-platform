@@ -104,6 +104,7 @@ type QAResponse struct {
 	Degraded       bool                 `json:"degraded"`
 	DegradedReason string               `json:"degradedReason"`
 	ModelVersion   string               `json:"modelVersion"`
+	LlmCalled      bool                 `json:"llmCalled"`
 }
 
 type DiagnosisAIRequest struct {
@@ -143,6 +144,7 @@ type DiagnosisAIResponse struct {
 	DegradedReason string               `json:"degradedReason"`
 	SafetyRetries  int                  `json:"safetyRetries"`
 	ModelVersion   string               `json:"modelVersion"`
+	LlmCalled      bool                 `json:"llmCalled"`
 }
 
 func (c *Client) post(ctx context.Context, path string, in any, out any) error {

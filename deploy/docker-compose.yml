@@ -98,6 +98,7 @@ services:
       PDM_SEED_PASSWORD: "${PDM_SEED_PASSWORD:?必须显式设置 PDM_SEED_PASSWORD}"
       PDM_SSO_MODE: mock
       PDM_IMPORT_DIR: /app/data/imports
+      PDM_CLEANUP_TZ: "${PDM_CLEANUP_TZ:-Asia/Shanghai}"
       PDM_AUTO_MIGRATE: "false"
       PDM_LOG_LEVEL: "${PDM_LOG_LEVEL:-info}"
       # P0-B telemetry/alarm/jobs knobs (no secrets; safe defaults).

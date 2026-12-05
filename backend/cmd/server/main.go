@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	klog "github.com/go-kratos/kratos/v2/log"
 	khttp "github.com/go-kratos/kratos/v2/transport/http"
@@ -103,9 +104,14 @@ func main() {
 }
 
 func purgeLoop(ctx context.Context, svc *service.Service, log interface{ Info(string, ...any) }) {
+	loc, err := time.LoadLocation(svc.Cfg.CleanupTZ)
+	if err != nil {
+		log.Info("cleanup timezone invalid, falling back to UTC", "error", err.Error())
+		loc = time.UTC
+	}
 	for {
-		now := time.Now().UTC()
-		next := time.Date(now.Year(), now.Month(), now.Day(), 3, 0, 0, 0, time.UTC)
+		now := time.Now().In(loc)
+		next := time.Date(now.Year(), now.Month(), now.Day(), 3, 0, 0, 0, loc)
 		if !next.After(now) {
 			next = next.Add(24 * time.Hour)
 		}

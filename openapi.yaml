@@ -1,9 +1,10 @@
 openapi: 3.0.3
 info:
   title: PDM 设备预测性维护平台 API — P1 业务闭环与 AI
-  version: 0.2.0-p1
-  description: 'P1 业务闭环与 AI 接口契约（第 1/2 轮评审返工版）。在 P0-A 契约之上新增：健康度与健康诊断报告、故障/隐患/工单/运行档案、AI 诊断与建议、知识库问答（会话/历史/多库/引用/反馈/重生成）、知识库最小 CRUD 与 Top5 检索。所有 P1 业务接口需 `Authorization: Bearer <JWT>`；列表按组织闭包过滤，QA 会话按 owner 隔离。错误体统一 `{code,message,requestId,details?}`；分页统一 `{items,total,page,size}`（消息 `page=1` 返回最新 N 条）。AI 结果通过 `status/degraded/degradedReason/retryable` 表达降级；引用只能是本次检索命中的 `chunkId/sourceId`，越界引用会被剔除或降级；`webEnabled=true` 一律 400 `WEB_DISABLED`，不联网。审计只记录元数据，不记录问题/回答/建议/知识正文。按 id 的写操作（PUT/close/transitions）必须在事务内 `SELECT ... FOR UPDATE` 后校验数据范围，越权 403 且零写入。'
-  x-write-scope-policy: '所有按 id 的写操作（faults/hazards/workorders 的 PUT、close、transitions）必须在同一事务内 SELECT ... FOR UPDATE 锁定目标行，并在任何 UPDATE/INSERT（含 health_scores、health_changes、equipment_events、audit_logs）之前校验调用者数据范围、设备 org 与关联 fault/hazard org；校验失败 ROLLBACK 返回 403（id 不存在 404），禁止先写后查。TransitionWorkOrder 对工单、设备、关联故障/隐患逐一校验，禁止跨组织级联。ASSIGN 动作要求 workorder:write，MAINTAINER 不得派工。CreateHazard 幂等查询 (source_type,source_id) 必须带 org 条件，跨组织冲突返回 404/409 且不返回记录。'
+  version: 0.2.1-p1
+  description: 'P1 业务闭环与 AI 接口契约（第 1～4 轮评审返工版）。在 P0-A 契约之上新增：健康度与健康诊断报告、故障/隐患/工单/运行档案、AI 诊断与建议、知识库问答（会话/历史/多库/引用/反馈/重生成）、知识库最小 CRUD 与 Top5 检索。所有 P1 业务接口需 `Authorization: Bearer <JWT>`；列表按组织闭包过滤，QA 会话按 owner 隔离。错误体统一 `{code,message,requestId,details?}`；分页统一 `{items,total,page,size}`（消息 `page=1` 返回最新 N 条）。AI 结果通过 `status/degraded/degradedReason/retryable` 表达降级；引用只能是本次检索命中的 `chunkId/sourceId`，越界引用会被剔除或降级；`webEnabled=true` 一律 400 `WEB_DISABLED`，不联网。审计只记录元数据，不记录问题/回答/建议/知识正文。按 id 的写操作（PUT/close/transitions）必须在事务内 `SELECT ... FOR UPDATE` 后校验数据范围，越权 403 且零写入。第 4 轮补充：CloseFault/CloseHazard 仅允许 HANDLING（已 CLOSED 幂等 200，其他 409）；健康明细合并 P1 health_changes 与 P0-B health_deductions（sourceType/kind/带符号 delta，Σdelta+100 对账 score）；/ai/advices 先做设备 scope 校验再判断机理/写审计，跨组织 403 零审计；审计 targetType 覆盖 P1 类型且只存元数据。'
+  x-write-scope-policy: '所有按 id 的写操作（faults/hazards/workorders 的 PUT、close、transitions）必须在同一事务内 SELECT ... FOR UPDATE 锁定目标行，并在任何 UPDATE/INSERT（含 health_scores、health_changes、equipment_events、audit_logs）之前校验调用者数据范围、设备 org 与关联 fault/hazard org；校验失败 ROLLBACK 返回 403（id 不存在 404），禁止先写后查。TransitionWorkOrder 对工单、设备、关联故障/隐患逐一校验，禁止跨组织级联。ASSIGN 动作要求 workorder:write，MAINTAINER 不得派工。CreateHazard 幂等查询 (source_type,source_id) 必须带 org 条件，跨组织冲突返回 404/409 且不返回记录。CloseFault/CloseHazard 仅 HANDLING 可关闭（CLOSED 幂等 200，其他 409）。POST /ai/advices 必须先解析 diagnosis/fault/alarm 的设备并在任何审计/生成前完成 scope 校验，跨组织 403 且零审计；无机理 409 仅限本组织上下文。'
+  x-audit-policy: '审计只追加，AI_ASK/AI_REGENERATE/AI_ADVICE/KB_* 的 after_json 仅允许元数据 status/answerLength/questionLength/citationIds/modelVersion/provider/llmCalled/durationMs/degraded/degradedReasonCode/sessionId/messageId/retryable；before_json=null；问题/回答/建议/知识正文/prompt/模型原始响应/base_url/API key 不得写入审计、日志、错误响应、报告或 artifacts。targetType 合法集合为 17 类。'
 servers:
 - url: http://127.0.0.1:30030
   description: 本地 compose（经 nginx 对外端口）
@@ -1150,6 +1151,7 @@ paths:
           example: EQUIPMENT_DELETE
       - name: targetType
         in: query
+        description: P0 六类 + P1 fault/hazard/workorder/ai_diagnosis/ai_advice/qa_session/qa_message/knowledge_base/knowledge_document/alarm/device_token，共 17 类
         schema:
           type: string
           enum:
@@ -1159,6 +1161,17 @@ paths:
           - point
           - threshold
           - import
+          - fault
+          - hazard
+          - workorder
+          - ai_diagnosis
+          - ai_advice
+          - qa_session
+          - qa_message
+          - knowledge_base
+          - knowledge_document
+          - alarm
+          - device_token
       - name: targetId
         in: query
         description: 资源 ID；导入批次为 32 位 hex
@@ -1989,6 +2002,7 @@ paths:
       tags:
       - AI
       summary: 生成 AI 建议（无机理结论 409 MECHANISM_REQUIRED）
+      description: 先按 diagnosisId/faultId/alarmId 解析设备并校验数据范围（跨组织 403 且零审计/零副作用），再判断机理；本组织无候选返回 409 MECHANISM_REQUIRED 并写 llmCalled=false 审计。
       x-permission: ai:diagnose
       requestBody:
         required: true
@@ -2238,6 +2252,7 @@ paths:
       tags:
       - QA
       summary: 重新生成答案（保留原消息版本链）
+      description: 复用原消息/会话的 knowledgeBaseIds 重新检索，不得退化为全部可见库；生成新消息并保留 regeneratedFrom 链。
       x-permission: ai:ask
       parameters:
       - $ref: '#/components/parameters/P1MessageId'
@@ -3994,6 +4009,17 @@ components:
           - point
           - threshold
           - import
+          - fault
+          - hazard
+          - workorder
+          - ai_diagnosis
+          - ai_advice
+          - qa_session
+          - qa_message
+          - knowledge_base
+          - knowledge_document
+          - alarm
+          - device_token
         targetId:
           type: string
         before:
@@ -4004,6 +4030,7 @@ components:
           type: object
           nullable: true
           additionalProperties: true
+          description: AI_ASK/AI_REGENERATE/AI_ADVICE/KB_* 仅允许元数据白名单（长度/引用 ID/模型/耗时/降级标记等）；正文、问题、知识片段、prompt、模型原文不得写入。
         ip:
           type: string
         requestId:
@@ -4475,6 +4502,7 @@ components:
           minimum: 1
     FaultCloseRequest:
       type: object
+      description: 仅当故障处于 HANDLING 可关闭；已 CLOSED 重复关闭幂等 200；其他状态 409 INVALID_TRANSITION，审计 before.status 为实际状态。
       required:
       - version
       properties:
@@ -4629,6 +4657,7 @@ components:
           minimum: 1
     HazardCloseRequest:
       type: object
+      description: 仅当隐患处于 HANDLING 可关闭；已 CLOSED 重复关闭幂等 200；OPEN/IGNORED 等 409 INVALID_TRANSITION，审计 before.status 为实际状态。
       required:
       - version
       properties:
@@ -4888,15 +4917,38 @@ components:
           maximum: 200
     HealthDeduction:
       type: object
+      description: 统一健康台账行；合并 P1 health_changes 与 P0-B health_deductions，Σdelta+100 应等于 score（0～100）。
       required:
+      - sourceType
+      - kind
       - ruleCode
       - delta
       - occurredAt
       properties:
+        sourceType:
+          type: string
+          enum:
+          - ALARM
+          - FAULT
+          - HAZARD
+          description: 来源类型；P0-B 告警固定 ALARM，P1 故障/隐患为 FAULT/HAZARD
+        sourceId:
+          type: string
+          description: alarm/fault/hazard ID
+        kind:
+          type: string
+          enum:
+          - DEDUCT
+          - RESTORE
+          description: 扣分或回补；restored=true 的告警行映射为 RESTORE 正 delta
+        restored:
+          type: boolean
+          description: 告警扣分是否已回补
         ruleCode:
           type: string
         delta:
           type: integer
+          description: 带符号，扣分为负、回补为正
         reason:
           type: string
         reasonId:
@@ -4906,10 +4958,13 @@ components:
           format: date-time
     HealthSnapshot:
       type: object
+      description: 健康快照；deductions 同时含 ALARM/FAULT/HAZARD，deductionTotal=Σdelta，score 应等于 clamp(100+deductionTotal,0,100)。
       required:
       - equipmentId
       - score
       - level
+      - deductionTotal
+      - scoreReconciled
       - lastCalculatedAt
       properties:
         equipmentId:
@@ -4924,6 +4979,12 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/HealthDeduction'
+        deductionTotal:
+          type: integer
+          description: Σdelta（含扣分与回补），score 与 clamp(100+deductionTotal,0,100) 对账
+        scoreReconciled:
+          type: boolean
+          description: 明细加总与 score 是否一致；false 表示存在未入明细的调整
         sameDayDedup:
           type: boolean
         lastCalculatedAt:
@@ -4979,12 +5040,15 @@ components:
           maximum: 200
     HealthReport:
       type: object
+      description: 健康诊断报告；扣分明细合并 health_changes 与 P0-B health_deductions，近 30 日、最多 500 行，不调用 LLM。
       required:
       - equipmentId
       - generatedAt
       - score
       - level
       - windowDays
+      - deductionTotal
+      - scoreReconciled
       properties:
         equipmentId:
           type: string
@@ -5004,6 +5068,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/HealthDeduction'
+        deductionTotal:
+          type: integer
+          description: Σdelta；与 score 对账
+        scoreReconciled:
+          type: boolean
         topFaults:
           type: array
           maxItems: 3

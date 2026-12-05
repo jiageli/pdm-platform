@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -126,15 +127,105 @@ func (s *Service) writeEquipmentEvent(tx *gorm.DB, eq model.Equipment, eventType
 	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error
 }
 
-func healthDeductionsFor(changes []model.HealthChange) []model.HealthDeductionOut {
-	out := make([]model.HealthDeductionOut, 0, len(changes))
+// healthLedgerRow keeps the sort timestamp next to the API projection.
+type healthLedgerRow struct {
+	out model.HealthDeductionOut
+	at  time.Time
+}
+
+// loadHealthLedger merges the P1 health_changes ledger with the P0-B
+// health_deductions (alarm) ledger. Both tables are read with a bounded
+// ORDER BY ... LIMIT; totals come from SQL SUM so a truncated display never
+// fabricates a reconciled score. restored alarm rows map to a positive
+// RESTORE delta, matching the actual health_scores adjustment.
+func (s *Service) loadHealthLedger(ctx context.Context, equipmentID model.ID, since *time.Time, limit int) ([]model.HealthDeductionOut, int, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	db := s.Store.DB.WithContext(ctx)
+	// Build a fresh query for each statement: GORM query objects are mutable,
+	// and reusing one after Select would leak the aggregate projection into
+	// the following Find.
+	changesQ := func() *gorm.DB {
+		q := db.Model(&model.HealthChange{}).Where("equipment_id = ?", equipmentID)
+		if since != nil {
+			q = q.Where("created_at >= ?", since.UTC())
+		}
+		return q
+	}
+	alarmsQ := func() *gorm.DB {
+		q := db.Model(&model.HealthDeduction{}).Where("equipment_id = ?", equipmentID)
+		if since != nil {
+			q = q.Where("created_at >= ?", since.UTC())
+		}
+		return q
+	}
+	var changeTotal, alarmTotal int
+	if err := changesQ().Select("COALESCE(SUM(delta),0)").Scan(&changeTotal).Error; err != nil {
+		return nil, 0, err
+	}
+	if err := alarmsQ().Select("COALESCE(SUM(CASE WHEN restored THEN -delta ELSE delta END),0)").Scan(&alarmTotal).Error; err != nil {
+		return nil, 0, err
+	}
+	var changes []model.HealthChange
+	if err := changesQ().Order("created_at desc, id desc").Limit(limit).Find(&changes).Error; err != nil {
+		return nil, 0, err
+	}
+	var alarms []model.HealthDeduction
+	if err := alarmsQ().Order("created_at desc, id desc").Limit(limit).Find(&alarms).Error; err != nil {
+		return nil, 0, err
+	}
+	rows := make([]healthLedgerRow, 0, len(changes)+len(alarms))
 	for _, c := range changes {
-		out = append(out, model.HealthDeductionOut{
+		sourceType := "FAULT"
+		if strings.HasPrefix(c.ReasonType, "HIDDEN") || strings.HasPrefix(c.ReasonType, "HAZARD") {
+			sourceType = "HAZARD"
+		}
+		kind := model.HealthKindDeduct
+		if c.Delta > 0 {
+			kind = model.HealthKindRestore
+		}
+		rows = append(rows, healthLedgerRow{at: c.CreatedAt, out: model.HealthDeductionOut{
+			SourceType: sourceType, SourceID: c.ReasonID, Kind: kind, Restored: kind == model.HealthKindRestore,
 			RuleCode: c.ReasonType, Delta: c.Delta, Reason: c.Note, ReasonID: c.ReasonID,
 			OccurredAt: timeString(c.CreatedAt),
-		})
+		}})
 	}
-	return out
+	for _, d := range alarms {
+		delta := d.Delta
+		kind := model.HealthKindDeduct
+		reason := "告警扣分"
+		if d.Restored {
+			// P0-B stores a negative Delta and flips restored; the score got
+			// back -Delta, so the ledger projection is a positive RESTORE.
+			delta = -d.Delta
+			kind = model.HealthKindRestore
+			reason = "告警关闭回补"
+		}
+		sourceID := ""
+		if d.AlarmID != 0 {
+			sourceID = d.AlarmID.String()
+		}
+		rows = append(rows, healthLedgerRow{at: d.CreatedAt, out: model.HealthDeductionOut{
+			SourceType: model.HealthSourceAlarm, SourceID: sourceID, Kind: kind, Restored: d.Restored,
+			RuleCode: d.RuleCode, Delta: delta, Reason: reason, ReasonID: sourceID,
+			OccurredAt: timeString(d.CreatedAt),
+		}})
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].at.Equal(rows[j].at) {
+			return rows[i].out.SourceID > rows[j].out.SourceID
+		}
+		return rows[i].at.After(rows[j].at)
+	})
+	if len(rows) > limit {
+		rows = rows[:limit]
+	}
+	out := make([]model.HealthDeductionOut, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.out)
+	}
+	return out, changeTotal + alarmTotal, nil
 }
 
 func severityValid(v string) bool {

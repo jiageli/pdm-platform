@@ -305,13 +305,14 @@ func (s *Service) CloseHazard(ctx context.Context, p *auth.Principal, rawID stri
 			out = cur
 			return nil
 		}
-		if cur.Status == model.HazardStatusIgnored {
-			return model.InvalidTransition("已忽略的隐患不能关闭")
+		if cur.Status != model.HazardStatusHandling {
+			return model.InvalidTransition(fmt.Sprintf("隐患状态 %s 不能直接关闭，必须先进入 HANDLING", cur.Status))
 		}
 		if cur.Version != in.Version {
 			return model.VersionConflict(cur.Version, in.Version)
 		}
 		now := time.Now().UTC()
+		auditBeforeStatus := cur.Status
 		cur.Status = model.HazardStatusClosed
 		cur.ClosedAt = &now
 		cur.CloseNote = in.CloseNote
@@ -327,7 +328,7 @@ func (s *Service) CloseHazard(ctx context.Context, p *auth.Principal, rawID stri
 			return err
 		}
 		if err := writeAudit(tx, m, "HAZARD_CLOSE", "hazard", cur.ID.String(), &cur.OrgID,
-			map[string]any{"status": model.HazardStatusHandling, "version": in.Version},
+			map[string]any{"status": auditBeforeStatus, "version": in.Version},
 			map[string]any{"status": model.HazardStatusClosed, "closeNoteLength": len([]rune(in.CloseNote))}); err != nil {
 			return err
 		}

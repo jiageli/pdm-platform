@@ -31,15 +31,15 @@ func (s *Service) HealthSnapshot(ctx context.Context, p *auth.Principal, rawID s
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return model.HealthSnapshot{}, model.NewError(500, model.CodeInternal, "查询健康度失败")
 	}
-	var changes []model.HealthChange
-	if err := s.Store.DB.WithContext(ctx).Where("equipment_id = ? AND delta < 0", eq.ID).
-		Order("created_at desc").Limit(20).Find(&changes).Error; err != nil {
+	deductions, total, err := s.loadHealthLedger(ctx, eq.ID, nil, 200)
+	if err != nil {
 		return model.HealthSnapshot{}, model.NewError(500, model.CodeInternal, "查询扣分明细失败")
 	}
 	return model.HealthSnapshot{
 		EquipmentID: eq.ID.String(), Score: score, Level: level,
-		Deductions: healthDeductionsFor(changes), SameDayDedup: true,
-		LastCalculatedAt: timeString(last),
+		Deductions: deductions, DeductionTotal: total,
+		ScoreReconciled: health.Apply(health.ScoreInitial, total) == score,
+		SameDayDedup:    true, LastCalculatedAt: timeString(last),
 	}, nil
 }
 
@@ -87,9 +87,11 @@ func (s *Service) HealthReport(ctx context.Context, p *auth.Principal, rawID str
 		return model.HealthReport{}, aerr
 	}
 	since := time.Now().UTC().AddDate(0, 0, -windowDays)
-	var changes []model.HealthChange
-	if err := s.Store.DB.WithContext(ctx).Where("equipment_id = ? AND created_at >= ?", eq.ID, since).
-		Order("created_at desc").Limit(500).Find(&changes).Error; err != nil {
+	// Display rows are window-bounded, but deductionTotal is the lifetime
+	// ledger sum so `clamp(100+delta) == score` remains checkable even when
+	// the report window excludes older adjustments.
+	deductions, total, err := s.loadHealthLedger(ctx, eq.ID, &since, 500)
+	if err != nil {
 		return model.HealthReport{}, model.NewError(500, model.CodeInternal, "查询扣分历史失败")
 	}
 	var faults []model.FaultEvent
@@ -104,9 +106,10 @@ func (s *Service) HealthReport(ctx context.Context, p *auth.Principal, rawID str
 	return model.HealthReport{
 		EquipmentID: eq.ID.String(), GeneratedAt: timeString(time.Now().UTC()),
 		Score: snap.Score, Level: snap.Level, WindowDays: windowDays,
-		Deductions: healthDeductionsFor(changes), TopFaults: faults,
-		Recommendations: recommendations,
-		Disclaimer:      "报告基于告警、故障、隐患与健康分规则生成，不调用大模型；内容为维护建议，不替代现场专业判断。",
+		Deductions: deductions, DeductionTotal: total,
+		ScoreReconciled: health.Apply(health.ScoreInitial, total) == snap.Score,
+		TopFaults:       faults, Recommendations: recommendations,
+		Disclaimer: "报告基于告警、故障、隐患与健康分规则生成，不调用大模型；内容为维护建议，不替代现场专业判断。",
 	}, nil
 }
 

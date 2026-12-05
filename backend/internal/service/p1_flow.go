@@ -358,13 +358,14 @@ func (s *Service) CloseFault(ctx context.Context, p *auth.Principal, rawID strin
 			out = cur
 			return nil
 		}
-		if cur.Status == model.FaultStatusIgnored {
-			return model.InvalidTransition("已忽略的故障不能关闭")
+		if cur.Status != model.FaultStatusHandling {
+			return model.InvalidTransition(fmt.Sprintf("故障状态 %s 不能直接关闭，必须先进入 HANDLING", cur.Status))
 		}
 		if cur.Version != in.Version {
 			return model.VersionConflict(cur.Version, in.Version)
 		}
 		now := time.Now().UTC()
+		auditBeforeStatus := cur.Status
 		cur.Status = model.FaultStatusClosed
 		cur.ClosedAt = &now
 		cur.Version++
@@ -379,7 +380,7 @@ func (s *Service) CloseFault(ctx context.Context, p *auth.Principal, rawID strin
 			return err
 		}
 		if err := writeAudit(tx, m, "FAULT_CLOSE", "fault", cur.ID.String(), &cur.OrgID,
-			map[string]any{"status": model.FaultStatusHandling, "version": in.Version},
+			map[string]any{"status": auditBeforeStatus, "version": in.Version},
 			map[string]any{"status": model.FaultStatusClosed, "closeNoteLength": len([]rune(in.CloseNote))}); err != nil {
 			return err
 		}

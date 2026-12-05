@@ -32,6 +32,11 @@
 | 权限 | MAINTAINER 无 `workorder:write`，仅 `workorder:handle` | 返工 #5 |
 | 写路径数据范围 | 按 id 写操作事务内 `FOR UPDATE` 锁行 → scope/org 校验 → 再写入；越权 403 且零写入 | 第 2 轮 P0（review.md） |
 | 派工 | `ASSIGN` 需 `workorder:write`，MAINTAINER 一律 403 | 第 2 轮 P1-1 |
+| 关闭状态机 | `CloseFault/CloseHazard` 仅 `HANDLING`；已 `CLOSED` 重复关闭 200 幂等；其他 409，审计 `before.status` 写实际值 | 第 4 轮 P1-3 |
+| 健康明细 | 合并 P1 `health_changes` 与 P0-B `health_deductions`（含 `restored`），`sourceType/kind/带符号 delta`，`Σdelta+100` 对账 `score` | 第 4 轮 P1-4 |
+| AI 建议边界 | 先解析设备并 `loadEquipmentInScope`，再判机理/写审计；跨组织 403 零审计/零副作用 | 第 4 轮 P1-5 |
+| 审计字典 | `targetType` 扩展 P1 类型；AI 审计仅元数据 | 第 4 轮 P2-1 |
+| 证据脱敏 | 所有 AI artifacts 只留状态/长度/引用 ID/耗时/sha256；test-report 头=HEAD 且 C 表 14 行 | 第 4 轮 P1-1/P1-2 |
 | 知识库 | MySQL 持久化 + ngram 检索；AI 只接收 Top5 片段 | 4.5.3、内存上限 |
 | 会话 | owner 私有；消息分页，`page=1` 为最新 | 返工 #8 |
 | 时序 | 沿用 MySQL 分区 + TSDB 接口；P1 不改时序存储 | overview |
@@ -91,15 +96,17 @@
 - **按 id 写流程（第 2 轮 P0 强制）**：`BEGIN → SELECT ... FOR UPDATE WHERE id=?`（行缺失 404）→ 立即校验 `scope.Contains(row.OrgID)`、设备 `org_id`、关联 fault/hazard `org_id`（不通过 403 + `ROLLBACK`）→ 之后才允许状态/健康分/`health_changes`/`equipment_events`/`audit_logs` 写入 → `COMMIT`。禁止 `tx.Save` 先落库再在函数末尾 `loadEquipmentInScope`，更禁止提交后返回 403。
 - `TransitionWorkOrder` 三个对象都要校验：工单 `org_id`、工单设备 `org_id`、关联 `fault_id/hazard_id` 的 `org_id` 必须一致且都在 scope 内；任一不满足 403，不得级联关闭、回补健康分、写档案或审计。
 - 故障：`RECORDED|OBSERVING→CONFIRMED→HANDLING→CLOSED`；`IGNORED` 可从非终态；工单：`PENDING→ASSIGNED→IN_PROGRESS→DONE→CLOSED`，`CANCELLED` 从非终态；非法迁移 409 `INVALID_TRANSITION`。
+- 关闭规则：`CloseFault/CloseHazard` 先 `FOR UPDATE` 锁行并 scope 校验，再要求 `cur.Status==HANDLING`；已 `CLOSED` 直接返回既有记录 200（幂等），`IGNORED`/`RECORDED`/`OBSERVING`/`CONFIRMED`/`OPEN` 一律 409 `INVALID_TRANSITION` 且零副作用；`FAULT_CLOSE/HAZARD_CLOSE` 审计 `before.status` 取实际 `cur.Status`，禁止硬编码 `HANDLING`。
+- 健康台账：`health_deductions`（P0-B 告警，`restored` 标记）与 `health_changes`（P1 故障/隐患/回补）统一映射为 `HealthDeductionOut{sourceType,sourceId,kind,delta,reason,occurredAt,restored}`；`restored=true` 的告警行映射为 `kind=RESTORE, delta=+|原值|`，`health_changes` 正/负值直接映射 `RESTORE/DEDUCT`；`Σdelta + 100` 必须等于 `score`（0～100），否则报告 `scoreReconciled=false` 并记指标。
 - 关闭工单事务：锁工单 + 关联故障/隐患 → 写 `workorder_events`、`equipment_events`、`health_changes`（唯一键幂等 +30/+15）→ 更新 `health_scores`、状态 → 写审计；任一步失败整体回滚。
 - 编号生成：`P1-{F|H|W}-{yyyyMMdd}-{6位seq}`，DB 序列表或 `MAX+1` 加行锁；客户端提交的编号忽略。
 
 ## 4. API 契约摘要
 
-- 唯一契约：`openapi.yaml`（OpenAPI 3.0.3，版本 `0.2.0-p1`，P0-A 22 path 保留 + P1 46 path）。本设计不另立字段。
+- 唯一契约：`openapi.yaml`（OpenAPI 3.0.3，版本 `0.2.1-p1`，共 58 path（P0-A 27 + P1 31）。本设计不另立字段。
 - 鉴权：全局 `bearerAuth`；P1 全部接口需 JWT，无匿名写接口。
 - 分页：`{items,total,page,size}`；默认 `page=1,size=20`；业务列表 `size≤200`；消息 `size≤100`，`page=1` 为最新 N 条（倒序取数、正序展示），禁止截断丢最新。
-- 错误体 `{code,message,requestId,details?}`；新增 `INVALID_TRANSITION/MECHANISM_REQUIRED/WEB_DISABLED`，降级原因码 `LLM_TIMEOUT/LLM_UNAVAILABLE/OUTPUT_INCOMPLETE/CITATION_OUT_OF_SCOPE`。
+- 错误体 `{code,message,requestId,details?}`；新增 `INVALID_TRANSITION/MECHANISM_REQUIRED/WEB_DISABLED`，降级原因码 `LLM_TIMEOUT/LLM_UNAVAILABLE/OUTPUT_INCOMPLETE/CITATION_OUT_OF_SCOPE/CIRCUIT_OPEN`。
 - 建议/问答为业务降级：HTTP 200 + `status/degraded/degradedReason/retryable`；输入拦截同为 200 `BLOCKED`；参数错误 400、无机理 409、越权 403。
 - 引用对象：`{sourceId,title,snippet,score,knowledgeBaseId,chunkId,documentId,documentUrl}`；`documentUrl` 指向 `GET /api/v1/knowledge/documents/{docId}?chunkId=...`。
 - 知识库：KB `code` 创建后不可改；文档 `sourceId` 在库内唯一；删除 204 软删；检索 `topK` 上限 5，`webEnabled=true` 400。
@@ -135,6 +142,7 @@ func (s *Service) lockScopedFault(tx *gorm.DB, id model.ID, sc OrgScope) (*model
 - 六个入口 `UpdateFault/CloseFault/UpdateHazard/CloseHazard/UpdateWorkOrder/TransitionWorkOrder` 必须复用同一 `lockScopedX` 模式；`CloseFault/CloseHazard` 的 +30/+15、档案、审计全部在校验后的同一事务内。
 - `TransitionWorkOrder`：锁工单 → 校验工单 org → 锁设备校验 org → 有 `fault_id/hazard_id` 时逐个锁行并校验 `org_id == workorder.org_id`；不通过 403 且不产生任何级联副作用。
 - `ASSIGN` 在服务层要求 `p.Has(auth.PermWorkOrderWrite)`；`START/COMPLETE/CLOSE` 走 `canHandle`（`handle` + `assignee=p.UserID`，或 `write`）。MAINTAINER 调 `ASSIGN` 一律 403。
+- `POST /ai/advices` 顺序固定：解析 `diagnosisId/faultId/alarmId` → 查设备 `org_id` → `loadEquipmentInScope`（越权 403，事务/审计尚未开始）→ 判断机理（无候选 409）→ 生成建议 → 最后写 `AI_ADVICE` 审计。跨组织 manual fault 必须 403，禁止返回 409 或写全局审计行（`org_id IS NULL`）。
 - `CreateHazard` 幂等查询改为 `WHERE source_type=? AND source_id=? AND org_id=?`（org 取目标设备 org）；命中他组织记录返回 404/409，响应体不含该记录；事务提交前仍做设备 scope 校验。
 
 ## 6. 时序/告警/健康/档案闭环
@@ -150,7 +158,7 @@ func (s *Service) lockScopedFault(tx *gorm.DB, id model.ID, sc OrgScope) (*model
 - 健康等级：≥90 HEALTHY、≥70 SUB_HEALTHY、≥60 FAULT、<60 SEVERE_FAULT；扣分同日同键只一次。
 
 ### 6.3 健康报告
-`GET /health-report` 聚合：当前分/等级、近 30 日 `health_changes` 扣分/回补明细（分页查询，≤500 行）、`fault_events` Top3（按 confidence desc）、规则建议（来自故障模板，不调 LLM）。报告响应不缓存用户私有数据。
+`GET /health-report` 聚合：当前分/等级、近 30 日**统一健康台账**（`health_changes` 与 `health_deductions` 合并，按 `(created_at,id)` 倒序分页，≤500 行，禁止全表）、`fault_events` Top3（按 confidence desc）、规则建议（故障模板，不调 LLM）。快照同理：`deductions[]` 同时含 ALARM/FAULT/HAZARD；`Σdelta+100=score` 校验失败时 `scoreReconciled=false`，不得静默丢告警扣分。
 
 ### 6.4 运行档案
 `equipment_events` 为唯一读模型，写侧事务内追加；P0-B 历史告警由一次性 backfill（游标 `(occurred_at,id)`，每批 ≤2 万行、每批事务、`uk(event_type,ref_id)` 幂等）投影，不一次性读全表。`GET /archive` 按 `(occurred_at,seq)` 游标/offset 分页，`eventTypes` 过滤，返回 `alarm/fault/hazard/workorder/health/advice`。
@@ -168,20 +176,20 @@ func (s *Service) lockScopedFault(tx *gorm.DB, id model.ID, sc OrgScope) (*model
 2. 有机理结论才调 LLM；主模型 `PDM_LLM_MODEL`，失败切 `PDM_LLM_FALLBACK_MODEL`；单次 timeout 10s，快速错误重试 2 次，**超时不重试**；同步总预算 12s。
 3. 输出校验：`analysis` 字符数 ≤300；`suggestions` 编号且非空；每条 `actions` 含 action/object/frequency/deadline；安全二次命中 → 降级。
 4. 通过 → `status=OK`、`source=MODEL`；规则模板通过校验 → `DEGRADED` + `LLM_TIMEOUT/LLM_UNAVAILABLE/OUTPUT_INCOMPLETE`；规则也不可用 → `FAILED`，`retryable=true`。
-5. `localAdviceDraft` 初始状态由结果决定，禁止默认 `OK`；规则降级且 `citations=[]` 时强制 `citationMode=GENERAL`（不得标 KB）；重试新建 `ai_advices` 版本并保留旧记录，重试幂等键 `(diagnosis_id, attempt)`。
+5. `localAdviceDraft` 初始状态由结果决定，禁止默认 `OK`；规则降级且 `citations=[]` 时强制 `citationMode=GENERAL`（不得标 KB）；重试新建 `ai_advices` 版本并保留旧记录，重试幂等键 `(diagnosis_id, attempt)`；`llmCalled` 只由 AI client 的 `requestSent/attempted` 决定，熔断 OPEN、输入拦截、未发 HTTP 必须 false。
 
 ### 7.3 问答/RAG/知识库
 - 检索：`knowledgeBaseIds` 传 KB `code`（如 `rotating-equipment`），后端解析为数字 id；`knowledge_chunks` 按选中 `kb_id` + `deleted_at IS NULL`，`MATCH(ngram_text) AGAINST(...)`，`LIMIT 5`；查询 token 覆盖率 <20% → `NO_HIT`（明确「不知道」，不调 LLM）。
 - 上下文：只把 Top5 片段（≤400 字/段）以 `documents[]` 传 AI；AI 基于片段生成，引用只能来自片段；后端校验 `chunkId/sourceId` 白名单，越界剔除；有效引用为 0 → 降级 `source=RAG`、`status=DEGRADED`、`CITATION_OUT_OF_SCOPE`。
 - `webEnabled=true` → 400 `WEB_DISABLED`；响应恒 `webStatus=DISABLED`；不 import/不调用任何网络检索 provider。
-- 会话：`POST /ai/qa` 无 session 时创建；消息成对落库（USER/ASSISTANT）；历史分页最新优先；删除软删会话并级联隐藏消息（保留期 180 天，分批清理）；反馈/重生成仅 owner；重生成保留 `regenerated_from` 链。
+- 会话：`POST /ai/qa` 无 session 时创建；消息成对落库（USER/ASSISTANT）；历史分页最新优先；删除软删会话并级联隐藏消息；反馈/重生成仅 owner；重生成保留 `regenerated_from` 链并复用原消息/会话的 `knowledgeBaseIds`（无选择才全库），不得丢失多库上下文；180 天清理按 `qa_messages.id` 游标每批 ≤5000 行、每批事务，时区 `PDM_CLEANUP_TZ` 默认 `Asia/Shanghai` 03:00。
 - KB：写文档时同事务切片（320/64）写 `knowledge_chunks`；更新文档先软删旧切片再插入新切片；删除 KB 级联软删文档/切片；检索过滤 `deleted_at` 与 `status=ACTIVE`。
 
 ### 7.4 审计（返工 #2）
-- `AI_ASK/AI_REGENERATE/AI_ADVICE/KB_*` 只写 `after_json` 元数据：`status,answerLength,questionLength,citationIds,modelVersion,provider,llmCalled,durationMs,degraded,degradedReasonCode,sessionId,messageId,retryable`；`before_json=null`；409 拒绝也写一条（`status=REJECTED`，`targetId`=关联 fault/diagnosis，`llmCalled=false`），供 C-07 追溯。
+- `AI_ASK/AI_REGENERATE/AI_ADVICE/KB_*` 只写 `after_json` 元数据：`status,answerLength,questionLength,citationIds,modelVersion,provider,llmCalled,durationMs,degraded,degradedReasonCode,sessionId,messageId,retryable`；`before_json=null`；409 拒绝也写一条（`status=REJECTED`，`targetId`=关联 fault/diagnosis，`llmCalled=false`），供 C-07 追溯；`targetType` 合法集合扩展为 `equipment/parameter/sensor/point/threshold/import/fault/hazard/workorder/ai_diagnosis/ai_advice/qa_session/qa_message/knowledge_base/knowledge_document/alarm/device_token`。
 - 正文、问题、知识内容、prompt、模型原始响应、base_url、API key 一律不入审计、日志、错误响应、报告；日志字段白名单与 `ai/AI-CONTRACT.md` §7 一致。
 - 跨用户：QA 正文仅 owner API 可读；审计元数据同组织可见但无正文；ADMIN 也不能通过 audit 读回答。
-- C-14 证据只落 `status/source/modelVersion/provider/llmCalled/durationMs/degradedReasonCode` 与响应哈希；不落模型原文、prompt、base_url、API key。
+- C-04/C-05/C-06/C-08/C-10/C-14 证据只落 `status/source/modelVersion/provider/llmCalled/durationMs/degradedReasonCode/citationIds/answerLength/responseSha256`（引用回原文另存 `docId/contentLength/sha256`）；`answer/content/snippet/analysis/suggestions/question` 原文不得进 `artifacts/`、报告或 git；C-14 只落状态、provider、modelVersion、耗时与响应哈希。
 
 ## 8. 部署拓扑与配置
 
@@ -206,7 +214,7 @@ migrate（一次性）──> mysql；backend worker 与 backend 同进程/单�
 - 性能：故障/隐患/工单列表 p95 <300ms；诊断同步 p95 <3s（不含 LLM），含 LLM ≤12s；问答检索 p95 <300ms；档案/消息分页 `size≤100`；索引覆盖 `org_id/equipment_id/status/occurred_at`；outbox 批量 ≤10。
 - 安全：bcrypt/JWT/Redis denylist 沿用；RBAC + SQL 数据范围双校验；QA owner 校验；LLM 仅内网；日志脱敏；审计只追加；知识库 HTML/脚本不渲染（前端按文本展示）；上传内容长度限制（文档 ≤200k 字符）。
 - 可观测：指标 `pdm_ai_requests_total{contract,status,provider}`、`pdm_ai_llm_latency_ms`、`pdm_ai_degraded_total{reason}`、`pdm_ai_advice_tasks_total{status}`；日志字段白名单；`X-Request-ID` 透传审计与响应。
-- 门禁：`contract.py check`、`scripts/ci.sh`、后端 `go vet/test`、前端 `npm ci/build/test`、AI 测试零 skip。`test-report.md` 头部 `提交` 必须等于最终 `HEAD`（`git rev-parse HEAD`，含本阶段全部改动、工作区干净），逐条列 C-01～C-14 的 HTTP 方法/URL/状态/关键字段/退出码/证据文件，并附 `docker compose ps`、MySQL 8.0.x / Redis 7.x / nginx `:30030`、health `phase=P1`、迁移 applied；AI 验收必须在 compose `ai` 容器内跑（非 venv）。C-14 必须真实调用注入的主/备模型：主成功、主故障切备、10s 超时降级、连续 3 次熔断 60s 四类证据分文件；mock 与真实严格分列，JWT 只留摘要不落盘。
+- 门禁：`contract.py check`、`scripts/ci.sh`、后端 `go vet/test`、前端 `npm ci/build/test`、AI 测试零 skip。`test-report.md` 头部 `提交` 必须等于最终 `HEAD`（`HEAD=$(git rev-parse HEAD); grep -q "提交：$HEAD" test-report.md`），C 表必须 14 行（`grep -cE '^\| C-(0[1-9]|1[0-4])' test-report.md` = 14），逐条列 HTTP/URL/状态/关键字段/退出码/证据文件；`stack.txt.code_commit=HEAD` 且脚本生成，`run-summary.json.cases` 覆盖 C-01～C-14 并与 `run-summary.txt` 一致；附 `docker compose ps`、MySQL 8.0.x / Redis 7.x / nginx `:30030`、health `phase=P1`、迁移 applied；AI 验收在 compose `ai` 容器内跑（非 venv）。C-14 必须真实调用注入的主/备模型：主成功、主故障切备、10s 超时降级、连续 3 次熔断 60s 四类证据分文件，熔断后第 4 次不得发请求（审计 `llmCalled=false`）；mock 与真实严格分列，JWT 只留摘要不落盘。
 
 ## 10. 风险与限制
 
@@ -229,3 +237,7 @@ migrate（一次性）──> mysql；backend worker 与 backend 同进程/单�
 | 15 | 跨组织写越权回归（P0） | 六入口统一 `FOR UPDATE` + 事务内 scope/org 校验；403 零写入；N-01～N-05 负向用例门禁 |
 | 16 | MAINTAINER 经 `ASSIGN` 自派绕过 `workorder:write` | 服务层 `ASSIGN` 校验 `workorder:write`；MAINTAINER 403；N-06 负向用例 |
 | 17 | 隐患幂等查询跨组织读取 | `(source_type,source_id,org_id)` 查询；跨组织 404/409 不返回记录；N-07 |
+| 18 | 故障/隐患跳过 HANDLING 关闭，审计 from 失真 | 仅 HANDLING 可关闭；CLOSED 幂等；409 零副作用；审计写实际状态；N-09/N-10 |
+| 19 | 健康明细与分数对不上 | 合并 `health_changes`+`health_deductions`；`sourceType/kind/带符号 delta`；`Σdelta+100=score`；N-11 |
+| 20 | `/ai/advices` 跨组织 409+审计泄漏 | 先 scope 后机理/审计；跨组织 403 零审计；N-12 |
+| 21 | 模型/知识原文入仓库或 test-report 陈旧 | 存量 artifacts 替换为摘要+sha256；报告头=HEAD、C 表 14 行；git 历史重写由平台/人工决定 |
