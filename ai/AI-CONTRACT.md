@@ -291,11 +291,11 @@ PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v
 ```
 
 `pytest` 覆盖：AI-02/03 输入输出、0.75/0.60 阈值、机制 stub/mock/remote 与远程失败、
-Qwen 主/DeepSeek 备/重试/熔断/总预算、安全拦截与二次命中降级、BM25/多知识库/引用白名单、
+主/备模型（provider 标签由注入模型推导）/重试/熔断/总预算、安全拦截与二次命中降级、BM25/多知识库/引用白名单、
 无命中「不知道」、`NO_MECHANISM/FAILED` 真实状态、`webEnabled` 拒绝、密钥与用户原文不入响应/日志。
 单元测试中的模型路径使用 `httpx.MockTransport`；真实端点证据由独立 C-14 脚本在进程级
 HTTP 上执行，并与 mock 分列，不在自动化测试中依赖外网。
-2026-12 本仓库实测：`pytest -q` = 84 passed, 0 skipped；`unittest discover` = 84 tests OK。
+2026-12 本仓库实测：`pytest -q` = 85 passed, 0 skipped；`unittest discover` = 85 tests OK。
 
 ## 10. 已知限制
 
@@ -307,6 +307,6 @@ HTTP 上执行，并与 mock 分列，不在自动化测试中依赖外网。
 - 单实例内存 BM25；知识库规模大时需换持久化检索/向量库。
 - AI 服务仅回环映射；完整 JWT/RBAC/租户校验由 backend 完成，AI 侧用 `PDM_AI_API_TOKEN` 准入。
 - 真实 LLM 已在 2026-12-05 注入环境上执行（主/备/10 s 超时/熔断，见 `ai-report.md` §7）；
-  模型响应原文只保存在工作区证据目录，不写入仓库、报告或日志。
+  模型响应原文不落盘；证据只保留状态、长度、引用 ID、模型名、耗时与响应 SHA-256，不写入仓库、报告或日志。
 - 真实模型为推理模型，关闭思考后主模型单次诊断约 5–10 s，仍可能因网关排队触发 10 s 超时并
   合法降级为 `DEGRADED/LLM_TIMEOUT`；这不是 mock 结果。

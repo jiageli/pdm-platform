@@ -312,6 +312,26 @@ class LLMRoutingTest(unittest.TestCase):
         self.assertEqual(len(payloads), 2)
         self.assertNotIn("chat_template_kwargs", payloads[1])
 
+    def test_provider_names_follow_configured_models(self) -> None:
+        """P1 injects DeepSeek primary + Qwen fallback (slot order reversed)."""
+        from app.llm import LLMRouter
+
+        router = LLMRouter(
+            _settings(
+                llm_model="DeepSeek-V4.1-Flash-1017",
+                llm_base_url="https://primary.invalid/v1/chat/completions",
+                llm_backup_base_url="https://backup.invalid/v1/chat/completions",
+                llm_backup_api_key="secret-backup-key",
+                llm_backup_model="Qwen/Qwen3.8-27B",
+            ),
+            sleep=_no_sleep,
+        )
+        self.assertEqual([p.name for p in router.providers], ["deepseek", "qwen"])
+        self.assertEqual(set(router.breakers), {"deepseek", "qwen"})
+        rendered = json.dumps(router.snapshot())
+        self.assertNotIn("primary.invalid", rendered)
+        self.assertNotIn("secret-backup-key", rendered)
+
     def test_secret_not_in_repr_or_snapshot(self) -> None:
         from app.llm import LLMRouter
 

@@ -27,7 +27,7 @@ PDM Python AI 服务（FastAPI，容器内 `:8090`，compose 仅回环映射）�
 | `app/rag.py` | 文档切片、BM25 Top-5、来源 ID、可选 OpenAI 兼容 embedding |
 | `app/safety.py` | 违禁/绝对化/超范围拦截、安全提示、日志脱敏 |
 | `knowledge/` | 预置知识库 6 篇（旋转设备/电气/泵/安全/通用） |
-| `tests/` | stdlib unittest + pytest 契约测试；安装 requirements 后 84 项全部执行、0 skip |
+| `tests/` | stdlib unittest + pytest 契约测试；安装 requirements 后 85 项全部执行、0 skip |
 
 ## 运行
 
@@ -83,7 +83,7 @@ pytest -q
 PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v
 ```
 
-- 安装 `requirements.txt` 后运行完整 84 项（单元测试的模型路径使用 `httpx.MockTransport`，0 skip）。
+- 安装 `requirements.txt` 后运行完整 85 项（单元测试的模型路径使用 `httpx.MockTransport`，0 skip）。
 - 干净系统 Python 无第三方依赖时依赖 FastAPI 的测试会自动 `skip`，只用于本地语法检查；
   **P1 门禁必须在 venv 中运行并要求 0 skip**，报告不得把带 skip 的运行写成全量通过。
 - 真实 LLM 验证不放进 pytest（避免联网测试污染门禁），由独立 C-14 进程级脚本执行并分列证据。

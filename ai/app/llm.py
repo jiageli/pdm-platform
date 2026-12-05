@@ -210,9 +210,15 @@ class LLMRouter:
         self._transport = transport
         self._clock = clock or time.monotonic
         self._sleep = sleep or asyncio.sleep
+        # Provider labels describe the *configured model*, not a hard-coded
+        # vendor slot.  P1 injects DeepSeek as the primary model and Qwen as
+        # the fallback, which is the reverse of the original P0-A slot order;
+        # deriving the label from the model keeps /v1/routing, circuit keys and
+        # audit metadata truthful without exposing the endpoint or key.
+        primary_name = provider_label("qwen", settings.llm_model)
         self.providers = [
             ProviderConfig(
-                name="qwen",
+                name=primary_name,
                 base_url=settings.llm_base_url,
                 api_key=settings.llm_api_key,
                 model=settings.llm_model,
@@ -222,9 +228,12 @@ class LLMRouter:
             )
         ]
         if settings.backup_configured:
+            backup_name = provider_label("deepseek", settings.llm_backup_model)
+            if backup_name == primary_name:
+                backup_name = f"{backup_name}-backup"
             self.providers.append(
                 ProviderConfig(
-                    name="deepseek",
+                    name=backup_name,
                     base_url=settings.llm_backup_base_url,
                     api_key=settings.llm_backup_api_key,
                     model=settings.llm_backup_model,
