@@ -1,0 +1,1 @@
+{"code":"INVALID_TRANSITION","message":"故障状态 RECORDED 不能直接关闭，必须先进入 HANDLING","requestId":"6cd1134365198196d3a7d6a25fcf45eb"}

@@ -1,0 +1,15 @@
+{
+  "total": 1,
+  "page": null,
+  "size": null,
+  "items": [
+    {
+      "sourceId": "KB-ROT-001",
+      "chunkId": "KB-ROT-001#1",
+      "knowledgeBaseId": "rotating-equipment",
+      "title": "旋转设备振动与轴承劣化判断",
+      "score": 1
+    }
+  ],
+  "responseSha256": "8e21217ce0d001f6e41eba6d26f317d6a99717f6560fe2fa1d87d5d28aea319d"
+}

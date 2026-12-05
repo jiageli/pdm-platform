@@ -1,0 +1,24 @@
+{
+  "providers": [
+    {
+      "name": "qwen",
+      "configured": true,
+      "circuit": {
+        "state": "OPEN",
+        "failures": 3,
+        "openedAt": 2462909.71748741,
+        "cooldownSeconds": 60
+      }
+    },
+    {
+      "name": "deepseek",
+      "configured": true,
+      "circuit": {
+        "state": "OPEN",
+        "failures": 3,
+        "openedAt": 2462909.888324664,
+        "cooldownSeconds": 60
+      }
+    }
+  ]
+}

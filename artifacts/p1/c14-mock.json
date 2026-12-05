@@ -1,0 +1,9 @@
+{
+  "diagnosisId": "50",
+  "equipmentId": "140",
+  "mechanismMode": "STUB",
+  "mock": true,
+  "modelVersion": "rules-stub-v1",
+  "confidence": 0.82,
+  "disposition": "CONFIRMED"
+}

@@ -1,0 +1,1 @@
+elapsed=10 retry=200 endpoint=blackhole(timeout-probe,not-a-real-model)

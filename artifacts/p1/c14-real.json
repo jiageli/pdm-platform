@@ -1,0 +1,18 @@
+{
+  "status": "OK",
+  "source": "MODEL",
+  "modelVersion": "deepseek:DeepSeek-V4.1-Flash-1017",
+  "provider": "deepseek",
+  "degradedReason": null,
+  "retryable": false,
+  "latencyMs": 6192,
+  "citationMode": "GENERAL",
+  "citationCount": 0,
+  "analysisLength": 185,
+  "suggestionCount": 2,
+  "actionCount": 2,
+  "actionFieldsComplete": true,
+  "safetyNoticePresent": true,
+  "retryableFlag": false,
+  "responseSha256": "2fe652d222080709a1c3518fda4f51d32a6e863019ec19a2d775a8a6cb7fb239"
+}

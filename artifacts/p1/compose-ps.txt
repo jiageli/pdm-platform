@@ -1,0 +1,8 @@
+       Name                      Command                       State                           Ports                 
+---------------------------------------------------------------------------------------------------------------------
+p1accept_ai_1         uvicorn app.main:app --hos ...   Up (healthy)            127.0.0.1:8090->8090/tcp              
+p1accept_backend_1    /app/pdm-server                  Up (healthy)            127.0.0.1:8080->8080/tcp              
+p1accept_frontend_1   /docker-entrypoint.sh ngin ...   Up (health: starting)   0.0.0.0:30030->80/tcp,:::30030->80/tcp
+p1accept_migrate_1    /app/pdm-server -migrate         Exit 0                                                        
+p1accept_mysql_1      docker-entrypoint.sh --cha ...   Up (healthy)            3306/tcp, 33060/tcp                   
+p1accept_redis_1      docker-entrypoint.sh redis ...   Up (healthy)            6379/tcp                              

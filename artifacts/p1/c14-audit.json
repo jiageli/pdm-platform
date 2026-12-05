@@ -1,0 +1,19 @@
+{
+  "total": 81,
+  "after": {
+    "alarmId": null,
+    "analysisLength": 185,
+    "citationIds": [],
+    "degraded": false,
+    "degradedReasonCode": "",
+    "diagnosisId": "50",
+    "durationMs": 6192,
+    "faultId": null,
+    "llmCalled": true,
+    "modelVersion": "deepseek:DeepSeek-V4.1-Flash-1017",
+    "provider": "deepseek",
+    "retryable": false,
+    "source": "MODEL",
+    "status": "OK"
+  }
+}

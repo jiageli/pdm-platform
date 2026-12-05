@@ -1,0 +1,5 @@
+mock=STUB(verified)
+real_primary=OK provider=deepseek modelVersion=deepseek:DeepSeek-V4.1-Flash-1017
+real_failover=OK
+real_timeout=DEGRADED endpoint=blackhole(timeout-probe,not-a-real-model)
+real_circuit=OPEN endpoint=local-refused(not-a-real-provider)

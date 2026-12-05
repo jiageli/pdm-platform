@@ -1,0 +1,19 @@
+{
+  "messageId": null,
+  "sessionId": null,
+  "status": "OK",
+  "source": "MODEL",
+  "modelVersion": "qwen:Qwen/Qwen3.8-27B",
+  "degraded": false,
+  "degradedReason": null,
+  "citationMode": "KB",
+  "answerLength": 186,
+  "citationIds": [
+    "KB-ROT-001#1"
+  ],
+  "sourceIds": [
+    "KB-ROT-001"
+  ],
+  "documentUrl": null,
+  "responseSha256": "2cca60905bea2f1fd70fe51fafa5dd9696d8dc50588b6c9749a380e957d032dd"
+}
