@@ -212,10 +212,12 @@ class SettingsTest(unittest.TestCase):
                 "MODEL_SERVICE_URL": "http://mechanism:9000/predict",
                 "PDM_LLM_TIMEOUT_SECONDS": "10",
                 "PDM_LLM_MAX_RETRIES": "2",
+                "PDM_LLM_DISABLE_THINKING": "false",
             }
         )
         self.assertEqual(settings.llm_timeout_seconds, 10.0)
         self.assertEqual(settings.llm_max_retries, 2)
+        self.assertFalse(settings.llm_disable_thinking)
         self.assertTrue(settings.backup_configured)
         self.assertEqual(settings.mechanism_service_url, "http://mechanism:9000/predict")
 

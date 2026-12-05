@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Mapping, Sequence
@@ -53,6 +54,7 @@ class ProviderConfig:
     model: str = field(default="", repr=False)
     timeout_seconds: float = 10.0
     max_retries: int = 2
+    disable_thinking: bool = True
 
     @property
     def configured(self) -> bool:
@@ -81,6 +83,9 @@ class LLMResult:
     error_message: str = ""
     latency_ms: int = 0
     attempted_providers: list[str] = field(default_factory=list)
+    # True only when at least one HTTP request was actually sent.  A circuit
+    # that is OPEN before the call must not be reported as ``llmCalled=true``.
+    request_sent: bool = False
 
 
 class CircuitBreaker:
@@ -196,6 +201,11 @@ class LLMRouter:
         clock: Callable[[], float] | None = None,
         sleep: Callable[[float], Awaitable[None]] | None = None,
     ) -> None:
+        # httpx's INFO access log prints the full endpoint URL.  PDM policy
+        # forbids writing base URLs (or credentials) to logs, so silence the
+        # transport loggers here as well as in app.main.create_app.
+        logging.getLogger("httpx").setLevel(logging.WARNING)
+        logging.getLogger("httpcore").setLevel(logging.WARNING)
         self.settings = settings
         self._transport = transport
         self._clock = clock or time.monotonic
@@ -208,6 +218,7 @@ class LLMRouter:
                 model=settings.llm_model,
                 timeout_seconds=settings.llm_timeout_seconds,
                 max_retries=settings.llm_max_retries,
+                disable_thinking=settings.llm_disable_thinking,
             )
         ]
         if settings.backup_configured:
@@ -219,6 +230,7 @@ class LLMRouter:
                     model=settings.llm_backup_model,
                     timeout_seconds=settings.llm_timeout_seconds,
                     max_retries=settings.llm_max_retries,
+                    disable_thinking=settings.llm_disable_thinking,
                 )
             )
         self.breakers = {
@@ -243,6 +255,7 @@ class LLMRouter:
                     "configured": provider.configured,
                     "timeoutSeconds": provider.timeout_seconds,
                     "maxRetries": provider.max_retries,
+                    "thinkingDisabled": provider.disable_thinking,
                     "circuit": self.breakers[provider.name].snapshot(),
                 }
                 for provider in self.providers
@@ -266,12 +279,22 @@ class LLMRouter:
         }
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
+        if provider.disable_thinking:
+            # vLLM/Qwen-compatible switch.  The P1 injected models otherwise
+            # spend the whole 10 s budget on hidden reasoning tokens before
+            # emitting the small JSON contract.
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
         timeout = (
             provider.timeout_seconds
             if timeout_seconds is None
             else max(0.05, float(timeout_seconds))
         )
         started = self._clock()
+        headers = {
+            "Authorization": f"Bearer {provider.api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
         try:
             async with httpx.AsyncClient(
                 timeout=timeout,
@@ -279,13 +302,29 @@ class LLMRouter:
             ) as client:
                 response = await client.post(
                     provider.chat_url(),
-                    headers={
-                        "Authorization": f"Bearer {provider.api_key}",
-                        "Content-Type": "application/json",
-                        "Accept": "application/json",
-                    },
+                    headers=headers,
                     json=payload,
                 )
+                # Some OpenAI-compatible providers reject the vLLM extension
+                # with 400.  Retry once with the plain contract body so a
+                # provider switch never turns a benign extra field into an
+                # outage.  A 400 is immediate, so this stays inside the same
+                # per-call timeout budget.
+                if (
+                    response.status_code == 400
+                    and provider.disable_thinking
+                ):
+                    plain = {
+                        key: value
+                        for key, value in payload.items()
+                        if key != "chat_template_kwargs"
+                    }
+                    started = self._clock()
+                    response = await client.post(
+                        provider.chat_url(),
+                        headers=headers,
+                        json=plain,
+                    )
             latency = int((self._clock() - started) * 1000)
             if response.status_code < 200 or response.status_code >= 300:
                 code = f"HTTP_{response.status_code}"
@@ -344,6 +383,7 @@ class LLMRouter:
         attempted_providers: list[str] = []
         last_code = ""
         timed_out = False
+        request_sent = False
         for provider in configured:
             breaker = self.breakers[provider.name]
             if not breaker.allow():
@@ -364,6 +404,7 @@ class LLMRouter:
                     timed_out = True
                     break
                 per_call_timeout = min(provider.timeout_seconds, remaining)
+                request_sent = True
                 try:
                     ok, text, error_code, latency = await asyncio.wait_for(
                         self._call_once(
@@ -393,6 +434,7 @@ class LLMRouter:
                         attempts=attempt + 1,
                         latency_ms=latency,
                         attempted_providers=attempted_providers,
+                        request_sent=True,
                     )
                 final_code = error_code
                 if error_code == "TIMEOUT":
@@ -427,6 +469,7 @@ class LLMRouter:
             error_code=last_code or "AI_GENERATION_FAILED",
             error_message="LLM providers exhausted",
             attempted_providers=attempted_providers,
+            request_sent=request_sent,
         )
 
     async def generate_json(
@@ -454,6 +497,7 @@ class LLMRouter:
                 error_message="model output is not valid JSON",
                 latency_ms=result.latency_ms,
                 attempted_providers=result.attempted_providers,
+                request_sent=result.request_sent,
             )
         return LLMResult(
             ok=True,
@@ -464,6 +508,7 @@ class LLMRouter:
             attempts=result.attempts,
             latency_ms=result.latency_ms,
             attempted_providers=result.attempted_providers,
+            request_sent=result.request_sent,
         )
 
     # Alias useful for callers that prefer explicit naming.

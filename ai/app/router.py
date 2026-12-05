@@ -796,7 +796,12 @@ class AIService:
                 model_version=str(mechanism.get("modelVersion") or "rules-stub-v1"),
             )
 
-        generated, failure_reason, failure_code = await self._generate_diagnosis(
+        (
+            generated,
+            failure_reason,
+            failure_code,
+            llm_called,
+        ) = await self._generate_diagnosis(
             request, mechanism, citations, request_id
         )
         if generated is None:
@@ -808,7 +813,7 @@ class AIService:
                 status="DEGRADED",
                 degradedReasonCode=failure_code,
                 retryable=True,
-                llmCalled=True,
+                llmCalled=llm_called,
             )
             return self._rule_output(
                 request,
@@ -818,7 +823,7 @@ class AIService:
                 reason=failure_reason,
                 reason_code=failure_code,
                 retryable=True,
-                llm_called=True,
+                llm_called=llm_called,
                 model_version=str(mechanism.get("modelVersion") or "rules-stub-v1"),
                 safety_retries=(
                     2 if failure_code == CODE_SAFETY_DEGRADED else 0
@@ -891,12 +896,19 @@ class AIService:
         system = (
             "你是 PDM 设备预测性维护助手。只能依据给定的机理候选与知识库引用，"
             "不得虚构来源。输出严格 JSON 对象，字段为 analysis、suggestions、"
-            "safetyNotice。analysis 为中文数据分析，最多 300 字；suggestions 为 2-3 条，"
-            "每条含 action、object、frequency、deadline、text，全部编号建议合计最多 300 字。"
+            "safetyNotice。analysis 为中文数据分析，120-200 字；suggestions 固定 2 条，"
+            "每条含 action、object、frequency、deadline、text；每条 text 不超过 50 字，"
+            "全部编号建议合计最多 250 字。"
             "每条建议必须写清动作、对象、频次或时限。涉停送电、拆解、高空、受限空间时"
             "必须写明停电验电挂牌上锁、泄压降温、防坠或通风检测等安全提示。"
             "禁止绝对化用语（保证、绝对、100%、零风险）、禁止带电作业、短接、"
             "屏蔽保护、修改保护定值、超范围拆解；不确定时明确说明。"
+            '示例：{"analysis":"……","suggestions":[{"action":"复测振动",'
+            '"object":"1#泵轴承","frequency":"每8小时1次","deadline":"48小时内",'
+            '"text":"复测振动，对象：1#泵轴承；频次：每8小时1次；时限：48小时内。"},'
+            '{"action":"检查润滑","object":"1#泵润滑点","frequency":"每7日1次",'
+            '"deadline":"3个工作日内","text":"检查润滑，对象：1#泵润滑点；'
+            '频次：每7日1次；时限：3个工作日内。"}],"safetyNotice":"……"}'
         )
         if stricter:
             system += (
@@ -968,16 +980,19 @@ class AIService:
         tuple[str, list[SuggestionAction], str, str, str, int] | None,
         str,
         str,
+        bool,
     ]:
         safety_retries = 0
+        request_sent = False
         for attempt in range(2):
             result = await self.llm.generate_json(
                 self._diagnosis_messages(
                     request, mechanism, citations, stricter=attempt == 1
                 ),
                 temperature=0.1,
-                max_tokens=900,
+                max_tokens=600,
             )
+            request_sent = result.request_sent
             if not result.ok or result.data is None:
                 code = _failure_code(result.error_code)
                 self.guard.log(
@@ -995,6 +1010,7 @@ class AIService:
                     None,
                     _failure_reason(code, "已使用规则建议"),
                     code,
+                    result.request_sent,
                 )
             data = result.data
             analysis_raw = str(data.get("analysis") or "").strip()
@@ -1018,6 +1034,7 @@ class AIService:
                     None,
                     _failure_reason(CODE_OUTPUT_INCOMPLETE, "已使用规则建议"),
                     CODE_OUTPUT_INCOMPLETE,
+                    result.request_sent,
                 )
             # Do not truncate an over-length analysis and call it a success;
             # the safe outcome is a deterministic rule fallback.
@@ -1026,6 +1043,7 @@ class AIService:
                     None,
                     _failure_reason(CODE_OUTPUT_INCOMPLETE, "分析超过 300 字，已使用规则建议"),
                     CODE_OUTPUT_INCOMPLETE,
+                    result.request_sent,
                 )
 
             actions: list[SuggestionAction] = []
@@ -1049,6 +1067,7 @@ class AIService:
                             CODE_OUTPUT_INCOMPLETE, "建议缺少动作/对象/频次/时限，已使用规则建议"
                         ),
                         CODE_OUTPUT_INCOMPLETE,
+                        result.request_sent,
                     )
                 action, object_text, frequency, deadline, text = parsed
                 texts.append(text)
@@ -1067,6 +1086,7 @@ class AIService:
                     None,
                     _failure_reason(CODE_OUTPUT_INCOMPLETE, "无有效建议，已使用规则建议"),
                     CODE_OUTPUT_INCOMPLETE,
+                    result.request_sent,
                 )
             suggestion_text = "\n".join(
                 f"{index}. {text}" for index, text in enumerate(texts, start=1)
@@ -1076,6 +1096,7 @@ class AIService:
                     None,
                     _failure_reason(CODE_OUTPUT_INCOMPLETE, "建议超过 300 字，已使用规则建议"),
                     CODE_OUTPUT_INCOMPLETE,
+                    result.request_sent,
                 )
             analysis = analysis_raw
             if not citations:
@@ -1107,6 +1128,7 @@ class AIService:
                         CODE_CITATION_OUT_OF_SCOPE, "已使用规则建议"
                     ),
                     CODE_CITATION_OUT_OF_SCOPE,
+                    result.request_sent,
                 )
             safety = self.guard.check(combined)
             if safety.ok:
@@ -1123,6 +1145,7 @@ class AIService:
                     ),
                     "",
                     "",
+                    result.request_sent,
                 )
             safety_retries = attempt + 1
             self.guard.log(
@@ -1147,6 +1170,7 @@ class AIService:
             None,
             _failure_reason(CODE_SAFETY_DEGRADED, "已降级为规则建议"),
             CODE_SAFETY_DEGRADED,
+            request_sent,
         )
 
     # ------------------------------------------------------------------
@@ -1314,7 +1338,12 @@ class AIService:
                 webStatus=web_status,
             )
 
-        generated, failure_reason, failure_code = await self._generate_answer(
+        (
+            generated,
+            failure_reason,
+            failure_code,
+            llm_called,
+        ) = await self._generate_answer(
             request, citations, request_id
         )
         if generated is None:
@@ -1327,7 +1356,7 @@ class AIService:
                 status="DEGRADED",
                 degradedReasonCode=failure_code,
                 retryable=True,
-                llmCalled=True,
+                llmCalled=llm_called,
                 citationIds=[citation.sourceId for citation in citations],
             )
             return QAResponse(
@@ -1346,7 +1375,7 @@ class AIService:
                 degradedReason=failure_reason,
                 degradedReasonCode=failure_code,
                 retryable=True,
-                llmCalled=True,
+                llmCalled=llm_called,
                 safetyRetries=(
                     2 if failure_code == CODE_SAFETY_DEGRADED else 0
                 ),
@@ -1436,14 +1465,16 @@ class AIService:
         request: QARequest,
         citations: Sequence[Citation],
         request_id: str,
-    ) -> tuple[tuple[str, str, int] | None, str, str]:
+    ) -> tuple[tuple[str, str, int] | None, str, str, bool]:
         safety_retries = 0
+        request_sent = False
         for attempt in range(2):
             result = await self.llm.generate_json(
                 self._qa_messages(request, citations, stricter=attempt == 1),
                 temperature=0.1,
                 max_tokens=700,
             )
+            request_sent = result.request_sent
             if not result.ok or result.data is None:
                 code = _failure_code(result.error_code)
                 self.guard.log(
@@ -1461,6 +1492,7 @@ class AIService:
                     None,
                     _failure_reason(code, "已返回知识库摘录"),
                     code,
+                    result.request_sent,
                 )
             answer = str(result.data.get("answer") or "").strip()
             if not answer:
@@ -1468,6 +1500,7 @@ class AIService:
                     None,
                     _failure_reason(CODE_OUTPUT_INCOMPLETE, "模型输出为空，已返回知识库摘录"),
                     CODE_OUTPUT_INCOMPLETE,
+                    result.request_sent,
                 )
             answer = _clip(answer, QA_ANSWER_LIMIT)
             # Backend/AI citation whitelist: an answer that names a source
@@ -1502,6 +1535,7 @@ class AIService:
                         CODE_CITATION_OUT_OF_SCOPE, "已返回知识库摘录"
                     ),
                     CODE_CITATION_OUT_OF_SCOPE,
+                    result.request_sent,
                 )
             if not any(
                 citation.sourceId in answer for citation in citations
@@ -1514,6 +1548,7 @@ class AIService:
                             CODE_CITATION_OUT_OF_SCOPE, "无有效引用，已返回知识库摘录"
                         ),
                         CODE_CITATION_OUT_OF_SCOPE,
+                        result.request_sent,
                     )
                 answer = _clip(
                     answer + " 参考来源：" + first.sourceId,
@@ -1530,6 +1565,7 @@ class AIService:
                     ),
                     "",
                     "",
+                    result.request_sent,
                 )
             safety_retries = attempt + 1
             self.guard.log(
@@ -1554,6 +1590,7 @@ class AIService:
             None,
             _failure_reason(CODE_SAFETY_DEGRADED, "已返回知识库摘录"),
             CODE_SAFETY_DEGRADED,
+            request_sent,
         )
 
     # ------------------------------------------------------------------

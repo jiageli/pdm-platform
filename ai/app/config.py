@@ -95,6 +95,13 @@ class Settings:
     llm_total_budget_seconds: float = 12.0
     llm_circuit_failures: int = 3
     llm_circuit_cooldown_seconds: float = 60.0
+    # The injected P1 reasoning models spend most of a 10 s timeout on hidden
+    # chain-of-thought before emitting the small JSON contract.  PDM only
+    # needs the structured answer, so thinking is disabled per request via
+    # ``chat_template_kwargs`` (supported by the internal vLLM-compatible
+    # gateway).  Operators can turn it off for providers that reject the
+    # extra field; the client also retries once without it on HTTP 400.
+    llm_disable_thinking: bool = True
 
     # Mechanism model service; empty means the deterministic rule stub.
     # PDM_MECHANISM_MODE selects stub|mock|remote.  ``mock`` only enables the
@@ -216,6 +223,9 @@ class Settings:
             llm_circuit_cooldown_seconds=_float(
                 source, "PDM_LLM_CIRCUIT_COOLDOWN_SECONDS", 60.0, minimum=0.1
             ),
+            llm_disable_thinking=_bool(
+                source, "PDM_LLM_DISABLE_THINKING", True
+            ),
             mechanism_service_url=_first(
                 source, "PDM_MODEL_SERVICE_URL", "MODEL_SERVICE_URL"
             ),
@@ -277,6 +287,7 @@ class Settings:
                 "totalBudgetSeconds": self.llm_total_budget_seconds,
                 "circuitFailures": self.llm_circuit_failures,
                 "circuitCooldownSeconds": self.llm_circuit_cooldown_seconds,
+                "thinkingDisabled": self.llm_disable_thinking,
             },
             "mechanism": {
                 "mode": (

@@ -247,6 +247,7 @@
 | 重试 | `PDM_LLM_MAX_RETRIES`，默认 `2`（共 3 次尝试；429/5xx/网络/空响应重试，**超时不重试**） |
 | 总预算 | `PDM_LLM_TOTAL_BUDGET_SECONDS`，默认 `12`；超预算立即停止并降级 |
 | 熔断 | `PDM_LLM_CIRCUIT_FAILURES=3`，`PDM_LLM_CIRCUIT_COOLDOWN_SECONDS=60` |
+| 思考模式 | `PDM_LLM_DISABLE_THINKING`，默认 `true`；请求体带 `chat_template_kwargs.enable_thinking=false`，provider 返回 400 时自动去掉该扩展重试一次 |
 | 机理服务 | `PDM_MODEL_SERVICE_URL` 或 `MODEL_SERVICE_URL`；`PDM_MECHANISM_MODE=stub|mock|remote` |
 | 嵌入 | `PDM_EMBEDDING_BASE_URL/API_KEY/MODEL`（可选） |
 
@@ -291,8 +292,9 @@ PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v
 `pytest` 覆盖：AI-02/03 输入输出、0.75/0.60 阈值、机制 stub/mock/remote 与远程失败、
 Qwen 主/DeepSeek 备/重试/熔断/总预算、安全拦截与二次命中降级、BM25/多知识库/引用白名单、
 无命中「不知道」、`NO_MECHANISM/FAILED` 真实状态、`webEnabled` 拒绝、密钥与用户原文不入响应/日志。
-模型路径使用 `httpx.MockTransport`，未配置真实端点时**不声称**完成真实模型调用。
-2026-12 本仓库实测：`pytest -q` = 80 passed, 0 skipped；`unittest discover` = 80 tests OK。
+单元测试中的模型路径使用 `httpx.MockTransport`；真实端点证据由独立 C-14 脚本在进程级
+HTTP 上执行，并与 mock 分列，不在自动化测试中依赖外网。
+2026-12 本仓库实测：`pytest -q` = 83 passed, 0 skipped；`unittest discover` = 83 tests OK。
 
 ## 10. 已知限制
 
@@ -303,4 +305,7 @@ Qwen 主/DeepSeek 备/重试/熔断/总预算、安全拦截与二次命中降�
 - embedding 路径仅实现 OpenAI 兼容协议，未在真实服务上验收。
 - 单实例内存 BM25；知识库规模大时需换持久化检索/向量库。
 - AI 服务仅回环映射；完整 JWT/RBAC/租户校验由 backend 完成，AI 侧用 `PDM_AI_API_TOKEN` 准入。
-- 真实 LLM 端点未在本环境执行（缺 `PDM_LLM_API_KEY`）；所有模型路径证据均为 mock。
+- 真实 LLM 已在 2026-12-05 注入环境上执行（主/备/10 s 超时/熔断，见 `ai-report.md` §7）；
+  模型响应原文只保存在工作区证据目录，不写入仓库、报告或日志。
+- 真实模型为推理模型，关闭思考后主模型单次诊断约 5–10 s，仍可能因网关排队触发 10 s 超时并
+  合法降级为 `DEGRADED/LLM_TIMEOUT`；这不是 mock 结果。

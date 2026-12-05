@@ -48,6 +48,10 @@ class LLMRoutingTest(unittest.TestCase):
         self.assertEqual(provider.timeout_seconds, 10.0)
         self.assertEqual(provider.max_retries, 2)
         self.assertEqual(provider.chat_url(), "https://qwen.invalid/v1/chat/completions")
+        # httpx logs the complete endpoint at INFO; PDM forbids that.
+        import logging
+
+        self.assertGreaterEqual(logging.getLogger("httpx").level, logging.WARNING)
 
     def test_primary_success(self) -> None:
         import httpx
@@ -78,6 +82,7 @@ class LLMRoutingTest(unittest.TestCase):
             router.generate_json([{"role": "user", "content": "hello"}])
         )
         self.assertTrue(result.ok)
+        self.assertTrue(result.request_sent)
         self.assertEqual(result.provider, "qwen")
         self.assertEqual(result.attempts, 1)
         self.assertEqual(result.data["analysis"], "数据分析")
@@ -194,6 +199,7 @@ class LLMRoutingTest(unittest.TestCase):
         )
         self.assertFalse(blocked.ok)
         self.assertEqual(blocked.error_code, "CIRCUIT_OPEN")
+        self.assertFalse(blocked.request_sent)
         self.assertEqual(len(calls), before)
 
         now[0] += 61
@@ -228,6 +234,83 @@ class LLMRoutingTest(unittest.TestCase):
             {"a": 2},
         )
         self.assertIsNone(parse_json_text("not json"))
+
+    def test_thinking_disabled_by_default(self) -> None:
+        import httpx
+
+        from app.llm import LLMRouter
+
+        payloads = []
+
+        def handler(request):
+            payloads.append(json.loads(request.content))
+            return _ok('{"answer": "ok"}')
+
+        router = LLMRouter(
+            _settings(), transport=httpx.MockTransport(handler), sleep=_no_sleep
+        )
+        result = asyncio.run(
+            router.generate_json([{"role": "user", "content": "hello"}])
+        )
+        self.assertTrue(result.ok)
+        self.assertEqual(
+            payloads[0]["chat_template_kwargs"], {"enable_thinking": False}
+        )
+        self.assertTrue(
+            router.snapshot()["providers"][0]["thinkingDisabled"]
+        )
+
+    def test_thinking_can_be_reenabled(self) -> None:
+        import httpx
+
+        from app.llm import LLMRouter
+
+        payloads = []
+
+        def handler(request):
+            payloads.append(json.loads(request.content))
+            return _ok('{"answer": "ok"}')
+
+        router = LLMRouter(
+            _settings(llm_disable_thinking=False),
+            transport=httpx.MockTransport(handler),
+            sleep=_no_sleep,
+        )
+        result = asyncio.run(
+            router.generate_json([{"role": "user", "content": "hello"}])
+        )
+        self.assertTrue(result.ok)
+        self.assertNotIn("chat_template_kwargs", payloads[0])
+        self.assertFalse(
+            router.snapshot()["providers"][0]["thinkingDisabled"]
+        )
+
+    def test_provider_rejects_thinking_extension_retries_plain(self) -> None:
+        import httpx
+
+        from app.llm import LLMRouter
+
+        payloads = []
+
+        def handler(request):
+            body = json.loads(request.content)
+            payloads.append(body)
+            if "chat_template_kwargs" in body:
+                return httpx.Response(
+                    400, json={"error": "unknown field chat_template_kwargs"}
+                )
+            return _ok('{"answer": "ok"}')
+
+        router = LLMRouter(
+            _settings(), transport=httpx.MockTransport(handler), sleep=_no_sleep
+        )
+        result = asyncio.run(
+            router.generate_json([{"role": "user", "content": "hello"}])
+        )
+        self.assertTrue(result.ok)
+        self.assertTrue(result.request_sent)
+        self.assertEqual(len(payloads), 2)
+        self.assertNotIn("chat_template_kwargs", payloads[1])
 
     def test_secret_not_in_repr_or_snapshot(self) -> None:
         from app.llm import LLMRouter
