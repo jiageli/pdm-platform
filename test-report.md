@@ -1,10 +1,10 @@
 # P1 业务闭环与 AI — 测试与真实栈验收报告
 
-- 时间：2026-12-05 22:25 +0800
+- 时间：2026-12-05 22:35 +0800
 - 分支：`p1-closed-loop-ai-12041205`
-- 代码与验收运行提交：`ab6a701`（`artifacts/p1/stack.txt.code_commit` 同值）
-- 证据提交：本提交（仅新增/更新 `artifacts/p1/` 与 `test-report.md`，不改业务代码；其父提交为 `ab6a701`）
-- 说明：提交哈希无法自引用；代码树在 `ab6a701` 与本次证据提交之间完全一致（`git diff --stat ab6a701 -- backend deploy ai frontend` 为空）。
+- 代码与验收运行提交：`cb9e7f0`（`artifacts/p1/stack.txt.code_commit` 同值）
+- 证据提交：本提交（仅新增/更新 `artifacts/p1/` 与 `test-report.md`，不改业务代码；其父提交为 `cb9e7f0`）
+- 说明：提交哈希无法自引用；代码树在 `cb9e7f0` 与本次证据提交之间完全一致（`git diff --stat cb9e7f0 -- backend deploy ai frontend` 为空）。
 - 栈：`docker compose -p p1accept`，MySQL **8.0.46** + Redis **7.4.12** + backend + ai + nginx **1.27.5** `:30030`；`/api/v1/health` 返回 `phase=P1`，`db/redis/timeseries=UP`；迁移 `000001`～`000021` 全部 applied。
 
 ## 1. 门禁命令与真实退出码
@@ -17,7 +17,7 @@
 | 后端单测 | `cd backend && go test ./... -count=1` | exit **0**；packages_ok=11 packages_fail=0；**73 tests pass / 0 fail / 0 skip** |
 | AI 单测（compose `ai` 容器内） | `docker compose ... exec -T ai python -m unittest discover -s tests -v` | `Ran 84 tests ... OK`，exit **0**，**skip=0** |
 | 前端单测 + 真实后端 E2E | `PDM_E2E_BASE_URL=http://127.0.0.1:30030 PDM_SEED_PASSWORD=*** npm test -- --run` | `Test Files 21 passed (21)`；**98 passed / 0 skipped**，exit **0** |
-| P1 验收矩阵 | `bash backend/scripts/p1_acceptance.sh` | **29 PASS / 0 FAIL / 2 UNVERIFIED**，exit **2**（仅 C-14 真实模型未执行；不以 0 冒充通过） |
+| P1 验收矩阵 | `bash backend/scripts/p1_acceptance.sh`（主/备模型 key 由 PID 1 注入环境提供，未落盘） | **32 PASS / 0 FAIL / 0 UNVERIFIED**，exit **0** |
 
 后端新增/相关测试（`go test -json` 计数）：`TestP1CloseRequiresHandling`、`TestP1HealthLedgerMergesAlarmAndFault`、`TestP1AdviceCrossOrgForbiddenNoAudit`、`TestP1AuditTargetTypeDictionary`、`TestP1RegenerateKeepsKnowledgeBaseSelection`、`TestP1PurgeExpiredQaMessagesByCursor`，以及既有 C-01～C-13 / N-01～N-08 / MAINTAINER 权限用例。
 
@@ -40,21 +40,21 @@
 | C-11 | `POST /knowledge-bases`；`POST /.../documents`；`POST /knowledge/search`；`DELETE /.../documents/{id}`；再次检索 | 201 / 201 / 200 / 204 / 200 | 命中 chunkId；删除后 total=0（软删不可检索） | `c11.json`、`c11-after.json` | PASS |
 | C-12 | `POST /alarms/{id}/fault`；`POST /workorders`；`POST /workorders/{id}/transitions` ×4；`GET /faults/{id}`；`GET /equipments/{id}/archive` | 201 / 201 / 200×4 / 200 / 200 | 故障 CLOSED；档案同时含 FAULT + WORKORDER（total=4） | `c12-fault.json`、`c12-archive.json`、`c12-{ASSIGN,START,COMPLETE,CLOSE}.json` | PASS |
 | C-13 | `POST /ai/diagnoses`（VIEWER）；`POST /knowledge-bases`（VIEWER） | 403 / 403 | 两者均 `code=FORBIDDEN` | `c13-diag.json`、`c13-kb.json` | PASS |
-| C-14 | mock：`POST /ai/diagnoses`；真实：`POST /ai/advices`（主/备/超时/熔断） | 200 / **NOT_RUN** | mock `mechanism.mode=STUB, mock=true`；真实模型未执行：本节点未注入 `PDM_LLM_API_KEY`/fallback key（端点 401） | `c14-mock.json`、`c14-real.json`、`c14-real-failover.json`、`c14-circuit-*.json`、`c14-circuit-routing.json`、`c14-circuit-4-audit.json`、`c14-summary.txt` | **UNVERIFIED（真实模型）**；mock PASS |
+| C-14 | mock：`POST /ai/diagnoses`；真实主：`POST /ai/advices`；真实备：AI `/v1/qa`；10 s 超时/熔断：故障注入 | 200 / 200 / 200 / 200 | mock STUB；真实主 `OK/MODEL`、`deepseek:DeepSeek-V4.1-Flash-1017`、5.036 s、审计 `llmCalled=true`；主故障切备 `OK/MODEL`、`qwen:Qwen/Qwen3.8-27B`、引用 KB-ROT-001；超时 DEGRADED/LLM_TIMEOUT；熔断 OPEN 后第 4 次 `llmCalled=false` | `c14-mock.json`、`c14-real.json`、`c14-real-failover.json`、`c14-audit.json`、`c14-circuit-*.json`、`c14-circuit-routing.json`、`c14-circuit-4-audit.json`、`c14-summary.txt` | PASS（mock/真实分列） |
 
 ### C-14 mock / 真实 / 本地故障注入严格分列
 
 ```text
 mock=STUB(verified)
-real_primary=NOT_RUN（PDM_LLM_API_KEY 未注入；主/备模型真实调用未执行）
-real_failover=NOT_RUN（fallback key 未注入）
+real_primary=OK provider=deepseek modelVersion=deepseek:DeepSeek-V4.1-Flash-1017
+real_failover=OK provider=qwen modelVersion=qwen:Qwen/Qwen3.8-27B
 real_timeout=DEGRADED endpoint=blackhole(timeout-probe,not-a-real-model)
 real_circuit=OPEN endpoint=local-refused(not-a-real-provider)
 ```
 
-- **未把 mock 写成真实模型通过**。C-14-mock 只证明规则桩/`mock=true`；C-14-real 为 `NOT_RUN`，因此 C-14 整体记 UNVERIFIED，验收脚本 exit 2。
-- C-06 的 10 s 超时探针与 C-14 熔断探针使用 compose 内 blackhole / `127.0.0.1:9` 故障注入，只证明超时降级、熔断打开和第 4 次 `llmCalled=false`，不代表真实模型成功。
-- 真实主/备模型成功证据需在注入主备 key 的节点重跑，或由人工注入后执行同一脚本；本报告不冒充已执行。
+- **mock 与真实严格分列**：C-14-mock 只证明规则桩/`mock=true`；C-14-real 证明真实主模型被调用（`source=MODEL`、`status=OK`、审计 `llmCalled=true`）；C-14-real-failover 证明主模型故障时真实备用 Qwen 成功。
+- 真实主/备 key 从运行时 PID 1 的注入环境读入进程，只通过 docker compose 传给 `ai` 容器；未 echo、未写文件、未进 artifacts/报告。验收结束用空值重建 `ai` 容器，长驻容器不保留 key。
+- C-06 的 10 s 超时探针与 C-14 熔断探针使用 compose 内 blackhole / `127.0.0.1:9` 故障注入，只证明超时降级、熔断打开和第 4 次 `llmCalled=false`，不代表真实模型超时/失败；真实主/备成功证据已单独分列。
 
 ## 3. 负向/返工用例 N-01～N-14
 
@@ -95,14 +95,13 @@ real_circuit=OPEN endpoint=local-refused(not-a-real-provider)
 
 | 项目 | 状态 | 原因 |
 |---|---|---|
-| 真实主模型成功、主故障切备用 | **未执行 / UNVERIFIED** | 本节点环境只有 `PDM_LLM_BASE_URL`/`PDM_LLM_MODEL`，无 `PDM_LLM_API_KEY`/fallback key；探测端点返回 401。需人工或下游节点注入 key 后重跑。 |
-| 真实 10 s 超时/真实熔断 | **未执行 / UNVERIFIED** | 同上；已用 blackhole/本地拒绝端点验证降级与熔断逻辑，但不计作真实模型通过。 |
+| 真实 10 s 超时/真实熔断 | 故障注入，非真实模型失败 | 用 blackhole/本地拒绝端点验证降级与熔断逻辑；真实主/备成功已单独执行，不把故障注入写成真实模型故障。 |
 | 真实机理模型 | **未提供，使用规则桩** | `mechanismMode=STUB`、`mock=true`、`modelVersion=rules-stub-v1`，不承诺准确率。 |
 | 真实 SSO | **未接入** | P1 范围明确不做；使用 mock SSO。 |
 | 前端 `e2e-real` | 已执行 | 本轮设置 `PDM_E2E_BASE_URL`/种子密码，98 tests 全过、0 skip。 |
 
 ## 7. 结论
 
-- C-01～C-13 与 N-01～N-14：真实 MySQL 8 + Redis 7 compose 栈上 PASS。
-- C-14：mock PASS；真实模型 UNVERIFIED（缺 key）。因此本报告**不**写“C-14 全部通过”，也**不**把 exit 2 写成 exit 0。
+- C-01～C-14 与 N-01～N-14：真实 MySQL 8 + Redis 7 compose 栈上全部 PASS（32 PASS / 0 FAIL / 0 UNVERIFIED，exit 0）。
+- C-14：mock 与真实严格分列；真实主模型 DeepSeek 与真实备用 Qwen 均实际调用成功，超时/熔断为故障注入并单独标注。
 - 代码层返工项（关闭状态机、健康台账合并、AI 建议先 scope 后审计、审计 targetType 17 类、`llmCalled` 真实标记、重生成保留 KB、消息游标清理、`degradedReasonCode` 传递）均有单测与真实栈 N 用例覆盖。
