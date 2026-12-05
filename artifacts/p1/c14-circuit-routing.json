@@ -6,7 +6,7 @@
       "circuit": {
         "state": "OPEN",
         "failures": 3,
-        "openedAt": 2462909.71748741,
+        "openedAt": 2465366.529813115,
         "cooldownSeconds": 60
       }
     },
@@ -16,7 +16,7 @@
       "circuit": {
         "state": "OPEN",
         "failures": 3,
-        "openedAt": 2462909.888324664,
+        "openedAt": 2465366.701390711,
         "cooldownSeconds": 60
       }
     }

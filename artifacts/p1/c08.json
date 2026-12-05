@@ -1,6 +1,6 @@
 {
-  "messageId": "76",
-  "sessionId": "38",
+  "messageId": "88",
+  "sessionId": "44",
   "status": "DEGRADED",
   "source": "RAG",
   "modelVersion": "rules-v1",
@@ -15,5 +15,5 @@
     "KB-ROT-001"
   ],
   "documentUrl": "/api/v1/knowledge/documents/4?chunkId=KB-ROT-001#1",
-  "responseSha256": "7b644732c56695aa76aa34f5c89a028d253a487ac7da28721378e82bfcc4493a"
+  "responseSha256": "30610fee114f35f03dc06d19f42ecdbe57a887903389e22f422a76fe87a10454"
 }

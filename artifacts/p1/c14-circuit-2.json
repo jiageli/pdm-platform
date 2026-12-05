@@ -5,7 +5,7 @@
   "provider": "rules-stub-v1",
   "degradedReason": "AI 生成失败：模型未配置，已使用规则建议",
   "retryable": true,
-  "latencyMs": 347,
+  "latencyMs": 351,
   "citationMode": "GENERAL",
   "citationCount": 0,
   "analysisLength": 109,
@@ -14,5 +14,5 @@
   "actionFieldsComplete": true,
   "safetyNoticePresent": true,
   "retryableFlag": true,
-  "responseSha256": "5b177661e29bd0cb7469d981c2e1b0c22459731f33c733044221cf209c9cfbe0"
+  "responseSha256": "a5c9552d3f8519af73e33989a9f7574a202abc5c55fd300d9b992c23cd685ec0"
 }

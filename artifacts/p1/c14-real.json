@@ -5,14 +5,14 @@
   "provider": "deepseek",
   "degradedReason": null,
   "retryable": false,
-  "latencyMs": 6192,
+  "latencyMs": 5849,
   "citationMode": "GENERAL",
   "citationCount": 0,
-  "analysisLength": 185,
+  "analysisLength": 146,
   "suggestionCount": 2,
   "actionCount": 2,
   "actionFieldsComplete": true,
   "safetyNoticePresent": true,
   "retryableFlag": false,
-  "responseSha256": "2fe652d222080709a1c3518fda4f51d32a6e863019ec19a2d775a8a6cb7fb239"
+  "responseSha256": "eabbaaae85bc28ea398d8e6dabbe7504f1d586b781ae3557a83472a600b7b7f3"
 }

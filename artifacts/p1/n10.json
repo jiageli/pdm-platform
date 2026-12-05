@@ -1,1 +1,1 @@
-{"code":"INVALID_TRANSITION","message":"隐患状态 OPEN 不能直接关闭，必须先进入 HANDLING","requestId":"a733a688ab3c188c3aa54b7e2b007120"}
+{"code":"INVALID_TRANSITION","message":"隐患状态 OPEN 不能直接关闭，必须先进入 HANDLING","requestId":"099d65cf323b6dc1f0ffc82f6e8feb68"}

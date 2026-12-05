@@ -1,6 +1,6 @@
-date=2026-12-05T15:57:27Z
+date=2026-12-05T16:38:22Z
 branch=p1-closed-loop-ai-12041205
-code_commit=f33ebdf52049b54766de4f4333cb8cb89fdcfa0d
+code_commit=72e234febb06870afcc618e5c803cf340bf6d357
 edge=nginx:1.27-alpine deploy/nginx.conf :30030 -> backend:8080
 compose_project=p1accept
 backend_image=sha256:d855823287654107d59226fa535a946d90c4e687c87d1cbab99e54201cd54c80
@@ -9,14 +9,14 @@ mysql=mysql  Ver 8.0.46 for Linux on x86_64 (MySQL Community Server - GPL)
 redis=redis_version:7.4.12
 nginx=nginx version: nginx/1.27.5
 --- compose ps
-       Name                      Command                       State                           Ports                 
----------------------------------------------------------------------------------------------------------------------
-p1accept_ai_1         uvicorn app.main:app --hos ...   Up (healthy)            127.0.0.1:8090->8090/tcp              
-p1accept_backend_1    /app/pdm-server                  Up (healthy)            127.0.0.1:8080->8080/tcp              
-p1accept_frontend_1   /docker-entrypoint.sh ngin ...   Up (health: starting)   0.0.0.0:30030->80/tcp,:::30030->80/tcp
-p1accept_migrate_1    /app/pdm-server -migrate         Exit 0                                                        
-p1accept_mysql_1      docker-entrypoint.sh --cha ...   Up (healthy)            3306/tcp, 33060/tcp                   
-p1accept_redis_1      docker-entrypoint.sh redis ...   Up (healthy)            6379/tcp                              
+       Name                      Command                  State                       Ports                 
+------------------------------------------------------------------------------------------------------------
+p1accept_ai_1         uvicorn app.main:app --hos ...   Up (healthy)   127.0.0.1:8090->8090/tcp              
+p1accept_backend_1    /app/pdm-server                  Up (healthy)   127.0.0.1:8080->8080/tcp              
+p1accept_frontend_1   /docker-entrypoint.sh ngin ...   Up (healthy)   0.0.0.0:30030->80/tcp,:::30030->80/tcp
+p1accept_migrate_1    /app/pdm-server -migrate         Exit 0                                               
+p1accept_mysql_1      docker-entrypoint.sh --cha ...   Up (healthy)   3306/tcp, 33060/tcp                   
+p1accept_redis_1      docker-entrypoint.sh redis ...   Up (healthy)   6379/tcp                              
 --- health
 {
   "status": "UP",

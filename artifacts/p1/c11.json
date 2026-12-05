@@ -5,11 +5,11 @@
   "items": [
     {
       "sourceId": "KB-C11-001",
-      "chunkId": "KB-C11-001@24@1796486285256049063#1",
-      "knowledgeBaseId": "C11-KB-1796486245",
+      "chunkId": "KB-C11-001@28@1796488742071070525#1",
+      "knowledgeBaseId": "C11-KB-1796488677",
       "title": "C11",
       "score": 1
     }
   ],
-  "responseSha256": "4014d1aea11ff3b3d2dd489bc65c2753e7ff440761bb1b80859d0f84b9c68480"
+  "responseSha256": "d0a415e71144811df77c890e1b00abb8b78897395d7f661ce9218180b8ecab83"
 }

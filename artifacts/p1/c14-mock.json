@@ -1,6 +1,6 @@
 {
-  "diagnosisId": "50",
-  "equipmentId": "140",
+  "diagnosisId": "55",
+  "equipmentId": "161",
   "mechanismMode": "STUB",
   "mock": true,
   "modelVersion": "rules-stub-v1",
