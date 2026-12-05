@@ -35,7 +35,18 @@ STATUS_FILE="$EVID/case-status.txt"; : > "$STATUS_FILE"
 ok(){ echo "PASS $1"; PASS=$((PASS+1)); echo "$1 PASS" >> "$STATUS_FILE"; }
 bad(){ echo "FAIL $1: $2"; FAIL=$((FAIL+1)); echo "$1 FAIL" >> "$STATUS_FILE"; }
 unverified(){ echo "UNVERIFIED $1: $2"; UNVERIFIED=$((UNVERIFIED+1)); echo "$1 UNVERIFIED" >> "$STATUS_FILE"; }
-login(){ curl -s -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' -d "{\"username\":\"$1\",\"password\":\"$PDM_SEED_PASSWORD\"}" | jq -r .token; }
+# Login is rate limited (5/min by default). A rerun shortly after a previous
+# acceptance can legitimately receive 429; retry until the window refills
+# instead of silently sending "Bearer null" and turning 403 negatives into 401.
+login(){
+  local user=$1 i token
+  for i in $(seq 1 90); do
+    token=$(curl -s -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' -d "{\"username\":\"$user\",\"password\":\"$PDM_SEED_PASSWORD\"}" | jq -r '.token // empty')
+    if [ -n "$token" ]; then printf '%s' "$token"; return 0; fi
+    sleep 1
+  done
+  return 1
+}
 sha(){ sha256sum "$1" | cut -d' ' -f1; }
 api(){ curl -s -H "$AUTH" -H 'Content-Type: application/json' "$@"; }
 mk_eq(){ api -X POST "$BASE/api/v1/equipments" -d "{\"code\":\"$1-$SUF\",\"name\":\"$1\",\"type\":\"PUMP\",\"orgId\":\"${2:-1}\"}" | jq -r .id; }
@@ -51,7 +62,9 @@ ai_up(){ "${COMPOSE[@]}" up -d --no-deps --force-recreate ai >/dev/null 2>&1; wa
 
 for _ in $(seq 1 60); do if wait_health; then break; fi; sleep 1; done
 A=$(login admin); V=$(login viewer); M=$(login maint); O=$(login operator); B=$(login mgr-b)
-if [ -z "${A:-}" ] || [ "$A" = "null" ]; then echo "login failed"; exit 1; fi
+for pair in "admin:$A" "viewer:$V" "maint:$M" "operator:$O" "mgr-b:$B"; do
+  if [ -z "${pair#*:}" ] || [ "${pair#*:}" = "null" ]; then echo "login failed: ${pair%%:*}" >&2; exit 1; fi
+done
 AUTH="Authorization: Bearer $A"; BAUTH="Authorization: Bearer $B"; MAUTH="Authorization: Bearer $M"
 printf %s "$A" | sha256sum | cut -c1-12 > "$EVID/admin-token.digest"
 UID_ADMIN=$(curl -s "$BASE/api/v1/auth/me" -H "$AUTH" | jq -r .user.id)
