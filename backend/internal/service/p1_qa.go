@@ -261,7 +261,6 @@ func (s *Service) callQA(ctx context.Context, question string, kbCodes []string,
 					fb := s.extractiveFallback(hits, "AI 生成失败：SAFETY_CHECK_FAILED，已返回知识库摘录")
 					fb.llmCalled = res.LlmCalled
 					fb.reasonCode = "SAFETY_CHECK_FAILED"
-					fb.reasonCode = "CITATION_OUT_OF_SCOPE"
 					return fb
 				}
 				status := model.AiStatusOK

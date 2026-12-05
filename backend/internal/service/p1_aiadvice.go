@@ -598,18 +598,22 @@ func (s *Service) GenerateAdvice(ctx context.Context, p *auth.Principal, in mode
 					}
 					result = adviceResult{status: model.AiStatusDegraded, source: model.AiSourceRules, modelVersion: res.ModelVersion,
 						analysis: res.Analysis, suggestions: sugs, actions: actions, safetyNotice: res.SafetyNotice,
-						citationMode: mode, citations: cites, degraded: true, reason: reason, retryable: true}
+						citationMode: mode, citations: cites, degraded: true, reason: reason,
+						reasonCode: res.DegradedReasonCode, retryable: true, llmCalled: res.LlmCalled}
 					if result.safetyNotice == "" {
 						result.safetyNotice = ai.SafetyNotice(result.analysis)
 					}
 				} else {
 					result = adviceResult{status: model.AiStatusOK, source: model.AiSourceModel, modelVersion: res.ModelVersion,
 						analysis: clampText(res.Analysis, 300), suggestions: sugs, actions: actions,
-						safetyNotice: res.SafetyNotice, citationMode: model.CitationModeKB, citations: cites}
+						safetyNotice: res.SafetyNotice, citationMode: model.CitationModeKB, citations: cites,
+						reasonCode: res.DegradedReasonCode, llmCalled: res.LlmCalled}
 					if badCitation != "" {
 						result = localAdvice(actx, hits, "AI 生成失败：CITATION_OUT_OF_SCOPE（"+badCitation+"），已返回规则建议", model.AiStatusDegraded)
+						result.llmCalled, result.reasonCode = res.LlmCalled, "CITATION_OUT_OF_SCOPE"
 					} else if !validateAdviceResult(result) {
 						result = localAdvice(actx, hits, "AI 生成失败：OUTPUT_INCOMPLETE，已返回规则建议", model.AiStatusDegraded)
+						result.llmCalled, result.reasonCode = res.LlmCalled, "OUTPUT_INCOMPLETE"
 					} else if len(cites) == 0 {
 						result.citations = citationsFromHits(hits)
 						result.citationMode = model.CitationModeKB
