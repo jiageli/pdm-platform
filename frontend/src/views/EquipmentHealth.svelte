@@ -13,7 +13,7 @@
   import { can } from '../stores/auth'
   import { formatDateTime } from '../utils/format'
   import { healthStatusLabels } from '../utils/format'
-  import { faultStatusLabels, severityClass, severityLabels } from '../utils/p1'
+  import { faultStatusLabels, severityClass, severityDisplayLabel } from '../utils/p1'
 
   let { id }: { id: string } = $props()
 
@@ -250,7 +250,7 @@
                   <strong>{fault.faultName || fault.faultCode}</strong>
                   <div class="cell-muted">{fault.faultNo} · {faultStatusLabels[fault.status]}</div>
                 </span>
-                <span class="badge {severityClass(fault.severity)}">{severityLabels[fault.severity || 'INFO']}</span>
+                <span class="badge {severityClass(fault.severity)}">{severityDisplayLabel(fault.severity)}</span>
               </div>
             {/each}
           {/if}

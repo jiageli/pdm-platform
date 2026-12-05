@@ -65,11 +65,33 @@ export const workOrderPriorityLabels: Record<WorkOrderPriority, string> = {
   LOW: '低'
 }
 
-export const severityLabels: Record<Severity, string> = {
+// openapi 的 Severity 枚举为 CRITICAL/MAJOR/MINOR/INFO；当前后端实现仍返回
+// CRITICAL/HIGH/MEDIUM/LOW。UI 展示层同时识别两套值，请求层见 api/p1.ts 的兼容映射。
+export const severityLabels: Record<string, string> = {
   CRITICAL: '特别严重',
   MAJOR: '严重',
   MINOR: '一般',
-  INFO: '提示'
+  INFO: '提示',
+  HIGH: '严重',
+  MEDIUM: '一般',
+  LOW: '提示'
+}
+
+/** openapi → 当前后端实际枚举；后端对齐 openapi 后调用方会回退原值。 */
+const severityToWire: Record<string, string> = {
+  MAJOR: 'HIGH',
+  MINOR: 'MEDIUM',
+  INFO: 'LOW'
+}
+
+export function severityWireValue(severity?: string | null): string | undefined {
+  if (!severity) return undefined
+  return severityToWire[severity] || severity
+}
+
+export function severityDisplayLabel(severity?: string | null): string {
+  if (!severity) return severityLabels.INFO
+  return severityLabels[severity] || severity
 }
 
 export const faultSourceLabels: Record<FaultSource, string> = {
@@ -103,10 +125,10 @@ export const archiveEventLabels: Record<ArchiveEventType, string> = {
   ADVICE: 'AI 建议'
 }
 
-export function severityClass(severity?: Severity | null): string {
+export function severityClass(severity?: string | null): string {
   if (severity === 'CRITICAL') return 'badge-purple'
-  if (severity === 'MAJOR') return 'badge-red'
-  if (severity === 'MINOR') return 'badge-amber'
+  if (severity === 'MAJOR' || severity === 'HIGH') return 'badge-red'
+  if (severity === 'MINOR' || severity === 'MEDIUM') return 'badge-amber'
   return 'badge-gray'
 }
 

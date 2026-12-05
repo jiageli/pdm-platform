@@ -14,7 +14,7 @@
   import { can } from '../stores/auth'
   import { notify } from '../stores/notifications'
   import { formatDateTime } from '../utils/format'
-  import { hazardStatusClass, hazardStatusLabels, severityClass, severityLabels } from '../utils/p1'
+  import { hazardStatusClass, hazardStatusLabels, severityClass, severityDisplayLabel, severityLabels } from '../utils/p1'
 
   let { id = '' }: { id?: string } = $props()
 
@@ -273,7 +273,7 @@
               <td>{hazard.sourceType || '—'}</td>
               <td>
                 <div class="cell-actions" style="gap:4px">
-                  <span class="badge {severityClass(hazard.severity)}">{severityLabels[hazard.severity || 'INFO']}</span>
+                  <span class="badge {severityClass(hazard.severity)}">{severityDisplayLabel(hazard.severity)}</span>
                   <span class="badge {hazardStatusClass(hazard.status)}">{hazardStatusLabels[hazard.status]}</span>
                 </div>
               </td>
@@ -353,7 +353,7 @@
       <div class="kv"><div class="kv-label">状态</div><div class="kv-value"><span class="badge {hazardStatusClass(selected.status)}">{hazardStatusLabels[selected.status]}</span></div></div>
       <div class="kv"><div class="kv-label">来源</div><div class="kv-value">{selected.sourceType} · {selected.sourceId || '—'}</div></div>
       <div class="kv"><div class="kv-label">设备</div><div class="kv-value">#{selected.equipmentId}</div></div>
-      <div class="kv"><div class="kv-label">等级</div><div class="kv-value">{severityLabels[selected.severity || 'INFO']}</div></div>
+      <div class="kv"><div class="kv-label">等级</div><div class="kv-value">{severityDisplayLabel(selected.severity)}</div></div>
       <div class="kv"><div class="kv-label">发现时间</div><div class="kv-value">{formatDateTime(selected.discoveredAt)}</div></div>
       <div class="kv"><div class="kv-label">整改期限</div><div class="kv-value">{formatDateTime(selected.dueAt)}</div></div>
       <div class="kv"><div class="kv-label">关闭时间</div><div class="kv-value">{formatDateTime(selected.closedAt)}</div></div>

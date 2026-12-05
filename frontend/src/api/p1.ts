@@ -1,4 +1,5 @@
-import { api } from './client'
+import { api, isApiError } from './client'
+import { severityWireValue } from '../utils/p1'
 import type {
   Advice,
   AdviceGenerateRequest,
@@ -54,6 +55,30 @@ function cleanParams<T extends object>(query: T): Record<string, unknown> {
 // ---------------------------------------------------------------------------
 // 故障 / 隐患 / 工单
 // ---------------------------------------------------------------------------
+
+/**
+ * 契约差异兼容：openapi 的 Severity 为 CRITICAL/MAJOR/MINOR/INFO，当前后端
+ * 运行时仍校验 CRITICAL/HIGH/MEDIUM/LOW。先按后端实际值提交；若后端已对齐
+ * openapi 并返回 severity 字段 400，则用原值重试一次（校验失败无副作用）。
+ * 根因修复（后端或 openapi 任一侧对齐）后，此兼容层可删除。
+ */
+function isSeverityEnumError(error: unknown): boolean {
+  return isApiError(error) && error.status === 400 && (error.field === 'severity' || /severity/i.test(error.message))
+}
+
+async function withSeverityCompat<T>(payload: object, send: (body: object) => Promise<T>): Promise<T> {
+  const record = payload as Record<string, unknown>
+  const severity = typeof record.severity === 'string' ? record.severity : undefined
+  const wire = severityWireValue(severity)
+  if (!wire || wire === severity) return send(payload)
+  try {
+    return await send({ ...record, severity: wire })
+  } catch (error) {
+    if (isSeverityEnumError(error)) return send(payload)
+    throw error
+  }
+}
+
 export async function listFaults(query: FaultListQuery = {}): Promise<Page<FaultEvent>> {
   const { data } = await api.get<Page<FaultEvent>>('/api/v1/faults', { params: cleanParams(query) })
   return data
@@ -65,13 +90,17 @@ export async function getFault(id: string): Promise<FaultEvent> {
 }
 
 export async function createFault(payload: FaultCreateRequest): Promise<FaultEvent> {
-  const { data } = await api.post<FaultEvent>('/api/v1/faults', payload)
-  return data
+  return withSeverityCompat(payload, async (body) => {
+    const { data } = await api.post<FaultEvent>('/api/v1/faults', body)
+    return data
+  })
 }
 
 export async function updateFault(id: string, payload: FaultUpdateRequest): Promise<FaultEvent> {
-  const { data } = await api.put<FaultEvent>(`/api/v1/faults/${id}`, payload)
-  return data
+  return withSeverityCompat(payload, async (body) => {
+    const { data } = await api.put<FaultEvent>(`/api/v1/faults/${id}`, body)
+    return data
+  })
 }
 
 export async function closeFault(id: string, payload: FaultCloseRequest): Promise<FaultEvent> {
@@ -95,13 +124,17 @@ export async function getHazard(id: string): Promise<Hazard> {
 }
 
 export async function createHazard(payload: HazardCreateRequest): Promise<Hazard> {
-  const { data } = await api.post<Hazard>('/api/v1/hazards', payload)
-  return data
+  return withSeverityCompat(payload, async (body) => {
+    const { data } = await api.post<Hazard>('/api/v1/hazards', body)
+    return data
+  })
 }
 
 export async function updateHazard(id: string, payload: HazardUpdateRequest): Promise<Hazard> {
-  const { data } = await api.put<Hazard>(`/api/v1/hazards/${id}`, payload)
-  return data
+  return withSeverityCompat(payload, async (body) => {
+    const { data } = await api.put<Hazard>(`/api/v1/hazards/${id}`, body)
+    return data
+  })
 }
 
 export async function closeHazard(id: string, payload: HazardCloseRequest): Promise<Hazard> {

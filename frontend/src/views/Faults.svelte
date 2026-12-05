@@ -43,6 +43,7 @@
     faultStatusClass,
     faultStatusLabels,
     severityClass,
+    severityDisplayLabel,
     severityLabels
   } from '../utils/p1'
 
@@ -431,7 +432,7 @@
               </td>
               <td>
                 <div class="cell-actions" style="gap:4px">
-                  <span class="badge {severityClass(fault.severity)}">{severityLabels[fault.severity || 'INFO']}</span>
+                  <span class="badge {severityClass(fault.severity)}">{severityDisplayLabel(fault.severity)}</span>
                   <span class="badge {faultStatusClass(fault.status)}">{faultStatusLabels[fault.status]}</span>
                 </div>
               </td>
@@ -518,7 +519,7 @@
       <div class="kv"><div class="kv-label">设备</div><div class="kv-value">#{selected.equipmentId}</div></div>
       <div class="kv"><div class="kv-label">故障编码 / 名称</div><div class="kv-value">{selected.faultCode} / {selected.faultName || '—'}</div></div>
       <div class="kv"><div class="kv-label">置信度</div><div class="kv-value">{selected.confidence !== undefined ? Number(selected.confidence).toFixed(2) : '—'}（{confidenceLabelLabels[selected.confidenceLabel]}）</div></div>
-      <div class="kv"><div class="kv-label">等级</div><div class="kv-value">{severityLabels[selected.severity || 'INFO']}</div></div>
+      <div class="kv"><div class="kv-label">等级</div><div class="kv-value">{severityDisplayLabel(selected.severity)}</div></div>
       <div class="kv"><div class="kv-label">机理模式</div><div class="kv-value">{selected.mechanismMode || '—'} {selected.modelVersion ? `· ${selected.modelVersion}` : ''}</div></div>
       <div class="kv"><div class="kv-label">版本</div><div class="kv-value">{selected.version ?? '—'}</div></div>
       <div class="kv"><div class="kv-label">发生时间</div><div class="kv-value">{formatDateTime(selected.occurredAt)}</div></div>
@@ -624,7 +625,7 @@
                       <td class="cell-strong">{candidate.faultCode}<div class="cell-muted">{candidate.name || ''}</div></td>
                       <td>{Number(candidate.probability).toFixed(2)}</td>
                       <td><span class="badge {confidenceClass(candidate.confidenceLabel)}">{confidenceLabelLabels[candidate.confidenceLabel]}</span></td>
-                      <td>{severityLabels[candidate.severity || 'INFO']}</td>
+                      <td>{severityDisplayLabel(candidate.severity)}</td>
                       <td class="cell-muted">{candidate.evidence?.join('；') || '—'}</td>
                     </tr>
                   {/each}
