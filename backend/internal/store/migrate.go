@@ -73,6 +73,12 @@ func (s *Store) migrateSQLite() error {
 		&model.TelemetryRollup1m{}, &model.Alarm{}, &model.AlarmChange{}, &model.HealthScore{},
 		&model.HealthDeduction{}, &model.HealthRule{}, &model.QualityEvent{},
 		&model.CollectorHeartbeat{}, &model.DeviceCredential{},
+		// P1 business closure and AI persistence (MySQL authoritative DDL is
+		// migrations/000014..000019; SQLite is the local/test fallback).
+		&model.FaultEvent{}, &model.Hazard{}, &model.WorkOrder{}, &model.WorkOrderEvent{},
+		&model.HealthChange{}, &model.EquipmentEvent{}, &model.AIDiagnosis{},
+		&model.AIAdvice{}, &model.AIAdviceTask{}, &model.QaSession{}, &model.QaMessage{},
+		&model.KnowledgeBase{}, &model.KnowledgeDocument{}, &model.KnowledgeChunk{},
 	)
 	if err != nil {
 		return fmt.Errorf("sqlite auto migrate: %w", err)
@@ -95,6 +101,20 @@ func (s *Store) migrateSQLite() error {
 		// gets the equivalent UPDATE in migrations/000009_sensor_org.sql.
 		`UPDATE sensors SET org_id = (SELECT org_id FROM equipments WHERE equipments.id = sensors.equipment_id)
 		 WHERE org_id IS NULL AND equipment_id IS NOT NULL`,
+		// P1 active-uniqueness. MySQL uses generated columns/unique keys from
+		// migrations/000014..000019; SQLite uses partial unique indexes.
+		`CREATE UNIQUE INDEX IF NOT EXISTS uk_fault_source ON fault_events(source, source_id)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS uk_fault_alarm ON fault_events(alarm_id, source) WHERE alarm_id IS NOT NULL`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS uk_hazard_source ON hazards(source_type, source_id)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS uk_kb_active_source ON knowledge_documents(kb_id, source_id) WHERE deleted_at IS NULL`,
+		`CREATE INDEX IF NOT EXISTS idx_fault_eq_occurred ON fault_events(equipment_id, occurred_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_hazard_org_status ON hazards(org_id, status, discovered_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_workorder_org_status ON workorders(org_id, status, due_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_advice_alarm ON ai_advices(alarm_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_qa_message_session ON qa_messages(session_id, created_at, id)`,
+		`CREATE INDEX IF NOT EXISTS idx_chunk_doc ON knowledge_chunks(kb_id, doc_id, deleted_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_health_change_eq ON health_changes(equipment_id, created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_event_eq_occurred ON equipment_events(equipment_id, occurred_at, seq)`,
 	}
 	for _, stmt := range stmts {
 		if err := db.Exec(stmt).Error; err != nil {

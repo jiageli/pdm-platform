@@ -52,6 +52,17 @@ type Config struct {
 	TelemetryRateLimit   int
 	DeviceTokenTTLDays   int
 	JobsEnabled          bool
+
+	// P1 AI orchestration. The backend never receives an LLM credential:
+	// it only holds the internal AI-service bearer token. Model endpoint/key
+	// stay in the ai container and are never logged.
+	AIBaseURL        string
+	AIAPIToken       string
+	AITimeout        time.Duration
+	MechanismMode    string
+	ModelServiceURL  string
+	MechanismTimeout time.Duration
+	P1WorkerEnabled  bool
 }
 
 func Load() (*Config, error) {
@@ -89,6 +100,14 @@ func Load() (*Config, error) {
 		TelemetryRateLimit:   envInt("PDM_TELEMETRY_RATE_LIMIT", 200),
 		DeviceTokenTTLDays:   envInt("PDM_DEVICE_TOKEN_TTL_DAYS", 90),
 		JobsEnabled:          envBool("PDM_JOBS_ENABLED", true),
+
+		AIBaseURL:        env("PDM_AI_BASE_URL", ""),
+		AIAPIToken:       os.Getenv("PDM_AI_API_TOKEN"),
+		AITimeout:        envDuration("PDM_AI_TIMEOUT_SECONDS", 12*time.Second),
+		MechanismMode:    strings.ToLower(env("PDM_MECHANISM_MODE", "stub")),
+		ModelServiceURL:  os.Getenv("PDM_MODEL_SERVICE_URL"),
+		MechanismTimeout: envDuration("PDM_MODEL_TIMEOUT_SECONDS", 10*time.Second),
+		P1WorkerEnabled:  envBool("PDM_P1_WORKER_ENABLED", true),
 	}
 	if c.DBDriver == "" {
 		c.DBDriver = "sqlite"
@@ -216,6 +235,19 @@ func Load() (*Config, error) {
 	if c.DeviceTokenTTLDays < 1 || c.DeviceTokenTTLDays > 365 {
 		return nil, fmt.Errorf("PDM_DEVICE_TOKEN_TTL_DAYS must be between 1 and 365")
 	}
+	switch c.MechanismMode {
+	case "stub", "mock", "remote":
+	default:
+		return nil, fmt.Errorf("PDM_MECHANISM_MODE must be stub, mock or remote")
+	}
+	if c.AITimeout <= 0 || c.AITimeout > 30*time.Second {
+		return nil, fmt.Errorf("PDM_AI_TIMEOUT_SECONDS must be between 1s and 30s")
+	}
+	if c.MechanismTimeout <= 0 || c.MechanismTimeout > 30*time.Second {
+		return nil, fmt.Errorf("PDM_MODEL_TIMEOUT_SECONDS must be between 1s and 30s")
+	}
+	// An AI base URL without a token simply leaves the client disabled; this
+	// keeps a default compose value harmless when the P1 AI surface is off.
 	return c, nil
 }
 

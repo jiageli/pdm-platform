@@ -7,6 +7,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/jiageli/pdm-platform/backend/internal/auth"
+	"github.com/jiageli/pdm-platform/backend/internal/knowledge"
 	"github.com/jiageli/pdm-platform/backend/internal/model"
 )
 
@@ -62,6 +63,9 @@ func (s *Store) Seed(ctx context.Context, password string) error {
 		if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&role).Error; err != nil {
 			return fmt.Errorf("seed role %s: %w", role.Code, err)
 		}
+	}
+	if err := knowledge.Seed(ctx, db, s.log); err != nil {
+		return err
 	}
 	if password == "" {
 		s.log.Warn("PDM_SEED_PASSWORD is empty: development accounts were not seeded")

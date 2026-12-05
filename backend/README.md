@@ -18,8 +18,14 @@ Go 1.23 + Kratos v2 + GORM backend for PDM P0-A/P0-B.
 - `internal/collector`: HTTP-only `Collect/Flush/Heartbeat` adapter contract; no DB/Redis imports.
 - `internal/jobs`: 1 s/10 s/02:00/02:30/monthly scheduler.
 - `internal/observability`: slog JSON logger and Prometheus `/metrics` (HTTP + telemetry/alarm/quality/TS metrics).
-- `internal/ai`: adapter placeholders only (P0-A/P0-B do not call an LLM).
-- `migrations`: append-only MySQL 8 SQL migrations (`000010`–`000013` are P0-B).
+- `internal/ai`: P1 mechanism adapter (`MODEL/STUB/STUB_FALLBACK`), safety guard,
+  citation whitelist and the internal AI-service HTTP client. LLM endpoints/keys
+  stay in the `ai` container and are never read by the backend.
+- `internal/knowledge`: embedded P1 seed (6 curated documents), 320/64 chunking.
+- `internal/service/p1_*.go`: fault/hazard/workorder state machines, health
+  ledger/archive, diagnosis/advice outbox, QA sessions and knowledge retrieval.
+- `migrations`: append-only MySQL 8 SQL migrations (`000010`–`000013` are P0-B,
+  `000014`–`000019` are P1). P1 never edits a historical migration.
 
 ## Local run (SQLite fallback, no Docker needed)
 
@@ -35,6 +41,18 @@ go run ./cmd/server
 The empty `PDM_REDIS_ADDR` selects the in-memory cache; production compose always
 supplies Redis 7. `go run` uses the repository root `.git`, so on runners with a
 broken Git configuration add `GOFLAGS=-buildvcs=false`.
+
+## P1 endpoints (all require JWT)
+
+- health/archive: `/equipments/{id}/health`, `/health-history`, `/health-report`, `/archive`
+- closure: `/faults`, `/hazards`, `/workorders` (+ transitions/close), `/alarms/{id}/fault`
+- AI: `/ai/diagnoses`, `/ai/advices`, `/ai/qa` and QA session/message/feedback/regenerate
+- knowledge: `/knowledge-bases` (+ documents), `/knowledge/search`, `/knowledge/documents/{id}`
+
+Permissions: `health:read`, `archive:read`, `fault:read/write`, `hazard:read/write`,
+`workorder:read/write/handle`, `ai:diagnose`, `ai:ask`, `knowledge:read/write`.
+MAINTAINER has **no** `workorder:write`; only `workorder:handle` for its own
+assigned orders. VIEWER has no `ai:diagnose`/`knowledge:write`.
 
 ## Tests
 

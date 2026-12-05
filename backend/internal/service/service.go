@@ -14,6 +14,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/jiageli/pdm-platform/backend/internal/ai"
 	"github.com/jiageli/pdm-platform/backend/internal/auth"
 	"github.com/jiageli/pdm-platform/backend/internal/config"
 	"github.com/jiageli/pdm-platform/backend/internal/model"
@@ -24,13 +25,15 @@ import (
 )
 
 type Service struct {
-	Store   *store.Store
-	Cfg     *config.Config
-	Auth    *auth.Manager
-	Log     *slog.Logger
-	TS      timeseries.TimeSeriesStore
-	Ingest  *telemetry.Ingestor
-	Metrics *observability.Metrics
+	Store     *store.Store
+	Cfg       *config.Config
+	Auth      *auth.Manager
+	Log       *slog.Logger
+	TS        timeseries.TimeSeriesStore
+	Ingest    *telemetry.Ingestor
+	Metrics   *observability.Metrics
+	AI        *ai.Client
+	Mechanism ai.MechanismAdapter
 }
 
 func New(st *store.Store, cfg *config.Config, am *auth.Manager, log *slog.Logger) *Service {
@@ -38,6 +41,11 @@ func New(st *store.Store, cfg *config.Config, am *auth.Manager, log *slog.Logger
 	return &Service{
 		Store: st, Cfg: cfg, Auth: am, Log: log, TS: ts,
 		Ingest: telemetry.New(st.DB, ts, cfg, log),
+		AI:     ai.NewClient(cfg.AIBaseURL, cfg.AIAPIToken, cfg.AITimeout),
+		Mechanism: ai.MechanismAdapter{
+			Mode: cfg.MechanismMode, RemoteURL: cfg.ModelServiceURL,
+			Timeout: cfg.MechanismTimeout,
+		},
 	}
 }
 

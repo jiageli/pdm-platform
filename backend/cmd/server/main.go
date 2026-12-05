@@ -21,7 +21,7 @@ import (
 	"github.com/jiageli/pdm-platform/backend/internal/store"
 )
 
-const version = "0.2.0-p0b"
+const version = "0.2.0-p1"
 
 func main() {
 	migrateOnly := flag.Bool("migrate", false, "apply migrations and seed data, then exit")
@@ -34,7 +34,7 @@ func main() {
 	}
 	log := observability.NewLogger(cfg.LogLevel)
 	klog.SetLogger(observability.NewKratosLogger(log))
-	log.Info("pdm-backend starting", "version", version, "phase", "P0-B", "env", cfg.Env, "addr", cfg.Addr, "dbDriver", cfg.DBDriver, "redisMode", cfg.RedisMode)
+	log.Info("pdm-backend starting", "version", version, "phase", "P1", "env", cfg.Env, "addr", cfg.Addr, "dbDriver", cfg.DBDriver, "redisMode", cfg.RedisMode)
 
 	st, err := store.Open(cfg, log)
 	if err != nil {
@@ -63,6 +63,7 @@ func main() {
 	svc := service.New(st, cfg, am, log)
 
 	go purgeLoop(ctx, svc, log)
+	go svc.StartP1Workers(ctx)
 	if cfg.JobsEnabled {
 		jobs.New(svc.Ingest, cfg, log).Start(ctx)
 	}
@@ -119,6 +120,11 @@ func purgeLoop(ctx context.Context, svc *service.Service, log interface{ Info(st
 				log.Info("equipment purge failed", "error", err.Error())
 			} else if n > 0 {
 				log.Info("equipment purge completed", "purged", n)
+			}
+			if qn, qerr := svc.PurgeExpiredQaMessages(ctx, time.Now().UTC()); qerr != nil {
+				log.Info("qa purge failed", "error", qerr.Error())
+			} else if qn > 0 {
+				log.Info("qa purge completed", "purged", qn)
 			}
 		}
 	}
