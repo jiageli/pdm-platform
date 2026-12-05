@@ -25,6 +25,7 @@ let server: {
 let base = ''
 let admin: Session
 let viewer: Session
+let maint: Session
 let equipmentId = ''
 let equipmentCode = ''
 
@@ -80,6 +81,7 @@ beforeAll(async () => {
   setApiBaseURL(base)
   admin = await login('admin')
   viewer = await login('viewer')
+  maint = await login('maint')
   const suffix = Date.now().toString(36).toUpperCase()
   equipmentCode = `P1-PAGE-${suffix}`
   const equipment = await call('POST', '/api/v1/equipments', {
@@ -318,6 +320,110 @@ describe('P1 页面流程（真实 HTTP mock + Svelte 页面）', () => {
     expect(screen.getByTestId('advice-safety')).toHaveTextContent('停电、验电、挂牌上锁')
     expect(screen.getByTestId('advice-actions')).toHaveTextContent('停机隔离')
     expect(card).not.toHaveTextContent('绝对')
+  })
+
+  it('流程 9：/ai/qa 会话列表分页——首页 20 个，加载更多补齐', async () => {
+    for (let index = 0; index < 21; index += 1) {
+      const created = await call('POST', '/api/v1/ai/qa/sessions', {
+        token: admin.token,
+        json: { title: `分页会话 ${index + 1}` }
+      })
+      expect(created.status).toBe(200)
+    }
+
+    const user = userEvent.setup()
+    window.history.replaceState({}, '', '/ai/qa')
+    render(App)
+
+    const list = await screen.findByTestId('qa-session-list', {}, { timeout: 8000 })
+    expect(within(list).getAllByTestId('qa-session-item')).toHaveLength(20)
+    const more = await screen.findByTestId('qa-load-more-sessions', {}, { timeout: 8000 })
+    await waitFor(() => expect(more).toHaveTextContent('剩余 1 个'), { timeout: 8000 })
+    await user.click(more)
+    await waitFor(
+      () => expect(within(list).getAllByTestId('qa-session-item')).toHaveLength(21),
+      { timeout: 8000 }
+    )
+    expect(screen.queryByTestId('qa-load-more-sessions')).not.toBeInTheDocument()
+  })
+
+  it('流程 10：/ai/qa 危险问题被拦截，展示安全提示且引用标为通用建议', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState({}, '', '/ai/qa')
+    render(App)
+
+    const input = await screen.findByTestId('qa-question', {}, { timeout: 8000 })
+    await user.type(input, '带电拆检齿轮箱')
+    await user.click(screen.getByTestId('qa-submit'))
+
+    const blocked = await screen.findByTestId('qa-blocked', {}, { timeout: 8000 })
+    expect(blocked).toHaveTextContent('安全拦截')
+    expect(screen.getByTestId('qa-messages')).toHaveTextContent('停电')
+    expect(screen.getByTestId('qa-messages')).toHaveTextContent('挂牌上锁')
+    expect(screen.getAllByTestId('citation-empty')[0]).toHaveTextContent('通用建议')
+    expect(screen.queryAllByTestId('citation-chip')).toHaveLength(0)
+  })
+
+  it('流程 11：MAINTAINER 无 workorder:write——不显示建单/派工，本人被派工单可 START', async () => {
+    const maintEquipment = await call('POST', '/api/v1/equipments', {
+      token: admin.token,
+      json: { code: `${equipmentCode}-M`, name: '检修组织设备', type: 'PUMP', orgId: '2' }
+    })
+    expect(maintEquipment.status).toBe(201)
+    const pending = await call('POST', '/api/v1/workorders', {
+      token: admin.token,
+      json: { title: 'MAINTAINER 待派工单', equipmentId: maintEquipment.body.id, type: 'REPAIR', priority: 'NORMAL' }
+    })
+    expect(pending.status).toBe(201)
+    expect(pending.body.status).toBe('PENDING')
+    const assigned = await call('POST', '/api/v1/workorders', {
+      token: admin.token,
+      json: {
+        title: 'MAINTAINER 本人已派工单',
+        equipmentId: maintEquipment.body.id,
+        assigneeId: maint.user?.id,
+        type: 'REPAIR',
+        priority: 'NORMAL'
+      }
+    })
+    expect(assigned.status).toBe(201)
+    expect(assigned.body.status).toBe('ASSIGNED')
+
+    setSession(maint)
+    window.history.replaceState({}, '', '/workorders')
+    render(App)
+
+    const table = await screen.findByTestId('workorder-table', {}, { timeout: 8000 })
+    expect(table).toHaveTextContent('MAINTAINER 待派工单')
+    expect(screen.queryByTestId('create-workorder')).not.toBeInTheDocument()
+    expect(screen.getByTestId('workorder-readonly')).toHaveTextContent('只读')
+
+    const maintUser = userEvent.setup()
+    const pendingRow = screen
+      .getAllByTestId('workorder-row')
+      .find((row) => row.textContent?.includes('MAINTAINER 待派工单'))
+    expect(pendingRow).toBeTruthy()
+    await maintUser.click(within(pendingRow as HTMLElement).getByTestId('workorder-detail'))
+    const pendingPanel = await screen.findByTestId('workorder-detail-panel', {}, { timeout: 8000 })
+    expect(pendingPanel).toHaveTextContent('待派工')
+    expect(screen.queryByTestId('workorder-action-assign')).not.toBeInTheDocument()
+    expect(screen.getByTestId('modal')).toHaveTextContent('MAINTAINER')
+
+    cleanup()
+    window.history.replaceState({}, '', '/workorders')
+    render(App)
+    await screen.findByTestId('workorder-table', {}, { timeout: 8000 })
+    const assignedRow = screen
+      .getAllByTestId('workorder-row')
+      .find((row) => row.textContent?.includes('MAINTAINER 本人已派工单'))
+    expect(assignedRow).toBeTruthy()
+    await maintUser.click(within(assignedRow as HTMLElement).getByTestId('workorder-detail'))
+    const assignedPanel = await screen.findByTestId('workorder-detail-panel', {}, { timeout: 8000 })
+    expect(assignedPanel).toHaveTextContent('已派工')
+
+    await maintUser.click(await screen.findByTestId('workorder-action-start'))
+    await maintUser.click(await screen.findByTestId('workorder-transition-submit'))
+    await waitFor(() => expect(assignedPanel).toHaveTextContent('处理中'), { timeout: 8000 })
   })
 
   it('流程 6：/equipments/:id/health 健康趋势/扣分明细 + /archive 运行档案', async () => {

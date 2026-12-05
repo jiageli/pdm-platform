@@ -18,13 +18,13 @@
   import ErrorState from '../components/ErrorState.svelte'
   import LoadingState from '../components/LoadingState.svelte'
   import PageHeader from '../components/PageHeader.svelte'
-  import Pagination from '../components/Pagination.svelte'
   import { can } from '../stores/auth'
   import { notify } from '../stores/notifications'
   import { formatDateTime } from '../utils/format'
   import { aiStatusClass, aiStatusLabels, aiSourceLabels } from '../utils/p1'
 
   const PAGE_SIZE = 20
+  const SESSION_PAGE_SIZE = 20
 
   let sessions = $state<Page<QaSession> | null>(null)
   let sessionPage = $state(1)
@@ -55,12 +55,21 @@
   const currentSession = $derived((sessions?.items || []).find((item) => item.id === selectedId) || null)
   const hasEarlier = $derived(messages.length < msgTotal)
 
-  async function loadSessions(): Promise<void> {
+  async function loadSessions(nextPage = 1, append = false): Promise<void> {
     sessionsLoading = true
     sessionsError = null
     try {
-      const result = await listQaSessions({ page: sessionPage, size: 50 })
-      sessions = result
+      const result = await listQaSessions({ page: nextPage, size: SESSION_PAGE_SIZE })
+      if (append && sessions) {
+        const known = new Set(sessions.items.map((item) => item.id))
+        sessions = {
+          ...result,
+          items: [...sessions.items, ...result.items.filter((item) => !known.has(item.id))]
+        }
+      } else {
+        sessions = result
+      }
+      sessionPage = nextPage
       if (!selectedId && result.items[0]) {
         selectedId = result.items[0].id
         await loadMessages(1)
@@ -328,7 +337,17 @@
           {/each}
         </ul>
         {#if sessions.total > sessions.items.length}
-          <div class="field-hint" style="margin-top:8px">仅展示最近 {sessions.items.length} / {sessions.total} 个会话；可在后端分页参数继续加载。</div>
+          <div style="text-align:center;margin-top:8px">
+            <button
+              type="button"
+              class="btn btn-sm btn-ghost"
+              onclick={() => loadSessions(sessionPage + 1, true)}
+              disabled={sessionsLoading}
+              data-testid="qa-load-more-sessions"
+            >
+              {sessionsLoading ? '加载中…' : `加载更多会话（剩余 ${sessions.total - sessions.items.length} 个）`}
+            </button>
+          </div>
         {/if}
       {/if}
     </div>

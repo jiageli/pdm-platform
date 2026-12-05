@@ -150,7 +150,10 @@
     {/if}
 
     {#if !compact}
-      <CitationViewer citations={view.citations || []} mode={view.citationMode || 'GENERAL'} />
+      <CitationViewer
+        citations={view.citations || []}
+        mode={view.citationMode || (view.citations?.length ? 'KB' : 'GENERAL')}
+      />
     {/if}
 
     {#if error}

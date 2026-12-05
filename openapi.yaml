@@ -2,7 +2,8 @@ openapi: 3.0.3
 info:
   title: PDM 设备预测性维护平台 API — P1 业务闭环与 AI
   version: 0.2.0-p1
-  description: 'P1 业务闭环与 AI 接口契约（第 1 轮评审返工版）。在 P0-A 契约之上新增：健康度与健康诊断报告、故障/隐患/工单/运行档案、AI 诊断与建议、知识库问答（会话/历史/多库/引用/反馈/重生成）、知识库最小 CRUD 与 Top5 检索。所有 P1 业务接口需 `Authorization: Bearer <JWT>`；列表按组织闭包过滤，QA 会话按 owner 隔离。错误体统一 `{code,message,requestId,details?}`；分页统一 `{items,total,page,size}`（消息 `page=1` 返回最新 N 条）。AI 结果通过 `status/degraded/degradedReason/retryable` 表达降级；引用只能是本次检索命中的 `chunkId/sourceId`，越界引用会被剔除或降级；`webEnabled=true` 一律 400 `WEB_DISABLED`，不联网。审计只记录元数据，不记录问题/回答/建议/知识正文。'
+  description: 'P1 业务闭环与 AI 接口契约（第 1/2 轮评审返工版）。在 P0-A 契约之上新增：健康度与健康诊断报告、故障/隐患/工单/运行档案、AI 诊断与建议、知识库问答（会话/历史/多库/引用/反馈/重生成）、知识库最小 CRUD 与 Top5 检索。所有 P1 业务接口需 `Authorization: Bearer <JWT>`；列表按组织闭包过滤，QA 会话按 owner 隔离。错误体统一 `{code,message,requestId,details?}`；分页统一 `{items,total,page,size}`（消息 `page=1` 返回最新 N 条）。AI 结果通过 `status/degraded/degradedReason/retryable` 表达降级；引用只能是本次检索命中的 `chunkId/sourceId`，越界引用会被剔除或降级；`webEnabled=true` 一律 400 `WEB_DISABLED`，不联网。审计只记录元数据，不记录问题/回答/建议/知识正文。按 id 的写操作（PUT/close/transitions）必须在事务内 `SELECT ... FOR UPDATE` 后校验数据范围，越权 403 且零写入。'
+  x-write-scope-policy: '所有按 id 的写操作（faults/hazards/workorders 的 PUT、close、transitions）必须在同一事务内 SELECT ... FOR UPDATE 锁定目标行，并在任何 UPDATE/INSERT（含 health_scores、health_changes、equipment_events、audit_logs）之前校验调用者数据范围、设备 org 与关联 fault/hazard org；校验失败 ROLLBACK 返回 403（id 不存在 404），禁止先写后查。TransitionWorkOrder 对工单、设备、关联故障/隐患逐一校验，禁止跨组织级联。ASSIGN 动作要求 workorder:write，MAINTAINER 不得派工。CreateHazard 幂等查询 (source_type,source_id) 必须带 org 条件，跨组织冲突返回 404/409 且不返回记录。'
 servers:
 - url: http://127.0.0.1:30030
   description: 本地 compose（经 nginx 对外端口）
@@ -1815,6 +1816,8 @@ paths:
       - WorkOrder
       summary: 工单状态迁移（派工/开始/完成/关闭/取消）
       x-permission: workorder:handle
+      x-permission-rules: 'ASSIGN 额外要求 workorder:write；START/COMPLETE/CLOSE 要求 workorder:handle 且 assigneeId=当前用户（持有 workorder:write 者不受 assignee 限制）；MAINTAINER 调用 ASSIGN 一律 403'
+      x-scope-policy: '事务内 FOR UPDATE 锁工单后校验工单 org、设备 org、关联 fault_id/hazard_id 的 org 均在调用者数据范围；任一越界 403 且不写状态/健康分/档案/审计'
       parameters:
       - $ref: '#/components/parameters/P1WorkOrderId'
       requestBody:
