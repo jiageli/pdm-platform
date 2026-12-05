@@ -42,6 +42,21 @@
       items: [{ path: '/alarms', label: '告警中心', icon: '⚠', permission: 'alarm:read' }]
     },
     {
+      label: '业务闭环',
+      items: [
+        { path: '/faults', label: '故障清单', icon: '⚑', permission: 'fault:read' },
+        { path: '/hazards', label: '隐患清单', icon: '⚐', permission: 'hazard:read' },
+        { path: '/workorders', label: '工单中心', icon: '☑', permission: 'workorder:read' }
+      ]
+    },
+    {
+      label: 'AI 助手',
+      items: [
+        { path: '/ai/qa', label: '智能问答', icon: '✦', permission: 'ai:ask' },
+        { path: '/knowledge', label: '知识库', icon: '▤', permission: 'knowledge:read' }
+      ]
+    },
+    {
       label: '主数据',
       items: [
         { path: '/equipments', label: '设备台账', icon: '⚙', permission: 'equipment:read' },
@@ -72,6 +87,10 @@
     if (path === '/equipments') return activePath === '/equipments' || activePath.startsWith('/equipments/')
     if (path === '/points') return activePath === '/points' || activePath.startsWith('/points/')
     if (path === '/monitor') return activePath === '/monitor' || activePath.startsWith('/monitor/')
+    if (path === '/faults') return activePath === '/faults' || activePath.startsWith('/faults/')
+    if (path === '/hazards') return activePath === '/hazards' || activePath.startsWith('/hazards/')
+    if (path === '/workorders') return activePath === '/workorders' || activePath.startsWith('/workorders/')
+    if (path === '/ai/qa') return activePath === '/ai/qa'
     return activePath === path
   }
 
@@ -88,7 +107,7 @@
       <div class="brand-mark">P</div>
       <div>
         <div class="brand-title">PDM 预测性维护</div>
-        <div class="brand-sub">P0-B · Telemetry &amp; Alarm</div>
+        <div class="brand-sub">P1 · Closed Loop &amp; AI</div>
       </div>
     </div>
 
@@ -116,8 +135,8 @@
     {/each}
 
     <div class="sidebar-foot">
-      <div><strong>阶段</strong> P0-B 时序接入与告警</div>
-      <div>监测 3 s 轮询 · 告警 10 s 增量 · 组织闭包由服务端过滤</div>
+      <div><strong>阶段</strong> P1 业务闭环与 AI</div>
+      <div>故障/隐患/工单 · AI 建议可降级 · 问答引用白名单 · 组织闭包由服务端过滤</div>
     </div>
   </aside>
 

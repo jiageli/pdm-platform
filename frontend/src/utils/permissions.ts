@@ -19,7 +19,21 @@ export const PERMISSIONS = {
   monitorRead: 'monitor:read',
   alarmRead: 'alarm:read',
   alarmHandle: 'alarm:handle',
-  deviceTokenManage: 'device_token:manage'
+  deviceTokenManage: 'device_token:manage',
+  // P1
+  healthRead: 'health:read',
+  archiveRead: 'archive:read',
+  faultRead: 'fault:read',
+  faultWrite: 'fault:write',
+  hazardRead: 'hazard:read',
+  hazardWrite: 'hazard:write',
+  workOrderRead: 'workorder:read',
+  workOrderWrite: 'workorder:write',
+  workOrderHandle: 'workorder:handle',
+  aiDiagnose: 'ai:diagnose',
+  aiAsk: 'ai:ask',
+  knowledgeRead: 'knowledge:read',
+  knowledgeWrite: 'knowledge:write'
 } as const
 
 export type PermissionCode = (typeof PERMISSIONS)[keyof typeof PERMISSIONS]

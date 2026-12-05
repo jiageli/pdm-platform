@@ -44,6 +44,19 @@ class APIModel(BaseModel):
     )
 
 
+class APIError(Exception):
+    """Structured business error rendered by ``app.main``.
+
+    ``message`` never includes user input, prompts, endpoints or credentials.
+    """
+
+    def __init__(self, status_code: int, code: str, message: str) -> None:
+        super().__init__(code)
+        self.status_code = int(status_code)
+        self.code = str(code)
+        self.message = str(message)
+
+
 class Citation(APIModel):
     """A retrieved knowledge chunk.
 
@@ -58,6 +71,10 @@ class Citation(APIModel):
     knowledgeBaseId: str | None = None
     chunkId: str = ""
     source: str = "KB"
+    # Filled by the backend when it maps chunks to persisted documents; the
+    # AI service only knows retrieval IDs and never invents URLs.
+    documentId: str | None = None
+    documentUrl: str | None = None
 
 
 class TelemetryInput(APIModel):
@@ -103,6 +120,42 @@ class AlarmInput(APIModel):
     ts: str | None = None
 
 
+class KnowledgeDocumentInput(APIModel):
+    """One retrieval snippet passed from the backend (never the full store).
+
+    The backend sends at most five Top-5 chunks of <=400 characters so the AI
+    container stays inside its 256 MB limit and the prompt cannot grow without
+    bound.
+    """
+
+    sourceId: str = Field(
+        min_length=1,
+        max_length=120,
+        validation_alias=AliasChoices("sourceId", "id", "docId"),
+    )
+    title: str = Field(default="", max_length=300)
+    text: str = Field(
+        min_length=1,
+        max_length=400,
+        validation_alias=AliasChoices("text", "content", "body"),
+    )
+    knowledgeBaseId: str = Field(
+        default="inline",
+        max_length=120,
+        validation_alias=AliasChoices(
+            "knowledgeBaseId", "kbId", "knowledge_base_id"
+        ),
+    )
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("text")
+    @classmethod
+    def _non_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("text must not be empty")
+        return value
+
+
 class FaultCandidate(APIModel):
     faultCode: str
     name: str = ""
@@ -138,6 +191,9 @@ class MechanismResult(APIModel):
 
     contract: Literal["AI-02"] = CONTRACT_AI02
     mode: str = "STUB"
+    # STUB/STUB_FALLBACK must set this true so callers can never report a
+    # fixture or rule stub as a trained-model result (C-14).
+    mock: bool = False
     modelVersion: str = "rules-stub-v1"
     condition: str = Field(
         default="UNKNOWN",
@@ -181,11 +237,19 @@ class DiagnosisRequest(APIModel):
     alarms: list[AlarmInput] = Field(default_factory=list)
     mechanism: MechanismResult | None = None
     faults: list[FaultCandidate] = Field(default_factory=list)
+    # Contract-test fixture; only honored when PDM_MECHANISM_MODE=mock.
+    mockScenario: Literal[
+        "GEAR_TOOTH_082", "GEAR_TOOTH_065", "GEAR_TOOTH_055"
+    ] | None = None
     knowledgeBaseIds: list[str] = Field(
         default_factory=list,
+        max_length=10,
         validation_alias=AliasChoices(
             "knowledgeBaseIds", "kbIds", "knowledge_base_ids"
         ),
+    )
+    documents: list[KnowledgeDocumentInput] = Field(
+        default_factory=list, max_length=5
     )
     webEnabled: bool | None = Field(
         default=None,
@@ -234,7 +298,8 @@ class SuggestionAction(APIModel):
 class DiagnosisResponse(APIModel):
     contract: Literal["AI-02"] = CONTRACT_AI02
     requestId: str
-    status: str = "OK"  # OK | DEGRADED | BLOCKED
+    # OK | DEGRADED | FAILED | BLOCKED | NO_MECHANISM
+    status: str = "OK"
     analysis: str = ""
     suggestions: list[str] = Field(default_factory=list)
     suggestionText: str = ""
@@ -245,9 +310,12 @@ class DiagnosisResponse(APIModel):
     safetyNotice: str = ""
     citations: list[Citation] = Field(default_factory=list)
     citationMode: str = "GENERAL"  # KB | GENERAL
-    source: str = "RULES"  # MODEL | RULES
+    source: str = "RULES"  # MODEL | RULES | RAG | GENERAL
     degraded: bool = False
     degradedReason: str | None = None
+    degradedReasonCode: str | None = None
+    retryable: bool = False
+    llmCalled: bool = False
     safetyRetries: int = 0
     modelVersion: str = "rules-stub-v1"
     mechanism: MechanismResult
@@ -256,37 +324,16 @@ class DiagnosisResponse(APIModel):
     generatedAt: str = Field(default_factory=_utc_now_iso)
 
 
-class KnowledgeDocumentInput(APIModel):
-    sourceId: str = Field(
-        validation_alias=AliasChoices("sourceId", "id", "docId")
-    )
-    title: str = ""
-    text: str = Field(
-        validation_alias=AliasChoices("text", "content", "body")
-    )
-    knowledgeBaseId: str = Field(
-        default="inline",
-        validation_alias=AliasChoices(
-            "knowledgeBaseId", "kbId", "knowledge_base_id"
-        ),
-    )
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-    @field_validator("text")
-    @classmethod
-    def _non_empty(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("text must not be empty")
-        return value
-
-
 class QARequest(APIModel):
     requestId: str | None = None
     question: str = Field(
-        validation_alias=AliasChoices("question", "query", "q")
+        min_length=1,
+        max_length=2000,
+        validation_alias=AliasChoices("question", "query", "q"),
     )
     knowledgeBaseIds: list[str] = Field(
         default_factory=list,
+        max_length=10,
         validation_alias=AliasChoices(
             "knowledgeBaseIds", "kbIds", "knowledge_base_ids"
         ),
@@ -296,7 +343,9 @@ class QARequest(APIModel):
         validation_alias=AliasChoices("webEnabled", "webSearch"),
     )
     topK: int = 5
-    documents: list[KnowledgeDocumentInput] = Field(default_factory=list)
+    documents: list[KnowledgeDocumentInput] = Field(
+        default_factory=list, max_length=5
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -328,7 +377,8 @@ class QARequest(APIModel):
 class QAResponse(APIModel):
     contract: Literal["AI-03"] = CONTRACT_AI03
     requestId: str
-    status: str = "OK"  # OK | DEGRADED | NO_HIT | BLOCKED
+    # OK | DEGRADED | FAILED | NO_HIT | BLOCKED
+    status: str = "OK"
     answer: str = ""
     citations: list[Citation] = Field(default_factory=list)
     citationMode: str = "GENERAL"  # KB | GENERAL
@@ -338,22 +388,32 @@ class QAResponse(APIModel):
     safetyNotice: str = ""
     degraded: bool = False
     degradedReason: str | None = None
+    degradedReasonCode: str | None = None
+    retryable: bool = False
+    llmCalled: bool = False
     safetyRetries: int = 0
     modelVersion: str = "rules-v1"
     webEnabled: bool = False
-    webStatus: str = "DISABLED"  # DISABLED | NOT_CONFIGURED
+    webStatus: str = "DISABLED"  # DISABLED
     generatedAt: str = Field(default_factory=_utc_now_iso)
 
 
 class SearchRequest(APIModel):
     query: str = Field(
-        validation_alias=AliasChoices("query", "question", "q")
+        min_length=1,
+        max_length=2000,
+        validation_alias=AliasChoices("query", "question", "q"),
     )
     knowledgeBaseIds: list[str] = Field(
         default_factory=list,
+        max_length=10,
         validation_alias=AliasChoices(
             "knowledgeBaseIds", "kbIds", "knowledge_base_ids"
         ),
+    )
+    webEnabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("webEnabled", "webSearch"),
     )
     topK: int = 5
 

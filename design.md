@@ -1,215 +1,200 @@
-# P0-A 基座与主数据 — 技术设计
+# P1 业务闭环与 AI — 技术设计
 
-> 对应需求：`requirement.md`｜契约：`openapi.yaml`、`delivery.yaml`｜阶段：P0-A
-> 技术栈：Go 1.23 + Kratos v2 + GORM + MySQL 8 + Redis 7；Svelte 5 + TS + Vite + ECharts；Python 3.11 FastAPI。
+> 对应需求：`requirement.md`｜契约：`openapi.yaml`、`delivery.yaml`｜阶段：P1
+> 技术栈沿用：Go 1.23 + Kratos v2 + GORM + MySQL 8 + Redis 7；Svelte 5 + TS + Vite + ECharts；Python 3.11 FastAPI。
+> 本设计只描述 P1 增量，不重写 P0-A/P0-B；端口唯一口径 `:30030`（nginx），backend `:8080`、ai `:8090` 仅回环。
 
 ## 1. 架构与关键决策
 
 ```text
 浏览器 ──:30030──> nginx ──/api/──> backend(Kratos :8080) ──> MySQL 8(pdm)
-                      │                    │                 └─ Redis 7(session/cache/denylist)
-                      └── SPA 静态资源      ├─ audit writer（同事务）
-                                           ├─ importer(excelize + zip)
-                                           └─ adapter: SSO(mock) / Org(mock) / TSDB(接口)
-                                                       │
-                                            ai(FastAPI :8090，P0-A 仅 /health)
+                      │                    │                 ├─ Redis 7(cache/denylist/outbox锁)
+                      └── SPA 静态资源      ├─ JWT/RBAC/OrgScope
+                                           ├─ fault/hazard/workorder/health/archive
+                                           ├─ knowledge retrieval(MySQL ngram, Top5)
+                                           ├─ audit(metadata only)
+                                           └──internal HTTP──> ai(FastAPI :8090)
+                                                                  ├─ mechanism adapter(remote/stub)
+                                                                  ├─ LLM primary/fallback + circuit
+                                                                  ├─ safety + citation whitelist
+                                                                  └─ QA/diagnosis generation
 ```
 
 | 决策 | 取值 | 依据 |
 |---|---|---|
-| 业务库 | MySQL 8.0，InnoDB，utf8mb4 | overview、`deploy/.env.example` |
-| 时序存储 | MySQL 按月 RANGE 分区 + `TSDB` 接口；P2 可换 ClickHouse | overview「MySQL 分区时序 + TSDB 接口」 |
-| 认证 | 本地 JWT + SSO adapter（`PDM_SSO_MODE=mock`） | 5.4 仅 adapter+mock |
-| 告警等级 | 固定 4 级 `WARNING/ALARM/CRITICAL/STOP` | DR-03、overview |
-| 机理模型 | 只做 adapter，不内置算法；P1 才调用 | overview、P1 约束 |
-| 对外端口 | 仅 nginx 30030；backend/ai 仅回环供验收 | delivery.yaml、overview |
-| 迁移 | golang-migrate，SQL 文件在 `backend/migrations/` | 可回滚、可审计 |
-| 凭据 | 全部环境变量必填；无 `:-默认值`、无临时密钥；`.env` 不入仓库 | 评审 P0-1、需求 §5.7 |
-| AI 边界 | P0-A 仅 `GET /health`；fastapi 惰性导入；测试零第三方依赖 | 评审 P0-2/P1-1、需求 §5.9 |
-| 参数库 | 全局字典，无 `org_id`；写仅 ADMIN | 评审 P1-2、需求 OPEN-09 |
-| 审计 IP | 仅受信代理 CIDR 才解析 XFF；nginx 覆盖而非追加 | 评审 P1-4、需求 §5.8 |
-
-### 1.1 评审返工落点
-
-| 返工项 | 设计落点 | 验收 |
-|---|---|---|
-| P0 默认凭据 | §7.2 compose `${VAR:?}`、§5.1 启动校验、§8 安全 | A-18 |
-| P0 测试不可复现 | §2.3 AI 仅 health、§8.3 门禁、§2.2 真实后端 E2E | A-19、A-23、A-24 |
-| P1 参数越权 | §5.2 仅 ADMIN 写、§5.3 审计范围 | A-20 |
-| P1 更新校验 | §3.2 共享校验、§4 DTO 存在性、§5.1 | A-21 |
-| P1 审计 IP | §5.4 受信代理、§7.3 nginx | A-22 |
-| P1 mock 漂移 | §2.2 真实后端集成 | A-23 |
-| P1 提交可追溯 | §8.3 节点提交与 test-report | A-24 |
+| 公共入口 | 仅 backend `/api/v1/*`；ai 不直接暴露给浏览器 | 统一鉴权/数据范围/审计 |
+| 机理模型 | adapter 三态 `MODEL/STUB/STUB_FALLBACK`；不做训练 | AI-00、OPEN-P1-02 |
+| 置信度 | ≥0.75 确认；0.60～0.75 疑似观察；<0.60 仅记录 | P1 阶段文档、C-01～C-03 |
+| 无机理不调 LLM | 诊断无 `probability≥0.60` 或工况未知 → 直接规则内容 | AI-04/C-07 |
+| 降级 | `OK/DEGRADED/FAILED/BLOCKED/NO_HIT/NO_MECHANISM`，规则兜底不得标 OK | 返工 #3 |
+| 引用 | 只允许本次检索 ≤5 个 `chunkId/sourceId`；越界剔除或降级 | 返工 #4、AI-14 |
+| 审计 | 只写元数据；正文/问题/建议/知识内容永不入审计/日志 | 返工 #2 |
+| 权限 | MAINTAINER 无 `workorder:write`，仅 `workorder:handle` | 返工 #5 |
+| 知识库 | MySQL 持久化 + ngram 检索；AI 只接收 Top5 片段 | 4.5.3、内存上限 |
+| 会话 | owner 私有；消息分页，`page=1` 为最新 | 返工 #8 |
+| 时序 | 沿用 MySQL 分区 + TSDB 接口；P1 不改时序存储 | overview |
 
 ## 2. 模块划分
 
-### 2.1 后端（`backend/`）
-- `cmd/server`：启动、配置加载、优雅退出；`-migrate` 子命令供 compose 一次性迁移。
-- `internal/server/http`：Kratos HTTP server、路由、请求解码；统一 `{code,message,requestId,details?}`。
-- `internal/middleware`：requestID、recover、access log、JWT auth、RBAC、数据范围注入、限流。
-- `internal/service`：`auth`、`equipment`、`parameter`、`sensor`、`point`、`threshold`、`importer`、`audit`、`stats`、`org`。
-- `internal/biz`：领域校验（编号禁改、四级顺序、引用计数、软删 180 天、幂等、字段存在性）。
-- `internal/data`：GORM repository、事务、`OrgScope`、乐观锁；Redis 缓存/拒绝名单/批次缓存。
-- `internal/audit`：写操作 before/after 快照，事务内落 `audit_logs`（含 `org_id`）。
-- `internal/importer`：zip/xlsx 流式解析、逐行校验、模板生成、图片落盘。
-- `internal/adapter/{sso,org,tsdb,mechanism}`：接口 + mock 实现；P2/P1 替换实现不改上层。
-- `internal/obs`：slog JSON、健康检查、指标预留。
+### 2.1 后端（新增包，沿用 `backend/internal`）
+- `api/p1_fault.go`、`p1_hazard.go`、`p1_workorder.go`、`p1_health.go`、`p1_archive.go`、`p1_ai.go`、`p1_qa.go`、`p1_knowledge.go`：只做解码/鉴权/响应，复用 `authed(perm, handler)`。
+- `service/fault`、`service/hazard`、`service/workorder`：状态机、幂等键、乐观锁、同事务写 `equipment_events`/`health_changes`/`audit_logs`。
+- `service/health`：在现有 `alarms` 扣分之上增加 P1 故障/隐患扣分、关闭回补、报告聚合；单设备事务，禁止全表扫描。
+- `service/aiadvice`：诊断/建议编排；调用 `ai.Client`；输出校验、引用白名单、降级状态；severity=CRITICAL/STOP 时消费 outbox。
+- `service/qa`：会话/消息/反馈/重生成；消息 keyset/offset 分页（size≤100），只允许 owner。
+- `service/knowledge`：KB/文档 CRUD、切片（320 字/64 重叠）、ngram 检索 Top5、软删级联。
+- `service/archive`：`equipment_events` 游标分页，事件类型过滤；P0-B 告警投影见 §6.4。
+- `internal/aiadvice/client.go`：内部 HTTP 客户端，Bearer `PDM_AI_API_TOKEN`，超时 12s；只传必要上下文，不传全表。
+- `internal/knowledge/seed`：`go:generate` 从 `ai/knowledge/**/*.md` 生成 `seed.json` 并嵌入；启动时分批 upsert，CI 校验源文件哈希，避免双份漂移。
+- `internal/worker/advice.go`：outbox worker，`SELECT ... FOR UPDATE SKIP LOCKED LIMIT 10`，每任务独立事务。
 
-### 2.2 前端（`frontend/`）
-- Svelte 5 + TypeScript + Vite；路由：`/login`、`/equipments`、`/equipments/:id`、`/parameters`、`/sensors`、`/points`、`/import`、`/audits`、`/dashboard`。不设 `/orgs` 页面，菜单不下发 `orgs` 项；组织树仅用于设备表单下拉。
-- `src/lib/api.ts`：fetch 封装，自动带 Bearer；401 清 token 并跳 `/login?redirect=`；403 统一提示「无权限」。
-- `src/lib/auth.ts`：`can(permission)` 指令/守卫，按 `/auth/me` 的 `permissions` 隐藏按钮；参数库写按钮仅 ADMIN 可见。
-- `src/lib/components`：DataTable（服务端分页）、ConfirmDialog、ImportReport、ThresholdEditor、AuditDiff。
-- **集成/E2E 测试对真实后端**：`PDM_E2E_BASE_URL` 存在时执行登录→设备列表→跨组织 403；未设置时 skip，保证 A-02 不依赖后端。禁止用 `scripts/mock-api.mjs` 冒充集成；组件单测可 stub fetch，但不得内置与 `backend/internal/store/seed.go` 不一致的组织闭包/种子。ECharts 仅设备详情/趋势占位。
+### 2.2 前端（新增路由/视图）
+- 路由：`/equipments/:id/health`、`/faults`、`/faults/:id`、`/hazards`、`/workorders`、`/workorders/:id`、`/equipments/:id/archive`、`/ai/qa`、`/knowledge`。
+- 设备详情增加「健康度 / 故障 / 隐患 / 工单 / 运行档案」页签；严重告警行展示「AI 建议」入口与生成状态。
+- `views/qa/QaChat.svelte`：消息列表**分页**：首次 `GET .../messages?page=1&size=20` 取最新 20 条并按时间正序渲染；「加载更早」递增 page；新消息追加后不重置分页；复制按钮 `navigator.clipboard` 仅前端行为。
+- 引用渲染为可点击 chip，点击打开 `documentUrl`（后端鉴权）并定位 `chunkId`；无引用显示「通用建议」。
+- 反馈按钮（有用/无用）调 feedback；重生成替换当前答案并保留版本标记；VIEWER 不渲染诊断/知识库写按钮，`can(permission)` 与后端 403 双重兜底。
 
-### 2.3 AI（`ai/`）
-- FastAPI `:8090`，P0-A 仅 `GET /health`；不加载模型、不读业务库、不暴露诊断/问答/RAG 路由。
-- `ai/app/main.py` 模块顶层不得 `import fastapi`；app 工厂内部惰性导入，缺依赖时模块仍可导入、`health_payload()` 可调用；容器内由 uvicorn 用已安装依赖构建 app。
-- `PDM_LLM_BASE_URL/API_KEY/MODEL` 全空仍可启动；响应仅 `status/service/phase/model_configured`，不宣称 AI-02/AI-03 能力。
-- 测试只用标准库 `unittest`、`py_compile`，不 import fastapi/httpx/pytest；`ai/tests/__init__.py` 为空文件或删除，禁止 `.venv` `sys.path` 挂载。
+### 2.3 AI 服务（P1 增量）
+- 开启 `PDM_AI_ENABLE_V1=true` + `PDM_AI_API_TOKEN`（仅环境变量）；`/v1/*` 仍只在内网。
+- `router.py` 增加 `documents[]`（≤5 个片段、每段 ≤400 字）输入；诊断/问答只基于该上下文与 `webEnabled=false`。
+- `llm.py` 使用完整端点：`PDM_LLM_BASE_URL` 已含 `/v1/chat/completions`，**不再拼接**；主模型 `PDM_LLM_MODEL` 失败切 `PDM_LLM_FALLBACK_*`。
+- `safety.py` 保留三类规则；输入命中返回 `BLOCKED`；输出两次命中降级。`citations` 由后端白名单二次校验，AI 侧也要过滤未知 ID。
+- 日志/响应/错误只允许白名单字段；不记录 prompt/answer/question、URL、Key、Authorization。
 
-## 3. 数据模型（表 / 关键字段 / 索引 / 迁移）
+## 3. 数据模型（迁移 000014～000019，全部 append-only）
 
-| 迁移 | 表 | 关键字段与约束 |
+| 迁移 | 表 | 关键字段/索引/约束 |
 |---|---|---|
-| `000001_auth_org` | `org_nodes` | `id,parent_id,name,code,path,level,sort`；`uk_code`，`idx_parent` |
-| | `org_closure` | `ancestor_id,descendant_id,depth`；PK 三元组，`idx_descendant` |
-| | `users` | `id,username uk,display_name,password_hash,status,org_id,version`；`idx_org` |
-| | `roles` / `user_roles` | `roles.code uk`；`user_roles` PK(user_id,role_id) |
-| `000002_equipment` | `equipments` | 四组字段；`code varchar(64) uk`（含软删）；`org_id`、`type,model`、`status,health_status`；`version int`、`deleted_at datetime(3)`；`idx_org_deleted(org_id,deleted_at)`、`idx_type_model`、`idx_health`；CHECK 额定值非负 |
-| `000003_param_sensor` | `parameters` | `param_code uk,name,unit,value_type,range_min,range_max,precision,description,version,deleted_at`；**无 `org_id`**（全局字典） |
-| | `parameter_models` | `parameter_id,model_code,model_name`；`uk(parameter_id,model_code)`，`idx_model_code`；由参数 create/update 维护 |
-| | `sensors` | `sensor_sn uk,type,manufacturer,model,equipment_id nullable,install_position,status,version,deleted_at`；`idx_equipment` |
-| | `sensor_params` | `sensor_id,param_code`；`uk(sensor_id,param_code)`，`idx_param_code` |
-| `000004_point_threshold` | `points` | `equipment_id,point_code,name,sensor_id,param_code,unit,speed_hz decimal(8,3) null,status,version,deleted_at`；生成列 `active_point_code`、`active_sensor_id` + 唯一索引；CHECK `speed_hz` 空或 0.1～1000 |
-| | `thresholds` | `point_id,level,direction,op,value decimal(18,6),value_high,duration_points,enabled,version`；`uk(point_id,level)`；CHECK `duration_points between 1 and 60` |
-| `000005_import_batch` | `equipment_import_batches` | `batch_no char(32) uk,file_name,file_sha256,status,total_rows,valid_rows,invalid_rows,report_json,result_json,created_by,org_id nullable,committed_at,version` |
-| `000006_audit_log` | `audit_logs` | `actor_id,actor_name,action,target_type,target_id,before_json,after_json,ip,request_id,user_agent,org_id nullable,created_at`；`idx_target(target_type,target_id,created_at)`、`idx_actor`、`idx_action_time`、`idx_org_time`；只 INSERT |
-| `000007_seed_rbac` | `roles` 种子 | 5 角色与权限码；不写密码、不写组织数据 |
+| `000014_fault_hazard` | `fault_events` | `id,fault_no uk,org_id,equipment_id,source,source_id,alarm_id,mechanism_mode,model_version,fault_code,fault_name,confidence decimal(4,3),confidence_label,severity,status,description,evidence_json,occurred_at,closed_at,version,created_by,created_at,updated_at`；`uk(alarm_id,source)` 幂等；`idx(equipment_id,occurred_at)`、`idx(org_id,status,occurred_at)`；CHECK confidence 0～1 |
+| | `hazards` | `id,hazard_no uk,org_id,equipment_id,source_type,source_id,title,description,severity,status,discovered_at,due_at,closed_at,close_note,version,created_by`；`uk(source_type,source_id)`（人工用幂等键）；`idx(org_id,status,discovered_at)` |
+| `000015_workorder` | `workorders` | `id,order_no uk,org_id,equipment_id,fault_id,hazard_id,type,priority,status,title,description,assignee_id,due_at,started_at,done_at,closed_at,close_note,version,created_by`；`idx(org_id,status,due_at)`、`idx(assignee_id,status)`、`idx(equipment_id,created_at)` |
+| | `workorder_events` | `seq,workorder_id,action,from_status,to_status,actor_id,note,created_at`；`idx(workorder_id,seq)` |
+| `000016_ai_advice` | `ai_diagnoses` | `id,diagnosis_no uk,org_id,equipment_id,alarm_id,mechanism_mode,model_version,condition,diagnosis_eligible,confidence,confidence_label,status,fault_ids_json,degraded,degraded_reason,llm_called,created_by,created_at` |
+| | `ai_advices` | `id,advice_no uk,org_id,equipment_id,diagnosis_id,fault_id,alarm_id,status,source,model_version,analysis text,suggestions_json,actions_json,safety_notice,citation_ids_json,citation_mode,degraded_reason,retryable,latency_ms,output_hash,created_at,updated_at`；不存 prompt/原始响应 |
+| | `ai_advice_tasks` | `id,alarm_id uk,equipment_id,status,attempts,next_run_at,last_error_code,created_at,updated_at`；`idx(status,next_run_at)` |
+| `000017_qa` | `qa_sessions` | `id,org_id,user_id,title,status,message_count,last_message_at,created_at,updated_at,deleted_at`；`idx(user_id,deleted_at,updated_at)` |
+| | `qa_messages` | `id,session_id,org_id,user_id,role,content text,citations_json,status,source,model_version,degraded,degraded_reason,feedback_rating,feedback_reason,regenerated_from,created_at`；`idx(session_id,created_at,id)`、`idx(user_id,created_at)` |
+| `000018_knowledge` | `knowledge_bases` | `id,code uk,name,description,status,version,created_by,created_at,updated_at,deleted_at` |
+| | `knowledge_documents` | `id,kb_id,source_id,title,content mediumtext,content_length,status,version,created_by,created_at,updated_at,deleted_at`；生成列 `active_source_id=IF(deleted_at IS NULL,source_id,NULL)` + `uk(kb_id,active_source_id)` |
+| | `knowledge_chunks` | `id,kb_id,doc_id,chunk_no,chunk_id uk,content varchar(400),ngram_text text,deleted_at,created_at`；`FULLTEXT ft_ngram(ngram_text) WITH PARSER ngram`；`idx(kb_id,doc_id)` |
+| `000019_events_health` | `health_changes` | `id,equipment_id,org_id,delta,score_before,score_after,reason_type,reason_id,dedup_key uk,note,created_at`；`idx(equipment_id,created_at)` |
+| | `equipment_events` | `seq bigint,org_id,equipment_id,event_type,ref_type,ref_id,title,summary,occurred_at,created_at`；`uk(event_type,ref_id)`；`idx(equipment_id,occurred_at,seq)`；只 INSERT |
+- 沿用 `health_scores`、`health_deductions`、`health_rules`（FAULT -30 / HIDDEN -15 已种子）；P1 新扣分同时写 `health_scores` 与 `health_changes`，告警扣分仍由 P0-B 写 `health_deductions`。
+- `audit_logs` 不改结构；AI 元数据写入 `after_json` 白名单，`before_json` 为 null。
+- 迁移均幂等（`IF NOT EXISTS`），不修改历史迁移；新增索引避免全表扫描。
 
-### 3.1 一致性规则
-- 软删统一 `deleted_at`，默认查询排除；设备编号全局唯一含软删，避免恢复冲突。清理任务每日 03:00 删除 `deleted_at < now-180d` 且无引用的设备，系统 actor 写 `EQUIPMENT_PURGE`。
-- 乐观锁：`UPDATE ... SET version=version+1 WHERE id=? AND version=?`；0 行且存在 → `VERSION_CONFLICT`。
-- 引用禁删：设备被有效 `points`/`sensors` 引用、参数被 `points`/`sensor_params`/`parameter_models` 引用、传感器被有效 `points` 引用时返回 409；引用检查、行锁与软删在同一事务（设备行 `SELECT ... FOR UPDATE`）。
-- 事务边界：设备/点/阈值/传感器/参数写 + 审计同一事务；导入提交整批一个事务；参数关联模型与参数同事务。
-- 时区：DB/接口统一 UTC（RFC3339），前端按本地时区展示。
-
-### 3.2 Create/Update 共享校验（修复 P1-3）
-- 抽 `validateEquipmentInput`/`validateSensorInput`/`validatePointInput`，create 与 update 走同一函数；update 仅跳过未提交字段。
-- `healthStatus` 用显式存在性类型（`Optional[string]` + `Present` 标志或 `json.RawMessage`）解析，字段出现（含 `null`）即 400 `READ_ONLY_FIELD`；不能依赖 `*string == nil`。
-- `paramCodes` 出现即 1～20 且全部存在；`pointCode` 非空且匹配统一规则；`ratedVoltageV/ratedCurrentA/ratedPowerKw ≥0`、`ratedSpeedRpm` 非负整数、`tags≤20×32`、`remark≤512`；失败返回 `details.field`。
-- `before` 快照对传感器必须含 `paramCodes`，对设备/测点含全部可变字段。
+### 3.1 一致性/状态机
+- 乐观锁统一 `UPDATE ... WHERE id=? AND version=?`；0 行且存在 → 409 `VERSION_CONFLICT`。
+- 故障：`RECORDED|OBSERVING→CONFIRMED→HANDLING→CLOSED`；`IGNORED` 可从非终态；工单：`PENDING→ASSIGNED→IN_PROGRESS→DONE→CLOSED`，`CANCELLED` 从非终态；非法迁移 409 `INVALID_TRANSITION`。
+- 关闭工单事务：锁工单 + 关联故障/隐患 → 写 `workorder_events`、`equipment_events`、`health_changes`（唯一键幂等 +30/+15）→ 更新 `health_scores`、状态 → 写审计；任一步失败整体回滚。
+- 编号生成：`P1-{F|H|W}-{yyyyMMdd}-{6位seq}`，DB 序列表或 `MAX+1` 加行锁；客户端提交的编号忽略。
 
 ## 4. API 契约摘要
 
-- 唯一契约：`openapi.yaml`（OpenAPI 3.0.3，27 path / 40 operation）。本设计不另立字段。
-- 鉴权：全局 `bearerAuth`；`/health`、`/auth/login`、`/auth/sso/authorize` 匿名。
-- 分页：`page` 默认 1、`size` 默认 20、最大 200；响应 `{items,total,page,size}`。
-- 错误：`{code,message,requestId,details?}`；`details` 用于 `field/rowNo/sheet/references`；新增 503 `DEPENDENCY_UNAVAILABLE`。
-- 版本：设备/参数/传感器/测点/阈值的 `PUT` 必须带 `version`；`DELETE` 成功后 204；`POST` 创建 201，恢复/幂等 commit 200。
-- 参数：`ParameterCreate/Update` 增加可选 `relatedModels[{modelCode,modelName}]`（≤50），响应 `referenceCount/relatedModels` 保持。
-- 导入：`validate` → `batchNo`；`commit` 同批次幂等；报告与结果落库，Redis 缓存 24h。
-- 导出：`text/csv; charset=utf-8`，首字节 BOM，同步流式输出，≤50000 行。
-- 审计：`targetId` 为普通字符串（导入批次是 32 位 hex），不再限定纯数字。
-- 请求 ID：入口生成/透传 `X-Request-ID`，写入响应体、审计与日志。
+- 唯一契约：`openapi.yaml`（OpenAPI 3.0.3，版本 `0.2.0-p1`，P0-A 22 path 保留 + P1 46 path）。本设计不另立字段。
+- 鉴权：全局 `bearerAuth`；P1 全部接口需 JWT，无匿名写接口。
+- 分页：`{items,total,page,size}`；默认 `page=1,size=20`；业务列表 `size≤200`；消息 `size≤100`，`page=1` 为最新 N 条（倒序取数、正序展示），禁止截断丢最新。
+- 错误体 `{code,message,requestId,details?}`；新增 `INVALID_TRANSITION/MECHANISM_REQUIRED/WEB_DISABLED`，降级原因码 `LLM_TIMEOUT/LLM_UNAVAILABLE/OUTPUT_INCOMPLETE/CITATION_OUT_OF_SCOPE`。
+- 建议/问答为业务降级：HTTP 200 + `status/degraded/degradedReason/retryable`；输入拦截同为 200 `BLOCKED`；参数错误 400、无机理 409、越权 403。
+- 引用对象：`{sourceId,title,snippet,score,knowledgeBaseId,chunkId,documentId,documentUrl}`；`documentUrl` 指向 `GET /api/v1/knowledge/documents/{docId}?chunkId=...`。
+- 知识库：KB `code` 创建后不可改；文档 `sourceId` 在库内唯一；删除 204 软删；检索 `topK` 上限 5，`webEnabled=true` 400。
 
 ## 5. 权限落点（中间件 + SQL 数据范围）
 
-### 5.1 启动与认证
-请求链：`requestID → recover → accessLog → auth(JWT) → RBAC → orgScope → handler`。
-- `config.Load()` 在打开 DB 前完成强校验：`PDM_JWT_SECRET` 必填且 ≥32、非占位值；`PDM_SEED_PASSWORD` 必填且 ≥12；`PDM_ENV=prod` 拒绝 `sqlite`、拒绝 `change-me*/demo*/replace-me*`；缺 DB/Redis 凭据直接退出非 0。**不再生成临时 JWT 密钥**。
-- JWT：HS256，claims `sub,orgId,roles,jti,exp`；有效期 8h；`logout` 将 `jti` 写入 Redis 拒绝名单至 `exp`。
-- `IsRevoked` 失败即 fail-closed：受保护接口返回 503 `DEPENDENCY_UNAVAILABLE`，不返回 200/401 放行；健康检查同时报 Redis DOWN。
-- RBAC 权限码：`equipment:read/write/import/export/restore`、`parameter:read/write`、`sensor:read/write`、`point:read/write`、`threshold:read/write`、`audit:read`、`stats:read`、`org:read`。
+请求链：`requestID → recover → accessLog → auth(JWT) → RBAC(permission) → orgScope → handler`。
+- 新增权限码：`health:read`、`archive:read`、`fault:read/write`、`hazard:read/write`、`workorder:read/write/handle`、`ai:diagnose`、`ai:ask`、`knowledge:read/write`。
+- 角色映射严格按 requirement §4：ADMIN 全量；DEVICE_MANAGER 除 `knowledge:write` 外业务写；OPERATOR 可上报故障/隐患、问答、诊断；MAINTAINER 可上报、问答、诊断、`workorder:handle`，**无** `workorder:write`；VIEWER 只读 + `ai:ask`。
+- 服务层二次校验：`workorder:handle` 必须 `assignee_id=当前用户`；`knowledge:write` 仅 ADMIN；QA 会话/消息 owner 校验，他人 404。
+- 数据范围：`orgScope` 注入 `org_id IN (SELECT descendant_id FROM org_closure WHERE ancestor_id=:orgId)`；VIEWER 用 `org_id=:orgId`；ADMIN 不加条件。知识库为全局字典（无 org_id），读所有登录角色，写 ADMIN。
+- 详情越权返回 403；不存在 404；QA 会话为隐私资源，非 owner 一律 404（不暴露存在性）。
+- 审计范围沿用：ADMIN 全部；DEVICE_MANAGER 本组织闭包且 `org_id IS NOT NULL`；AI 审计元数据同组织可见（正文不入审计，故不泄露跨用户内容）。
 
-| 权限 | ADMIN | DEVICE_MANAGER | OPERATOR | MAINTAINER | VIEWER |
-|---|---|---|---|---|---|
-| 主数据读 | 全部 | 本组织闭包 | 本组织闭包 | 本组织闭包 | 仅本组织 |
-| 主数据写/恢复 | ✓ | ✓ | — | — | — |
-| 导入/导出 | ✓ | ✓ | — | — | — |
-| 参数库读 | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 参数库写 | ✓ | — | — | — | — |
-| 审计读 | ✓ | 本组织闭包（非 NULL） | — | — | — |
-| 统计读 | ✓ | ✓ | ✓ | ✓ | ✓ |
+## 6. 时序/告警/健康/档案闭环
 
-### 5.2 参数库写权限
-`POST/PUT/DELETE /parameters` 与 `relatedModels` 维护统一挂 `parameter:write`，仅 ADMIN 角色拥有；service 层再做一次 `hasRole(ADMIN)` 兜底，禁止仅靠前端隐藏。列表/详情/引用明细挂 `parameter:read`，对所有登录角色开放。
+### 6.1 告警→故障
+1. P0-B ingest 创建 `alarms`（OPEN）；P1 新增 `POST /alarms/{id}/fault`：校验数据范围 → 锁告警 → `uk(alarm_id,source)` 幂等插入 `fault_events` → 写 `equipment_events(FAULT)`、审计 → 返回故障。
+2. 置信度落点由 `domain.ConfidenceLabel` 统一：`≥0.75 CONFIRMED`；`0.60～0.75 SUSPECTED + OBSERVING`；`<0.60 RECORDED`；后两者不创建新告警、不升级告警等级。
+3. 严重告警（CRITICAL/STOP）创建同事务写 `ai_advice_tasks`；worker 2s 轮询，调用 AI；成功/失败均更新任务与 `equipment_events`，前端轮询 `GET /ai/advices?alarmId=`。
 
-### 5.3 SQL 数据范围
-```sql
--- ADMIN 不加条件；VIEWER 用 e.org_id = :orgId
-WHERE e.org_id IN (SELECT descendant_id FROM org_closure WHERE ancestor_id = :orgId)
--- 审计：ADMIN 全部；非 ADMIN 强制 e.org_id IN (...) 且 e.org_id IS NOT NULL
--- 批量/导入审计：org_id = 操作者组织；ADMIN 跨组织批次写 NULL，仅 ADMIN 可见
-```
-- GORM `Scopes(OrgScope(ctx))` 注入；详情先按范围查，命中 200；未命中但记录存在 → 403；不存在 → 404。
-- 组织闭包缓存 Redis 5 分钟，组织变更后失效；缓存不可用回源 MySQL。
-- 参数库为全局字典，不套 `OrgScope`（需求 §4 明确的例外）。
+### 6.2 故障/隐患→工单→关闭→健康回补
+- 工单从 `faultId`/`hazardId` 创建；`transitions` 原子更新状态并写 `workorder_events`；`CLOSE` 仅 `DONE`。
+- 关闭时：`health_changes` 插入 `RESTORE`（`dedup_key=FAULT:{id}:RESTORE`，唯一键），`delta=+30`/`+15`，`score_after=min(100,score_before+delta)`；同事务更新 `health_scores.level`；重复关闭返回既有结果，不重复加分。
+- 健康等级：≥90 HEALTHY、≥70 SUB_HEALTHY、≥60 FAULT、<60 SEVERE_FAULT；扣分同日同键只一次。
 
-### 5.4 请求 IP
-- `PDM_TRUSTED_PROXIES` 为 CIDR 列表，**默认空**；仅当 `RemoteAddr` 命中列表才读取 `X-Real-IP`/`X-Forwarded-For` 单值；否则一律用 `RemoteAddr`。
-- nginx `proxy_set_header X-Forwarded-For $remote_addr;`（覆盖，不追加），`X-Real-IP $remote_addr`；审计与登录限流共用结果。
-- 登录限流：Redis 计数 5 次/分钟/IP，超限 429 `TOO_MANY_REQUESTS`。
+### 6.3 健康报告
+`GET /health-report` 聚合：当前分/等级、近 30 日 `health_changes` 扣分/回补明细（分页查询，≤500 行）、`fault_events` Top3（按 confidence desc）、规则建议（来自故障模板，不调 LLM）。报告响应不缓存用户私有数据。
 
-## 6. 时序 / 告警 / 健康度 / AI 方案（P0-A 只留契约）
+### 6.4 运行档案
+`equipment_events` 为唯一读模型，写侧事务内追加；P0-B 历史告警由一次性 backfill（游标 `(occurred_at,id)`，每批 ≤2 万行、每批事务、`uk(event_type,ref_id)` 幂等）投影，不一次性读全表。`GET /archive` 按 `(occurred_at,seq)` 游标/offset 分页，`eventTypes` 过滤，返回 `alarm/fault/hazard/workorder/health/advice`。
 
-- **TSDB 接口**：Go `TSDB` 定义 `Write(ctx, []Sample) error`、`Query(ctx, Query) (Series, error)`；P0-A 仅接口与 mock，P0-B 接 MySQL 分区实现，P2 可接 ClickHouse。
-- **时序表（P0-B）**：`telemetry_raw` 按 `RANGE COLUMNS(ts)` 月分区，PK `(equipment_id,point_id,ts)`，保留 90 天；批量 ≤1000 点/次；坏质量位、超量程、乱序 >5s 剔除。
-- **告警（P0-B）**：消费 `thresholds` 四级配置；判定周期 30s；去重键「设备+测点+参数+类型+等级+日期」；连续 20 点恒值 → `FLAT_VALUES`；超时无数据 → 离线。
-- **健康度（P1）**：初始 100，按告警扣分（故障 -30、隐患 -15、特别严重 -20、严重 -15、一般 -10、轻微 -3）；等级 健康≥90、亚健康≥70、故障≥60、严重故障<60；同键同日只扣一次。P0-A `healthStatus` 只读占位。
-- **AI（P1）**：机理 adapter 先给结论，无结论禁止调 LLM；LLM 失败降级规则建议并标 `degraded=true`；安全校验命中绝对化/带电描述即降级。P0-A 仅 `/health`。
-- **SSO/组织（P2）**：`SSOProvider`/`OrgProvider` 接口，P0-A mock；真实联调只替换 adapter，token 校验与数据范围逻辑不变。
+## 7. AI 方案（诊断/建议/问答/知识库）
 
-## 7. 部署拓扑
+### 7.1 诊断
+后端组装 ≤40 个测点最新值 + 告警 + 设备工况 → `POST /v1/diagnose`；AI 先执行 mechanism adapter：
+- `PDM_MECHANISM_MODE=stub` 或未配置远程：规则桩，`mode=STUB`，`mock=true`，`modelVersion=rules-stub-v1`；测试 `mockScenario` 仅该模式生效。
+- `remote`：`PDM_MODEL_SERVICE_URL` 超时 10s；失败 `STUB_FALLBACK` + `fallbackReason=MODEL_SERVICE_UNAVAILABLE`，不泄露上游地址。
+- 无候选/工况 UNKNOWN/缺转速 → `NO_MECHANISM`，不调 LLM；保存 `ai_diagnoses`，置信度与 fault candidates 落库，≥0.75 自动生成故障事件（`source=MECHANISM`）。
 
-### 7.1 拓扑
+### 7.2 建议与降级
+1. 输入安全校验（危险操作/绝对化/超范围）→ `BLOCKED`，`suggestions=[]`，`safetyNotice`，`llmCalled=false`。
+2. 有机理结论才调 LLM；主模型 `PDM_LLM_MODEL`，失败切 `PDM_LLM_FALLBACK_MODEL`；单次 timeout 10s，快速错误重试 2 次，**超时不重试**；同步总预算 12s。
+3. 输出校验：`analysis` 字符数 ≤300；`suggestions` 编号且非空；每条 `actions` 含 action/object/frequency/deadline；安全二次命中 → 降级。
+4. 通过 → `status=OK`、`source=MODEL`；规则模板通过校验 → `DEGRADED` + `LLM_TIMEOUT/LLM_UNAVAILABLE/OUTPUT_INCOMPLETE`；规则也不可用 → `FAILED`，`retryable=true`。
+5. `localAdviceDraft` 初始状态由结果决定，禁止默认 `OK`；重试新建 `ai_advices` 版本并保留旧记录，重试幂等键 `(diagnosis_id, attempt)`。
+
+### 7.3 问答/RAG/知识库
+- 检索：`knowledgeBaseIds` 传 KB `code`（如 `rotating-equipment`），后端解析为数字 id；`knowledge_chunks` 按选中 `kb_id` + `deleted_at IS NULL`，`MATCH(ngram_text) AGAINST(...)`，`LIMIT 5`；查询 token 覆盖率 <20% → `NO_HIT`（明确「不知道」，不调 LLM）。
+- 上下文：只把 Top5 片段（≤400 字/段）以 `documents[]` 传 AI；AI 基于片段生成，引用只能来自片段；后端校验 `chunkId/sourceId` 白名单，越界剔除；有效引用为 0 → 降级 `source=RAG`、`status=DEGRADED`、`CITATION_OUT_OF_SCOPE`。
+- `webEnabled=true` → 400 `WEB_DISABLED`；响应恒 `webStatus=DISABLED`；不 import/不调用任何网络检索 provider。
+- 会话：`POST /ai/qa` 无 session 时创建；消息成对落库（USER/ASSISTANT）；历史分页最新优先；删除软删会话并级联隐藏消息（保留期 180 天，分批清理）；反馈/重生成仅 owner；重生成保留 `regenerated_from` 链。
+- KB：写文档时同事务切片（320/64）写 `knowledge_chunks`；更新文档先软删旧切片再插入新切片；删除 KB 级联软删文档/切片；检索过滤 `deleted_at` 与 `status=ACTIVE`。
+
+### 7.4 审计（返工 #2）
+- `AI_ASK/AI_REGENERATE/AI_ADVICE/KB_*` 只写 `after_json` 元数据：`status,answerLength,questionLength,citationIds,modelVersion,provider,llmCalled,durationMs,degraded,degradedReasonCode,sessionId,messageId,retryable`；`before_json=null`；409 拒绝也写一条（`status=REJECTED`，`targetId`=关联 fault/diagnosis，`llmCalled=false`），供 C-07 追溯。
+- 正文、问题、知识内容、prompt、模型原始响应、base_url、API key 一律不入审计、日志、错误响应、报告；日志字段白名单与 `ai/AI-CONTRACT.md` §7 一致。
+- 跨用户：QA 正文仅 owner API 可读；审计元数据同组织可见但无正文；ADMIN 也不能通过 audit 读回答。
+
+## 8. 部署拓扑与配置
+
 ```text
-宿主机 :30030 ──> frontend(nginx:1.27) ──/api/──> backend(:8080)
-                                                ├─ mysql:8.0（内网，无宿主端口）
-                                                ├─ redis:7（内网，无宿主端口）
-                                                └─ ai(:8090，P0-A 仅 health)
-migrate（一次性）──> mysql
+宿主机 :30030 ──> frontend(nginx:1.27) ──/api/──> backend(:8080) ──> mysql:8.0 / redis:7
+                                                      └── ai(:8090，内网)
+migrate（一次性）──> mysql；backend worker 与 backend 同进程/单实例
 ```
-- `deploy/docker-compose.yml` 服务：`mysql`、`redis`、`migrate`、`backend`、`ai`、`frontend`；卷 `mysql-data`、`redis-data`、`import-data`。
-- 对外仅 `30030`；`8080`、`8090` 绑定 `127.0.0.1` 供验收/运维，mysql/redis 不映射宿主端口。
-- 启动顺序：mysql/redis healthy → migrate 成功 → backend healthy → frontend；`restart: unless-stopped`；各服务设 `mem_limit/cpus/pids_limit`。
-- nginx：`/api/` 反代 backend，`/` SPA fallback；`client_max_body_size 60m`；导入/导出 `proxy_read_timeout 120s`；XFF 覆盖。
-- 发布：PR 到 `main`，通过后打 tag `p0a`；部署走 LoopForge Docker 工作区，不使用实体机 SSH 明文；文档不得把未执行的部署写成已完成。
+- compose 服务不变：`mysql`、`redis`、`migrate`、`backend`、`ai`、`frontend`；仅 `30030` 对外，`8080/8090` 绑 `127.0.0.1`；mysql/redis 不映射宿主端口。
+- 资源：`backend mem_limit=512m`、`ai mem_limit=256m`、`pids_limit` 有限；RAG 不加载全量文档，≤5 片段上下文；会话/档案分页；禁止无界 `Find/SELECT *`。
+- 新增环境变量：`PDM_AI_API_TOKEN`、`PDM_LLM_BASE_URL`（完整 chat/completions）、`PDM_LLM_API_KEY`、`PDM_LLM_MODEL`、`PDM_LLM_FALLBACK_BASE_URL/API_KEY/MODEL`、`PDM_LLM_TIMEOUT_SECONDS=10`、`PDM_LLM_MAX_RETRIES=2`、`PDM_MECHANISM_MODE`、`PDM_MODEL_SERVICE_URL`。只从环境读取，`.env.example` 留空，不写仓库/报告/日志。
+- `PDM_LLM_BASE_URL` 已是完整端点，客户端不得再拼 `/v1/chat/completions`；模型名可写 `modelVersion`，端点与 Key 永不返回。
+- 健康检查与验收统一 `:30030` 的 `/api/v1/health`；P1 不新增外部端口；部署只在 LoopForge Docker 工作区验证，不写实体机 SSH。
 
-### 7.2 凭据与配置
-- compose 对 `PDM_DB_ROOT_PASSWORD/PDM_DB_PASSWORD/PDM_REDIS_PASSWORD/PDM_JWT_SECRET/PDM_SEED_PASSWORD` 一律 `${VAR:?必须显式设置}`，禁止 `:-` 回落；`.env.example` 中这些键为空值，只给 `openssl rand -hex 32` 生成说明；`.env` 被 gitignore。
-- 验收/CI 通过 shell `export` 注入；缺任一变量 `docker compose config` 即失败。`PDM_ENV=prod` 时后端拒绝 SQLite 与占位/短密钥。
-- `PDM_SSO_MODE=mock`、`PDM_IMPORT_DIR=/app/data/imports`、`PDM_TRUSTED_PROXIES=172.16.0.0/12`（仅 compose 内网 nginx 网段；默认空）由 compose 显式设置。
+### 8.1 前端交互
+- 严重告警卡片显示「AI 建议生成中/成功/失败」，失败给重试；诊断页展示 Top3 概率、置信度标签、分析/建议/安全提示/引用。
+- 知识库页最小 CRUD；删除二次确认；检索框支持多选库与 Top5 展示；引用点击回原文；消息列表分页（最新优先）+ 复制 + 重生成 + 反馈。
+- 403 统一「无权限」提示；401 跳登录；不把 mock 数据当真实后端证据。
 
-## 8. 性能 / 安全 / 可观测
+## 9. 性能 / 安全 / 可观测
 
-### 8.1 性能
-设备列表 1 万行 p95 <300ms；导入 1 万行 <60s；导出 5 万行 <30s；分页 `size≤200`；常用过滤列均有索引；组织闭包/菜单 Redis 缓存；导入按行流式计数，超 10001 行立即中止。
+- 性能：故障/隐患/工单列表 p95 <300ms；诊断同步 p95 <3s（不含 LLM），含 LLM ≤12s；问答检索 p95 <300ms；档案/消息分页 `size≤100`；索引覆盖 `org_id/equipment_id/status/occurred_at`；outbox 批量 ≤10。
+- 安全：bcrypt/JWT/Redis denylist 沿用；RBAC + SQL 数据范围双校验；QA owner 校验；LLM 仅内网；日志脱敏；审计只追加；知识库 HTML/脚本不渲染（前端按文本展示）；上传内容长度限制（文档 ≤200k 字符）。
+- 可观测：指标 `pdm_ai_requests_total{contract,status,provider}`、`pdm_ai_llm_latency_ms`、`pdm_ai_degraded_total{reason}`、`pdm_ai_advice_tasks_total{status}`；日志字段白名单；`X-Request-ID` 透传审计与响应。
+- 门禁：`contract.py check`、`scripts/ci.sh`、后端 `go vet/test`、前端 `npm ci/build/test`、AI 测试零 skip；`test-report.md` 必须引用包含 P1 改动的真实 `HEAD`，C-01～C-14 逐条真实栈 HTTP 证据；JWT 只留摘要不落盘；mock/真实分开报告（C-14）。
 
-### 8.2 安全
-bcrypt(cost 12)；JWT + Redis 拒绝名单 fail-closed；RBAC + SQL 数据范围双重校验；参数写仅 ADMIN；GORM 参数化；请求体大小与字段白名单；上传 zip-slip/magic bytes/大小限制；引用检查事务加锁；审计只追加；日志脱敏（不记密码/token/Authorization）；审计 IP 只信受信代理；启动拒绝默认凭据。
-
-### 8.3 可观测与质量门禁
-slog JSON 字段 `ts,level,msg,requestId,actorId,method,path,status,latencyMs,ip`；`/api/v1/health` 检查 DB/Redis 并返回组件状态；审计页提供业务追溯；P0-A 不承诺 Prometheus 指标（P2 补）。
-`scripts/ci.sh` 缺 go/node 必须非 0；A-01/A-02 是权威门禁；AI 门禁为干净系统 Python 的 `unittest`；每个节点 `git add` 提交自己的改动，`test-report.md` 跟踪且报告 SHA 为真实 `HEAD`。
-
-## 9. 风险与限制
+## 10. 风险与限制
 
 | # | 风险/限制 | 处置 |
 |---|---|---|
-| 1 | 组织闭包与能源平台模型不一致（P2 才真联调） | adapter + mock；闭包表独立；P2 只换同步源 |
-| 2 | 22MB 原型图/大文件进入构建上下文 | `.dockerignore` 排除 `docs/` 大图与 `data/`；镜像只拷源码 |
-| 3 | xlsx 解析内存与恶意 zip | excelize 流式读取；第 10001 行中止；50MB/图片上限；zip-slip、magic bytes、重复文件校验 |
-| 4 | 设备字段与原型冲突 | 以 requirement DR-01 四组字段为准；UI 仅调展示顺序 |
-| 5 | 软删与唯一键冲突 | 设备编号全局唯一含软删；点/传感器用生成列唯一索引；恢复前校验 |
-| 6 | 导入幂等并发 | `batch_no` 唯一 + 行锁 + 状态机 + 单事务；重复 commit 返回已存结果 |
-| 7 | 默认凭据导致接管 | 全部凭据必填 + 启动强校验 + `.env` 不入库 + A-18；轮换在 P0-B runbook |
-| 8 | AI 越界拖垮门禁 | P0-A 仅 `/health`、惰性 import、stdlib 测试；P1 再合入并加鉴权 |
-| 9 | 前端 mock 与后端漂移 | 集成测试连真实后端；mock 仅组件单测；A-23 |
-| 10 | 审计 IP 伪造 / Redis 故障放行 | CIDR 白名单 + nginx 覆盖 XFF + fail-closed；A-22/A-25 |
-| 11 | 真实 SSO/组织/时序/AI 均未实现 | 接口占位 + mock；P2/P1 替换 adapter；文档不宣称已完成 |
-| 12 | 单后端实例，导出/导入同步执行 | P0-A 接受；P0-B 引入队列/对象存储；导出限 5 万行 |
-| 13 | 无用户管理/密码重置/多因素 | P0-A 仅种子账号；P2 接平台身份源 |
-| 14 | 审计未做 WORM/外部归档 | 应用层只追加；P2 接平台日志审计；保留策略待定 |
-| 15 | 仅本机 HTTP，TLS 在 P2 | 生产入口由平台网关终止 TLS；P0-A 不暴露公网 |
-| 16 | 无自动备份 | P0-A 不承诺；runbook 仅手工 `mysqldump`，备份脚本顺延 P0-B（OPEN-10） |
+| 1 | 真实机理服务未提供，规则桩准确率不可承诺 | adapter + `STUB`/`mock=true` 标注；报告不得写训练模型通过 |
+| 2 | LLM 端点不稳定/限流/超时 | 双模型 + 10s 超时 + 2 次快速重试 + 熔断 + 规则降级；同步 12s 预算 |
+| 3 | 工业数据出内网合规 | 仅内网端点；日志/审计/响应不落原文；上下文只传必要片段 |
+| 4 | 引用幻觉 | 只传 Top5、只允许白名单 chunkId；越界剔除/降级；前端可回原文 |
+| 5 | 知识库规模增大导致内存/检索退化 | MySQL ngram + LIMIT 5；不做内存全量索引；P2 可换向量库 |
+| 6 | 会话/档案数据增长 | 分页 + 180 天清理；索引；禁止全表读入内存 |
+| 7 | 关闭重复加分/并发状态迁移 | `health_changes` 唯一键 + 行锁 + 乐观锁 + 事务 |
+| 8 | MAINTAINER 权限边界理解偏差 | 明确无 `workorder:write`；`workorder:handle` 限本人；OPEN-P1-03 |
+| 9 | mock 与真实结果混淆 | C-14 分开跑；mock 响应 `mode=STUB/mock=true`；报告分别列结果 |
+| 10 | 真实 SSO/组织/联网检索未实现 | 沿用 adapter/mock；`webEnabled=true` 拒绝；不宣称已对接 |
+| 11 | 256MB ai 容器 + 大上下文 | 片段 ≤5×400 字；请求体上限 1MB；不做训练/向量库 |
+| 12 | 审计跨用户泄露 | 只存元数据；QA 正文 owner-only；日志白名单 |
+| 13 | P0-B 历史告警未进档案 | 游标 backfill（≤2 万/批）；失败可重跑幂等；未回填部分标「未验证」 |
+| 14 | 真实 LLM 未配置时 C-14 无法完成 | 报告写 `NOT_RUN/未验证`，不得以 mock 结果替代；P1 验收不通过 |

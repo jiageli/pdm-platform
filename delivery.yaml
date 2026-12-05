@@ -76,12 +76,18 @@ contract:
     - README.md
     - AGENTS.md
     - delivery.yaml
+    - requirement.md
+    - design.md
+    - openapi.yaml
+    - test-report.md
     - docs/README.md
     - docs/architecture.md
     - docs/runbook.md
     - docs/requirement/overview.md
+    - docs/requirement/phases/P1-closed-loop-ai.md
     - backend/go.mod
     - backend/cmd/server/main.go
+    - backend/migrations/000001_auth_org.sql
     - frontend/package.json
     - frontend/src/main.js
     - ai/requirements.txt

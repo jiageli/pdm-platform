@@ -7,20 +7,24 @@ import { createHash, randomUUID } from 'node:crypto'
 const READONLY_PERMISSIONS = [
   'equipment:read', 'parameter:read', 'sensor:read', 'point:read',
   'threshold:read', 'stats:read', 'org:read',
-  'telemetry:read', 'monitor:read', 'alarm:read'
+  'telemetry:read', 'monitor:read', 'alarm:read',
+  'health:read', 'archive:read', 'fault:read', 'hazard:read', 'workorder:read',
+  'ai:ask', 'knowledge:read'
 ]
 
-// 与 requirement §4 一致：参数库全局共享，仅 ADMIN 可写；其余角色只读。
+// 与 requirement §4 一致：参数库全局共享，仅 ADMIN 可写；MAINTAINER 无 workorder:write。
 const ROLE_PERMISSIONS = {
   ADMIN: ['*'],
   DEVICE_MANAGER: [
-    'equipment:read', 'equipment:write', 'equipment:import', 'equipment:export', 'equipment:restore',
-    'parameter:read', 'sensor:read', 'sensor:write', 'point:read', 'point:write',
-    'threshold:read', 'threshold:write', 'audit:read', 'stats:read', 'org:read',
-    'telemetry:read', 'monitor:read', 'alarm:read', 'alarm:handle', 'device_token:manage'
+    ...READONLY_PERMISSIONS,
+    'equipment:write', 'equipment:import', 'equipment:export', 'equipment:restore',
+    'sensor:write', 'point:write', 'threshold:write', 'audit:read',
+    'alarm:handle', 'device_token:manage',
+    'fault:write', 'hazard:write', 'workorder:write', 'workorder:handle',
+    'ai:diagnose'
   ],
-  OPERATOR: READONLY_PERMISSIONS,
-  MAINTAINER: [...READONLY_PERMISSIONS, 'alarm:handle'],
+  OPERATOR: [...READONLY_PERMISSIONS, 'fault:write', 'hazard:write', 'ai:diagnose'],
+  MAINTAINER: [...READONLY_PERMISSIONS, 'alarm:handle', 'fault:write', 'hazard:write', 'workorder:handle', 'ai:diagnose'],
   VIEWER: READONLY_PERMISSIONS
 }
 
@@ -86,7 +90,12 @@ export const MENUS = [
   { id: 'import', title: '批量导入', path: '/equipments/import', icon: '⇪', permission: 'equipment:import' },
   { id: 'audits', title: '审计日志', path: '/audits', icon: '☰', permission: 'audit:read' },
   { id: 'monitor', title: '在线监测', path: '/monitor', icon: '◉', permission: 'monitor:read' },
-  { id: 'alarms', title: '告警中心', path: '/alarms', icon: '⚠', permission: 'alarm:read' }
+  { id: 'alarms', title: '告警中心', path: '/alarms', icon: '⚠', permission: 'alarm:read' },
+  { id: 'faults', title: '故障清单', path: '/faults', icon: '⚑', permission: 'fault:read' },
+  { id: 'hazards', title: '隐患清单', path: '/hazards', icon: '⚐', permission: 'hazard:read' },
+  { id: 'workorders', title: '工单中心', path: '/workorders', icon: '☑', permission: 'workorder:read' },
+  { id: 'qa', title: '智能问答', path: '/ai/qa', icon: '✦', permission: 'ai:ask' },
+  { id: 'knowledge', title: '知识库', path: '/knowledge', icon: '▤', permission: 'knowledge:read' }
 ]
 
 const now = () => new Date().toISOString()
@@ -112,7 +121,67 @@ function createState() {
     quality: [],
     health: new Map(),
     deviceTokens: new Map(),
-    counters: { equipment: 0, parameter: 0, sensor: 0, point: 0, audit: 0, alarm: 0, change: 0, quality: 0, token: 0 }
+    faults: [],
+    hazards: [],
+    workorders: [],
+    archive: [],
+    healthChanges: [],
+    diagnoses: [],
+    advices: [],
+    qaSessions: [],
+    qaMessages: [],
+    knowledgeBases: [
+      {
+        id: '1',
+        code: 'rotating-equipment',
+        name: '旋转设备知识库',
+        description: 'mock 种子：轴承温度/振动处理',
+        status: 'ACTIVE',
+        version: 1,
+        createdAt: now(),
+        updatedAt: now()
+      }
+    ],
+    documents: [
+      {
+        id: '1',
+        kbId: '1',
+        sourceId: 'KB-ROT-001',
+        title: '轴承温度高处理',
+        content: '轴承温度高时，先停机确认，检查润滑油位与油质，必要时更换轴承并复测振动；严禁带电拆检。\n处理完成后记录温度与振动数据，观察 30 分钟。',
+        status: 'ACTIVE',
+        version: 1,
+        createdAt: now(),
+        updatedAt: now()
+      }
+    ],
+    chunks: [
+      {
+        id: '1',
+        kbId: '1',
+        docId: '1',
+        chunkNo: 1,
+        chunkId: 'CH-ROT-001-1',
+        content: '轴承温度高时，先停机确认，检查润滑油位与油质，必要时更换轴承并复测振动；严禁带电拆检。',
+        deletedAt: null,
+        createdAt: now()
+      },
+      {
+        id: '2',
+        kbId: '1',
+        docId: '1',
+        chunkNo: 2,
+        chunkId: 'CH-ROT-001-2',
+        content: '处理完成后记录温度与振动数据，观察 30 分钟。',
+        deletedAt: null,
+        createdAt: now()
+      }
+    ],
+    counters: {
+      equipment: 0, parameter: 0, sensor: 0, point: 0, audit: 0, alarm: 0, change: 0, quality: 0, token: 0,
+      fault: 0, hazard: 0, workorder: 0, archive: 0, healthChange: 0, diagnosis: 0, advice: 0,
+      session: 0, message: 0, kb: 1, doc: 1, chunk: 2
+    }
   }
 }
 
@@ -138,6 +207,8 @@ function parseBody(req) {
 }
 
 function writeCors(res) {
+  res.setHeader('X-PDM-Mock', 'true')
+  res.setHeader('X-PDM-Mock-Version', 'p1-mock-1')
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Request-ID, X-Device-Token')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
@@ -744,6 +815,448 @@ function resolveDevicePrincipal(state, req) {
   return found
 }
 
+
+// ---------------------------------------------------------------------------
+// P1 mock helpers：编号、健康变更、档案、知识库检索、QA、AI 建议
+// ---------------------------------------------------------------------------
+const DANGEROUS_TERMS = ['带电拆检', '带电作业', '不停电', '短接保护', '跳过挂牌']
+
+function userById(id) {
+  return USERS.find((item) => String(item.id) === String(id)) || null
+}
+
+function nextP1No(state, key, prefix) {
+  state.counters[key] += 1
+  const date = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+  return `P1-${prefix}-${date}-${String(state.counters[key]).padStart(6, '0')}`
+}
+
+function equipmentOf(state, id) {
+  return state.equipments.find((item) => String(item.id) === String(id) && !item.deletedAt) || null
+}
+
+function addArchiveEvent(state, equipmentId, eventType, refType, refId, title, summary) {
+  const duplicate = state.archive.some(
+    (item) => item.eventType === eventType && String(item.refId) === String(refId)
+  )
+  if (duplicate) return
+  state.counters.archive += 1
+  state.archive.push({
+    seq: state.counters.archive,
+    orgId: equipmentOf(state, equipmentId)?.orgId || '1',
+    equipmentId: String(equipmentId),
+    eventType,
+    refType,
+    refId: String(refId),
+    title,
+    summary: summary || '',
+    occurredAt: now(),
+    createdAt: now()
+  })
+}
+
+function addHealthChange(state, equipmentId, delta, reasonType, reasonId, note) {
+  const duplicate = state.healthChanges.find(
+    (item) =>
+      item.equipmentId === String(equipmentId) &&
+      item.reasonType === reasonType &&
+      String(item.reasonId) === String(reasonId)
+  )
+  if (duplicate) return duplicate
+  state.counters.healthChange += 1
+  const before = ensureHealth(state, String(equipmentId))
+  const after = Math.max(0, Math.min(100, before + delta))
+  state.health.set(String(equipmentId), after)
+  const equipment = equipmentOf(state, equipmentId)
+  if (equipment) equipment.healthStatus = healthLevel(after)
+  const change = {
+    id: String(state.counters.healthChange),
+    equipmentId: String(equipmentId),
+    scoreBefore: before,
+    scoreAfter: after,
+    delta,
+    reasonType,
+    reasonId: String(reasonId),
+    note: note || '',
+    createdAt: now()
+  }
+  state.healthChanges.unshift(change)
+  addArchiveEvent(state, equipmentId, 'HEALTH', reasonType, `${reasonId}:${state.counters.healthChange}`, `健康分 ${delta >= 0 ? '+' : ''}${delta}`, note || reasonType)
+  return change
+}
+
+function faultView(state, fault) {
+  const equipment = equipmentOf(state, fault.equipmentId)
+  return { ...fault, equipmentCode: equipment?.code || '', equipmentName: equipment?.name || '' }
+}
+
+function hazardView(state, hazard) {
+  const equipment = equipmentOf(state, hazard.equipmentId)
+  return { ...hazard, equipmentCode: equipment?.code || '' }
+}
+
+function workOrderView(state, order) {
+  const assignee = order.assigneeId ? userById(order.assigneeId) : null
+  const equipment = equipmentOf(state, order.equipmentId)
+  return { ...order, assigneeName: assignee?.displayName || order.assigneeName || '', equipmentCode: equipment?.code || '' }
+}
+
+function createFaultRecord(state, equipment, payload, source) {
+  state.counters.fault += 1
+  const confidence = Number(payload.confidence ?? 1)
+  const label = payload.confidenceLabel || (confidence >= 0.75 ? 'CONFIRMED' : confidence >= 0.6 ? 'SUSPECTED' : 'RECORDED')
+  const fault = {
+    id: String(state.counters.fault),
+    faultNo: nextP1No(state, 'fault', 'F'),
+    orgId: equipment.orgId,
+    equipmentId: String(equipment.id),
+    source,
+    sourceId: payload.sourceId ? String(payload.sourceId) : String(state.counters.fault),
+    alarmId: payload.alarmId ? String(payload.alarmId) : null,
+    faultCode: payload.faultCode,
+    faultName: payload.faultName || payload.faultCode,
+    confidence,
+    confidenceLabel: label,
+    severity: payload.severity || 'MINOR',
+    status: payload.status || (label === 'CONFIRMED' ? 'CONFIRMED' : label === 'SUSPECTED' ? 'OBSERVING' : 'RECORDED'),
+    description: payload.description || '',
+    evidence: payload.evidence || [],
+    mechanismMode: payload.mechanismMode || (source === 'MECHANISM' ? 'STUB' : 'MANUAL'),
+    modelVersion: payload.modelVersion || '',
+    occurredAt: payload.occurredAt || now(),
+    closedAt: null,
+    version: 1,
+    createdAt: now(),
+    updatedAt: now()
+  }
+  state.faults.unshift(fault)
+  addHealthChange(state, equipment.id, -30, 'FAULT_CREATE', fault.id, `故障 ${fault.faultNo} 扣分`)
+  addArchiveEvent(state, equipment.id, 'FAULT', 'fault', fault.id, `故障 ${fault.faultNo}`, fault.faultName)
+  addAudit(state, state._currentUser || USERS[0], state._currentReq || { socket: {}, headers: {} }, 'FAULT_CREATE', 'fault', fault.id, null, {
+    faultNo: fault.faultNo,
+    equipmentId: fault.equipmentId,
+    confidence: fault.confidence,
+    confidenceLabel: fault.confidenceLabel,
+    status: fault.status
+  })
+  return fault
+}
+
+function closeFaultRecord(state, fault) {
+  if (fault.status === 'CLOSED') return fault
+  const wasRestored = state.healthChanges.some(
+    (item) => item.reasonType === 'FAULT_CLOSE' && String(item.reasonId) === String(fault.id)
+  )
+  if (!wasRestored) addHealthChange(state, fault.equipmentId, 30, 'FAULT_CLOSE', fault.id, `故障 ${fault.faultNo} 关闭回补`)
+  fault.status = 'CLOSED'
+  fault.closedAt = now()
+  fault.version += 1
+  fault.updatedAt = now()
+  addArchiveEvent(state, fault.equipmentId, 'FAULT', 'fault_close', `${fault.id}:CLOSED`, `故障 ${fault.faultNo} 已关闭`, fault.description)
+  return fault
+}
+
+function closeHazardRecord(state, hazard) {
+  if (hazard.status === 'CLOSED') return hazard
+  const wasRestored = state.healthChanges.some(
+    (item) => item.reasonType === 'HAZARD_CLOSE' && String(item.reasonId) === String(hazard.id)
+  )
+  if (!wasRestored) addHealthChange(state, hazard.equipmentId, 15, 'HAZARD_CLOSE', hazard.id, `隐患 ${hazard.hazardNo} 关闭回补`)
+  hazard.status = 'CLOSED'
+  hazard.closedAt = now()
+  hazard.version += 1
+  hazard.updatedAt = now()
+  addArchiveEvent(state, hazard.equipmentId, 'HAZARD', 'hazard_close', `${hazard.id}:CLOSED`, `隐患 ${hazard.hazardNo} 已关闭`, hazard.closeNote)
+  return hazard
+}
+
+function createHazardRecord(state, equipment, payload) {
+  state.counters.hazard += 1
+  const hazard = {
+    id: String(state.counters.hazard),
+    hazardNo: nextP1No(state, 'hazard', 'H'),
+    orgId: equipment.orgId,
+    equipmentId: String(equipment.id),
+    sourceType: payload.sourceType || 'MANUAL',
+    sourceId: payload.sourceId ? String(payload.sourceId) : String(state.counters.hazard),
+    title: payload.title,
+    description: payload.description || '',
+    severity: payload.severity || 'MINOR',
+    status: 'OPEN',
+    discoveredAt: now(),
+    dueAt: payload.dueAt || null,
+    closedAt: null,
+    closeNote: '',
+    version: 1,
+    createdAt: now(),
+    updatedAt: now()
+  }
+  state.hazards.unshift(hazard)
+  addHealthChange(state, equipment.id, -15, 'HAZARD_CREATE', hazard.id, `隐患 ${hazard.hazardNo} 扣分`)
+  addArchiveEvent(state, equipment.id, 'HAZARD', 'hazard', hazard.id, `隐患 ${hazard.hazardNo}`, hazard.title)
+  return hazard
+}
+
+function tokenizeQuery(query) {
+  const text = String(query || '').toLowerCase()
+  const tokens = new Set()
+  for (const word of text.match(/[a-z0-9_]{2,}/g) || []) tokens.add(word)
+  const compact = text.replace(/\s+/g, '')
+  for (let i = 0; i < compact.length - 1; i += 1) {
+    const token = compact.slice(i, i + 2)
+    if (/[\u4e00-\u9fff]/.test(token) || /[a-z0-9]/.test(token)) tokens.add(token)
+  }
+  return [...tokens]
+}
+
+function activeKbByCode(state, code) {
+  return state.knowledgeBases.find((item) => item.code === code && item.status === 'ACTIVE') || null
+}
+
+function searchChunks(state, query, kbCodes, topK = 5) {
+  const tokens = tokenizeQuery(query)
+  if (tokens.length === 0) return []
+  const codes = kbCodes && kbCodes.length ? kbCodes : state.knowledgeBases.filter((item) => item.status === 'ACTIVE').map((item) => item.code)
+  const allowedKbs = codes.map((code) => activeKbByCode(state, code)).filter(Boolean)
+  const allowedIds = new Set(allowedKbs.map((kb) => kb.id))
+  if (allowedIds.size === 0) return []
+  const candidates = state.chunks
+    .filter((chunk) => chunk.deletedAt === null && allowedIds.has(chunk.kbId))
+    .map((chunk) => {
+      const content = chunk.content.toLowerCase()
+      const matched = tokens.filter((token) => content.includes(token))
+      const score = matched.length / tokens.length
+      return { chunk, score, matched: matched.length }
+    })
+    .filter((item) => item.matched > 0 && item.score >= 0.2)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, Math.min(5, Math.max(1, topK)))
+  return candidates.map(({ chunk, score }) => {
+    const doc = state.documents.find((item) => item.id === chunk.docId && item.status === 'ACTIVE')
+    const kb = state.knowledgeBases.find((item) => item.id === chunk.kbId)
+    return {
+      sourceId: doc?.sourceId || '',
+      chunkId: chunk.chunkId,
+      title: doc?.title || '',
+      snippet: chunk.content.slice(0, 180),
+      score: Number(score.toFixed(3)),
+      knowledgeBaseId: kb?.code || '',
+      documentId: chunk.docId,
+      documentUrl: `/api/v1/knowledge/documents/${chunk.docId}?chunkId=${encodeURIComponent(chunk.chunkId)}`
+    }
+  })
+}
+
+function docChunkCount(state, docId) {
+  return state.chunks.filter((chunk) => chunk.docId === String(docId) && chunk.deletedAt === null).length
+}
+
+function kbView(state, kb) {
+  const docs = state.documents.filter((doc) => doc.kbId === kb.id && doc.status === 'ACTIVE')
+  const chunks = state.chunks.filter((chunk) => chunk.kbId === kb.id && chunk.deletedAt === null)
+  return { ...kb, documentCount: docs.length, chunkCount: chunks.length }
+}
+
+function docSummary(state, doc) {
+  return {
+    id: doc.id,
+    kbId: doc.kbId,
+    sourceId: doc.sourceId,
+    title: doc.title,
+    contentLength: doc.content.length,
+    chunkCount: docChunkCount(state, doc.id),
+    status: doc.status,
+    version: doc.version,
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt
+  }
+}
+
+function reindexDocument(state, doc) {
+  for (const chunk of state.chunks) {
+    if (chunk.docId === doc.id && chunk.deletedAt === null) chunk.deletedAt = now()
+  }
+  const size = 320
+  const overlap = 64
+  let start = 0
+  let chunkNo = 0
+  while (start < doc.content.length) {
+    const content = doc.content.slice(start, start + size)
+    if (!content.trim()) break
+    chunkNo += 1
+    state.counters.chunk += 1
+    state.chunks.push({
+      id: String(state.counters.chunk),
+      kbId: doc.kbId,
+      docId: doc.id,
+      chunkNo,
+      chunkId: `CH-${doc.sourceId}-${chunkNo}`,
+      content,
+      deletedAt: null,
+      createdAt: now()
+    })
+    if (start + size >= doc.content.length) break
+    start += size - overlap
+  }
+}
+
+function qaMessagePage(state, sessionId, url) {
+  const all = state.qaMessages.filter((item) => item.sessionId === sessionId)
+  const page = Math.max(1, Number(url.searchParams.get('page') || 1))
+  const size = Math.min(100, Math.max(1, Number(url.searchParams.get('size') || 20)))
+  const end = Math.max(0, all.length - (page - 1) * size)
+  const start = Math.max(0, all.length - page * size)
+  return { items: all.slice(start, end), total: all.length, page, size }
+}
+
+function createQaSessionRecord(state, user, title) {
+  state.counters.session += 1
+  const session = {
+    id: String(state.counters.session),
+    orgId: String(user.orgId),
+    userId: String(user.id),
+    title: String(title || '新会话').slice(0, 128),
+    status: 'ACTIVE',
+    messageCount: 0,
+    lastMessageAt: null,
+    createdAt: now(),
+    updatedAt: now()
+  }
+  state.qaSessions.unshift(session)
+  return session
+}
+
+function appendQaMessage(state, session, user, role, content, extra = {}) {
+  state.counters.message += 1
+  const message = {
+    id: String(state.counters.message),
+    sessionId: session.id,
+    orgId: session.orgId,
+    userId: sectionUser(user),
+    role,
+    content,
+    citations: extra.citations || [],
+    status: extra.status || (role === 'USER' ? 'OK' : 'OK'),
+    source: extra.source || (role === 'USER' ? 'GENERAL' : 'RAG'),
+    modelVersion: extra.modelVersion || '',
+    degraded: Boolean(extra.degraded),
+    degradedReason: extra.degradedReason || null,
+    feedbackRating: null,
+    feedbackReason: '',
+    regeneratedFrom: extra.regeneratedFrom || null,
+    createdAt: now()
+  }
+  state.qaMessages.push(message)
+  session.messageCount += 1
+  session.lastMessageAt = message.createdAt
+  session.updatedAt = message.createdAt
+  return message
+}
+
+function sectionUser(user) {
+  return String(user?.id || '0')
+}
+
+function qaMessageView(message) {
+  return { ...message, citations: message.citations || [] }
+}
+
+function buildQaAnswer(state, session, question, citations, status, options = {}) {
+  let answer = options.answer || ''
+  if (!answer) {
+    if (status === 'BLOCKED') {
+      answer = '该问题涉及带电作业风险，已拦截。正确做法：先停电、验电、挂牌上锁，确认无残余能量后再拆检；不得输出带电拆检步骤。'
+    } else if (status === 'NO_HIT') {
+      answer = '知识库中没有检索到相关内容，当前无法给出具体处理步骤（不知道）。请补充知识库文档或改问其他问题。'
+    } else {
+      answer = `根据知识库检索结果：${citations.map((item) => item.snippet).join(' ')} 处理前请先停机、验电、挂牌上锁，涉及拆解/电气作业须由持证人员执行。`
+    }
+  }
+  const assistant = appendQaMessage(state, session, state._currentUser || USERS[0], 'ASSISTANT', answer, {
+    citations,
+    status,
+    source: status === 'BLOCKED' ? 'GENERAL' : citations.length ? 'RAG' : 'GENERAL',
+    modelVersion: 'rules-stub-v1',
+    degraded: status !== 'OK',
+    degradedReason: options.degradedReason || (status === 'BLOCKED' ? '输入命中危险操作规则，已拦截且未调用 LLM' : status === 'NO_HIT' ? '检索无命中，不调用 LLM' : null)
+  })
+  return {
+    messageId: assistant.id,
+    sessionId: session.id,
+    status,
+    answer,
+    citations,
+    citationMode: citations.length ? 'KB' : 'GENERAL',
+    noHit: status === 'NO_HIT',
+    blocked: status === 'BLOCKED',
+    source: assistant.source,
+    safetyNotice: status === 'BLOCKED' ? '停电、验电、挂牌上锁；禁止带电拆检。' : '',
+    degraded: status !== 'OK',
+    degradedReason: assistant.degradedReason,
+    retryable: false,
+    modelVersion: 'rules-stub-v1',
+    webEnabled: false,
+    webStatus: 'DISABLED',
+    generatedAt: assistant.createdAt
+  }
+}
+
+function buildAdvice(state, diagnosis, input) {
+  const fault = diagnosis.faultIds?.length
+    ? state.faults.find((item) => String(item.id) === String(diagnosis.faultIds[0]))
+    : null
+  const alarm = diagnosis.alarmId ? state.alarms.find((item) => String(item.id) === String(diagnosis.alarmId)) : null
+  const equipmentId = diagnosis.equipmentId
+  const faultName = fault?.faultName || fault?.faultCode || '设备异常'
+  const citations = searchChunks(state, `${faultName} 轴承 温度`, input.knowledgeBaseIds || [], 5)
+  state.counters.advice += 1
+  const advice = {
+    id: String(state.counters.advice),
+    adviceNo: nextP1No(state, 'advice', 'A'),
+    equipmentId,
+    diagnosisId: diagnosis.diagnosisId,
+    faultId: fault?.id || input.faultId || null,
+    alarmId: alarm?.id || input.alarmId || null,
+    status: 'DEGRADED',
+    source: 'RULES',
+    modelVersion: 'rules-stub-v1',
+    analysis: `机理候选 ${faultName}，置信度 ${Number(diagnosis.confidence || 0).toFixed(2)}（${diagnosis.confidenceLabel}）。建议先停机隔离，检查润滑/振动/温度，再按检修规程复核。`,
+    suggestions: [
+      `1. 停机并执行停电、验电、挂牌上锁，确认设备无残余能量。`,
+      `2. 检查${faultName}相关润滑、紧固与振动测点，记录温度趋势。`,
+      `3. 处理完成后复测振动/温度并观察 30 分钟，超限则升级检修。`
+    ],
+    actions: [
+      { index: 1, action: '停机隔离', object: `设备 #${equipmentId}`, frequency: '本次', deadline: '立即', text: '停电、验电、挂牌上锁' },
+      { index: 2, action: '检查润滑与紧固', object: faultName, frequency: '每次检修', deadline: '4 小时内', text: '按检修规程逐项确认并拍照留档' },
+      { index: 3, action: '复测振动/温度', object: '轴承/测点', frequency: '处理后 30 分钟', deadline: '当班', text: '超阈值升级处理' }
+    ],
+    safetyNotice: '涉及停机/拆解/电气作业必须停电、验电、挂牌上锁，由持证人员执行；禁止带电拆检。',
+    citations,
+    citationMode: citations.length ? 'KB' : 'GENERAL',
+    degraded: true,
+    degradedReason: '规则兜底：mock 环境未调用真实大模型（mock=true，modelVersion=rules-stub-v1）',
+    retryable: false,
+    safetyRetries: 0,
+    latencyMs: 12,
+    generatedAt: now(),
+    createdAt: now()
+  }
+  state.advices.unshift(advice)
+  addArchiveEvent(state, equipmentId, 'ADVICE', 'advice', advice.id, `AI 建议 ${advice.adviceNo}`, advice.status)
+  addAudit(state, state._currentUser || USERS[0], state._currentReq || { socket: {}, headers: {} }, 'AI_ADVICE', 'ai_advice', advice.id, null, {
+    status: advice.status,
+    answerLength: advice.analysis.length,
+    citationIds: citations.map((item) => item.chunkId),
+    modelVersion: advice.modelVersion,
+    provider: 'rules-stub',
+    llmCalled: false,
+    degraded: true,
+    degradedReasonCode: 'MOCK_RULES'
+  })
+  return advice
+}
+
 export function createMockServer() {
   const state = createState()
   const sessions = new Map()
@@ -788,6 +1301,10 @@ export function createMockServer() {
       }
       const devicePrincipal = resolveDevicePrincipal(state, req)
       if (!user && !devicePrincipal) return fail(res, 401, 'UNAUTHORIZED', '未登录或 token 已失效')
+      if (user) {
+        state._currentUser = user
+        state._currentReq = req
+      }
       if (devicePrincipal) {
         if (path === '/api/v1/telemetry/points' && method === 'POST') {
           return handleTelemetryIngest(req, res, state, devicePrincipal, json)
@@ -1471,6 +1988,847 @@ export function createMockServer() {
         const audit = state.audits.find((item) => item.id === auditMatch[1])
         if (!audit) return fail(res, 404, 'NOT_FOUND', '审计记录不存在')
         return send(res, 200, audit)
+      }
+
+
+      // ==================================================================
+      // P1：故障 / 隐患 / 工单 / 健康 / 档案 / AI / 问答 / 知识库
+      // ==================================================================
+      if (path === '/api/v1/faults' && method === 'GET') {
+        if (!hasPerm(user, 'fault:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        let items = state.faults
+          .filter((fault) => {
+            const equipment = equipmentOf(state, fault.equipmentId)
+            return equipment && inScope(user, equipment.orgId)
+          })
+          .map((fault) => faultView(state, fault))
+        const equipmentId = url.searchParams.get('equipmentId') || ''
+        const status = url.searchParams.get('status') || ''
+        const source = url.searchParams.get('source') || ''
+        const label = url.searchParams.get('confidenceLabel') || ''
+        const from = url.searchParams.get('from') || ''
+        const to = url.searchParams.get('to') || ''
+        if (equipmentId) items = items.filter((item) => item.equipmentId === equipmentId)
+        if (status) items = items.filter((item) => item.status === status)
+        if (source) items = items.filter((item) => item.source === source)
+        if (label) items = items.filter((item) => item.confidenceLabel === label)
+        if (from) items = items.filter((item) => new Date(item.occurredAt) >= new Date(from))
+        if (to) items = items.filter((item) => new Date(item.occurredAt) <= new Date(to))
+        items = items.sort((a, b) => new Date(b.occurredAt) - new Date(a.occurredAt))
+        return send(res, 200, paginated(items, url))
+      }
+      if (path === '/api/v1/faults' && method === 'POST') {
+        if (!hasPerm(user, 'fault:write')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        if (!json?.equipmentId || !json?.faultCode) return fail(res, 400, 'VALIDATION_FAILED', 'equipmentId 与 faultCode 必填')
+        const equipment = equipmentOf(state, json.equipmentId)
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        const fault = createFaultRecord(state, equipment, {
+          ...json,
+          status: json.status || 'CONFIRMED',
+          confidence: json.confidence ?? 1,
+          confidenceLabel: json.confidenceLabel || 'CONFIRMED',
+          sourceId: json.clientRequestId
+        }, 'MANUAL')
+        return send(res, 201, faultView(state, fault))
+      }
+      const alarmFaultMatch = path.match(/^\/api\/v1\/alarms\/(\d+)\/fault$/)
+      if (alarmFaultMatch && method === 'POST') {
+        if (!hasPerm(user, 'fault:write')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const alarm = state.alarms.find((item) => item.id === alarmFaultMatch[1])
+        if (!alarm) return fail(res, 404, 'NOT_FOUND', '告警不存在')
+        const equipment = equipmentOf(state, alarm.deviceId)
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        const existing = state.faults.find((fault) => fault.source === 'ALARM' && String(fault.alarmId) === alarm.id)
+        if (existing) return send(res, 200, faultView(state, existing))
+        const confidence = alarm.level === 'STOP' ? 0.95 : alarm.level === 'CRITICAL' ? 0.9 : alarm.level === 'ALARM' ? 0.8 : 0.65
+        const fault = createFaultRecord(state, equipment, {
+          faultCode: json?.faultCode || `ALARM_${alarm.type}`,
+          faultName: json?.faultName || `告警转故障 ${alarm.paramCode}`,
+          severity: json?.severity || (['STOP', 'CRITICAL'].includes(alarm.level) ? 'CRITICAL' : 'MAJOR'),
+          confidence,
+          confidenceLabel: confidence >= 0.75 ? 'CONFIRMED' : 'SUSPECTED',
+          status: confidence >= 0.75 ? 'CONFIRMED' : 'OBSERVING',
+          alarmId: alarm.id,
+          sourceId: alarm.id,
+          description: json?.note || '',
+          evidence: [`告警等级 ${alarm.level}`, `参数 ${alarm.paramCode}`, `最后发生 ${alarm.lastTs}`]
+        }, 'ALARM')
+        return send(res, 201, faultView(state, fault))
+      }
+      const faultCloseMatch = path.match(/^\/api\/v1\/faults\/(\d+)\/close$/)
+      if (faultCloseMatch && method === 'POST') {
+        if (!hasPerm(user, 'fault:write')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const fault = state.faults.find((item) => item.id === faultCloseMatch[1])
+        if (!fault) return fail(res, 404, 'NOT_FOUND', '故障不存在')
+        const equipment = equipmentOf(state, fault.equipmentId)
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        if (fault.status === 'CLOSED') return send(res, 200, faultView(state, fault))
+        if (!json?.version || Number(json.version) !== fault.version) {
+          return fail(res, 409, 'VERSION_CONFLICT', '版本冲突，请刷新后重试', { field: 'version', currentVersion: fault.version })
+        }
+        if (json?.closeNote) fault.closeNote = String(json.closeNote)
+        closeFaultRecord(state, fault)
+        addAudit(state, user, req, 'FAULT_CLOSE', 'fault', fault.id, { status: 'HANDLING' }, { status: 'CLOSED', closeNote: fault.closeNote || '' })
+        return send(res, 200, faultView(state, fault))
+      }
+      const faultMatch = path.match(/^\/api\/v1\/faults\/(\d+)$/)
+      if (faultMatch) {
+        const fault = state.faults.find((item) => item.id === faultMatch[1])
+        if (!fault) return fail(res, 404, 'NOT_FOUND', '故障不存在')
+        const equipment = equipmentOf(state, fault.equipmentId)
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        if (method === 'GET') {
+          if (!hasPerm(user, 'fault:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+          return send(res, 200, faultView(state, fault))
+        }
+        if (method === 'PUT') {
+          if (!hasPerm(user, 'fault:write')) return fail(res, 403, 'FORBIDDEN', '无权限')
+          if (!json?.version || Number(json.version) !== fault.version) {
+            return fail(res, 409, 'VERSION_CONFLICT', '版本冲突，请刷新后重试', { field: 'version', currentVersion: fault.version })
+          }
+          if (json.status) {
+            const allowed = {
+              RECORDED: ['CONFIRMED', 'HANDLING', 'IGNORED'],
+              OBSERVING: ['CONFIRMED', 'HANDLING', 'IGNORED'],
+              CONFIRMED: ['HANDLING', 'IGNORED'],
+              HANDLING: ['IGNORED']
+            }
+            if (!(allowed[fault.status] || []).includes(json.status)) {
+              return fail(res, 409, 'INVALID_TRANSITION', `非法状态迁移：${fault.status} → ${json.status}`)
+            }
+            fault.status = json.status
+          }
+          if (json.severity) fault.severity = json.severity
+          if (json.description !== undefined) fault.description = String(json.description)
+          if (json.note) fault.handleNote = String(json.note)
+          fault.version += 1
+          fault.updatedAt = now()
+          addArchiveEvent(state, fault.equipmentId, 'FAULT', 'fault_update', `${fault.id}:${fault.status}:${fault.version}`, `故障 ${fault.faultNo} 状态更新`, fault.status)
+          addAudit(state, user, req, 'FAULT_UPDATE', 'fault', fault.id, null, { status: fault.status, version: fault.version })
+          return send(res, 200, faultView(state, fault))
+        }
+        return fail(res, 405, 'METHOD_NOT_ALLOWED', '不支持的方法')
+      }
+
+      if (path === '/api/v1/hazards' && method === 'GET') {
+        if (!hasPerm(user, 'hazard:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        let items = state.hazards
+          .filter((hazard) => {
+            const equipment = equipmentOf(state, hazard.equipmentId)
+            return equipment && inScope(user, equipment.orgId)
+          })
+          .map((hazard) => hazardView(state, hazard))
+        const equipmentId = url.searchParams.get('equipmentId') || ''
+        const status = url.searchParams.get('status') || ''
+        if (equipmentId) items = items.filter((item) => item.equipmentId === equipmentId)
+        if (status) items = items.filter((item) => item.status === status)
+        items = items.sort((a, b) => new Date(b.discoveredAt) - new Date(a.discoveredAt))
+        return send(res, 200, paginated(items, url))
+      }
+      if (path === '/api/v1/hazards' && method === 'POST') {
+        if (!hasPerm(user, 'hazard:write')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        if (!json?.equipmentId || !json?.title) return fail(res, 400, 'VALIDATION_FAILED', 'equipmentId 与 title 必填')
+        const equipment = equipmentOf(state, json.equipmentId)
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        const hazard = createHazardRecord(state, equipment, json)
+        addAudit(state, user, req, 'HAZARD_CREATE', 'hazard', hazard.id, null, { hazardNo: hazard.hazardNo, status: hazard.status })
+        return send(res, 201, hazardView(state, hazard))
+      }
+      const hazardCloseMatch = path.match(/^\/api\/v1\/hazards\/(\d+)\/close$/)
+      if (hazardCloseMatch && method === 'POST') {
+        if (!hasPerm(user, 'hazard:write')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const hazard = state.hazards.find((item) => item.id === hazardCloseMatch[1])
+        if (!hazard) return fail(res, 404, 'NOT_FOUND', '隐患不存在')
+        const equipment = equipmentOf(state, hazard.equipmentId)
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        if (hazard.status === 'CLOSED') return send(res, 200, hazardView(state, hazard))
+        if (!json?.version || Number(json.version) !== hazard.version) {
+          return fail(res, 409, 'VERSION_CONFLICT', '版本冲突，请刷新后重试', { field: 'version', currentVersion: hazard.version })
+        }
+        if (json?.closeNote) hazard.closeNote = String(json.closeNote)
+        closeHazardRecord(state, hazard)
+        addAudit(state, user, req, 'HAZARD_CLOSE', 'hazard', hazard.id, null, { status: 'CLOSED' })
+        return send(res, 200, hazardView(state, hazard))
+      }
+      const hazardMatch = path.match(/^\/api\/v1\/hazards\/(\d+)$/)
+      if (hazardMatch) {
+        const hazard = state.hazards.find((item) => item.id === hazardMatch[1])
+        if (!hazard) return fail(res, 404, 'NOT_FOUND', '隐患不存在')
+        const equipment = equipmentOf(state, hazard.equipmentId)
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        if (method === 'GET') {
+          if (!hasPerm(user, 'hazard:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+          return send(res, 200, hazardView(state, hazard))
+        }
+        if (method === 'PUT') {
+          if (!hasPerm(user, 'hazard:write')) return fail(res, 403, 'FORBIDDEN', '无权限')
+          if (!json?.version || Number(json.version) !== hazard.version) {
+            return fail(res, 409, 'VERSION_CONFLICT', '版本冲突，请刷新后重试', { field: 'version', currentVersion: hazard.version })
+          }
+          if (json.status) {
+            const allowed = { OPEN: ['HANDLING', 'IGNORED'], HANDLING: ['IGNORED'], CLOSED: [], IGNORED: [] }
+            if (!(allowed[hazard.status] || []).includes(json.status)) {
+              return fail(res, 409, 'INVALID_TRANSITION', `非法状态迁移：${hazard.status} → ${json.status}`)
+            }
+            hazard.status = json.status
+          }
+          if (json.title) hazard.title = String(json.title)
+          if (json.description !== undefined) hazard.description = String(json.description)
+          if (json.severity) hazard.severity = json.severity
+          if (json.dueAt !== undefined) hazard.dueAt = json.dueAt
+          hazard.version += 1
+          hazard.updatedAt = now()
+          addArchiveEvent(state, hazard.equipmentId, 'HAZARD', 'hazard_update', `${hazard.id}:${hazard.status}:${hazard.version}`, `隐患 ${hazard.hazardNo} 状态更新`, hazard.status)
+          return send(res, 200, hazardView(state, hazard))
+        }
+        return fail(res, 405, 'METHOD_NOT_ALLOWED', '不支持的方法')
+      }
+
+      if (path === '/api/v1/workorders' && method === 'GET') {
+        if (!hasPerm(user, 'workorder:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        let items = state.workorders
+          .filter((order) => {
+            const equipment = equipmentOf(state, order.equipmentId)
+            return equipment && inScope(user, equipment.orgId)
+          })
+          .map((order) => workOrderView(state, order))
+        const equipmentId = url.searchParams.get('equipmentId') || ''
+        const status = url.searchParams.get('status') || ''
+        const assigneeId = url.searchParams.get('assigneeId') || ''
+        if (equipmentId) items = items.filter((item) => item.equipmentId === equipmentId)
+        if (status) items = items.filter((item) => item.status === status)
+        if (assigneeId) items = items.filter((item) => String(item.assigneeId || '') === assigneeId)
+        items = items.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+        return send(res, 200, paginated(items, url))
+      }
+      if (path === '/api/v1/workorders' && method === 'POST') {
+        if (!hasPerm(user, 'workorder:write')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        if (!json?.title) return fail(res, 400, 'VALIDATION_FAILED', 'title 必填')
+        let equipment = null
+        let fault = null
+        let hazard = null
+        if (json.faultId) {
+          fault = state.faults.find((item) => item.id === String(json.faultId))
+          if (!fault) return fail(res, 404, 'NOT_FOUND', '故障不存在')
+          equipment = equipmentOf(state, fault.equipmentId)
+        } else if (json.hazardId) {
+          hazard = state.hazards.find((item) => item.id === String(json.hazardId))
+          if (!hazard) return fail(res, 404, 'NOT_FOUND', '隐患不存在')
+          equipment = equipmentOf(state, hazard.equipmentId)
+        } else if (json.equipmentId) {
+          equipment = equipmentOf(state, json.equipmentId)
+        }
+        if (!equipment) return fail(res, 400, 'VALIDATION_FAILED', '工单必须关联故障、隐患或设备')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        const assignee = json.assigneeId ? userById(json.assigneeId) : null
+        state.counters.workorder += 1
+        const order = {
+          id: String(state.counters.workorder),
+          orderNo: nextP1No(state, 'workorder', 'W'),
+          orgId: equipment.orgId,
+          equipmentId: equipment.id,
+          faultId: fault?.id || null,
+          hazardId: hazard?.id || null,
+          type: json.type || 'REPAIR',
+          priority: json.priority || 'NORMAL',
+          title: String(json.title),
+          description: json.description || '',
+          status: assignee ? 'ASSIGNED' : 'PENDING',
+          assigneeId: assignee ? String(assignee.id) : null,
+          dueAt: json.dueAt || null,
+          startedAt: null,
+          doneAt: null,
+          closedAt: null,
+          closeNote: '',
+          version: 1,
+          createdAt: now(),
+          updatedAt: now()
+        }
+        state.workorders.unshift(order)
+        addArchiveEvent(state, equipment.id, 'WORKORDER', 'workorder', `${order.id}:CREATE`, `工单 ${order.orderNo} 已创建`, order.title)
+        addAudit(state, user, req, 'WORKORDER_CREATE', 'workorder', order.id, null, { orderNo: order.orderNo, status: order.status })
+        return send(res, 201, workOrderView(state, order))
+      }
+      const workorderTransitionMatch = path.match(/^\/api\/v1\/workorders\/(\d+)\/transitions$/)
+      if (workorderTransitionMatch && method === 'POST') {
+        const order = state.workorders.find((item) => item.id === workorderTransitionMatch[1])
+        if (!order) return fail(res, 404, 'NOT_FOUND', '工单不存在')
+        const equipment = equipmentOf(state, order.equipmentId)
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        const action = json?.action
+        const required = ['ASSIGN', 'CANCEL'].includes(action) ? 'workorder:write' : 'workorder:handle'
+        if (!hasPerm(user, required)) return fail(res, 403, 'FORBIDDEN', '无权限')
+        if (!json?.version || Number(json.version) !== order.version) {
+          return fail(res, 409, 'VERSION_CONFLICT', '版本冲突，请刷新后重试', { field: 'version', currentVersion: order.version })
+        }
+        if (['START', 'COMPLETE', 'CLOSE'].includes(action)) {
+          if (String(order.assigneeId || '') !== String(user.id) && !user.roles.includes('ADMIN')) {
+            return fail(res, 403, 'FORBIDDEN', 'workorder:handle 仅限本人被派工单')
+          }
+        }
+        const allowed = {
+          PENDING: ['ASSIGN', 'CANCEL'],
+          ASSIGNED: ['START', 'CANCEL', 'ASSIGN'],
+          IN_PROGRESS: ['COMPLETE', 'CANCEL'],
+          DONE: ['CLOSE'],
+          CLOSED: [],
+          CANCELLED: []
+        }
+        if (!(allowed[order.status] || []).includes(action)) {
+          return fail(res, 409, 'INVALID_TRANSITION', `非法状态迁移：${order.status} + ${action}`)
+        }
+        if (action === 'ASSIGN') {
+          if (!json.assigneeId) return fail(res, 400, 'VALIDATION_FAILED', 'ASSIGN 必须指定 assigneeId')
+          if (!userById(json.assigneeId)) return fail(res, 404, 'NOT_FOUND', '处理人不存在')
+          order.assigneeId = String(json.assigneeId)
+          order.status = 'ASSIGNED'
+        } else if (action === 'START') {
+          order.status = 'IN_PROGRESS'
+          order.startedAt = now()
+        } else if (action === 'COMPLETE') {
+          order.status = 'DONE'
+          order.doneAt = now()
+        } else if (action === 'CLOSE') {
+          if (!json?.closeNote || !String(json.closeNote).trim()) return fail(res, 400, 'VALIDATION_FAILED', 'CLOSE 必须填写 closeNote')
+          order.status = 'CLOSED'
+          order.closedAt = now()
+          order.closeNote = String(json.closeNote)
+          if (order.faultId) {
+            const fault = state.faults.find((item) => item.id === String(order.faultId))
+            if (fault) closeFaultRecord(state, fault)
+          }
+          if (order.hazardId) {
+            const hazard = state.hazards.find((item) => item.id === String(order.hazardId))
+            if (hazard) closeHazardRecord(state, hazard)
+          }
+        } else if (action === 'CANCEL') {
+          order.status = 'CANCELLED'
+        }
+        order.version += 1
+        order.updatedAt = now()
+        addArchiveEvent(state, order.equipmentId, 'WORKORDER', 'workorder_transition', `${order.id}:${action}:${order.version}`, `工单 ${order.orderNo} ${action}`, order.status)
+        addAudit(state, user, req, 'WORKORDER_TRANSITION', 'workorder', order.id, null, { action, status: order.status, version: order.version })
+        return send(res, 200, workOrderView(state, order))
+      }
+      const workorderMatch = path.match(/^\/api\/v1\/workorders\/(\d+)$/)
+      if (workorderMatch) {
+        const order = state.workorders.find((item) => item.id === workorderMatch[1])
+        if (!order) return fail(res, 404, 'NOT_FOUND', '工单不存在')
+        const equipment = equipmentOf(state, order.equipmentId)
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        if (method === 'GET') {
+          if (!hasPerm(user, 'workorder:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+          return send(res, 200, workOrderView(state, order))
+        }
+        if (method === 'PUT') {
+          if (!hasPerm(user, 'workorder:write')) return fail(res, 403, 'FORBIDDEN', '无权限')
+          if (!json?.version || Number(json.version) !== order.version) {
+            return fail(res, 409, 'VERSION_CONFLICT', '版本冲突', { field: 'version', currentVersion: order.version })
+          }
+          if (json.title) order.title = String(json.title)
+          if (json.description !== undefined) order.description = String(json.description)
+          if (json.priority) order.priority = json.priority
+          if (json.assigneeId !== undefined) order.assigneeId = json.assigneeId ? String(json.assigneeId) : null
+          if (json.dueAt !== undefined) order.dueAt = json.dueAt
+          order.version += 1
+          order.updatedAt = now()
+          return send(res, 200, workOrderView(state, order))
+        }
+      }
+
+      const healthMatch = path.match(/^\/api\/v1\/equipments\/(\d+)\/health$/)
+      if (healthMatch && method === 'GET') {
+        if (!hasPerm(user, 'health:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const equipment = equipmentOf(state, healthMatch[1])
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        const deductions = state.healthChanges
+          .filter((item) => item.equipmentId === equipment.id && item.delta < 0)
+          .slice(0, 10)
+          .map((item) => ({ ruleCode: item.reasonType, delta: item.delta, reason: item.note, reasonId: item.reasonId, occurredAt: item.createdAt }))
+        return send(res, 200, {
+          equipmentId: equipment.id,
+          score: ensureHealth(state, equipment.id),
+          level: healthLevel(ensureHealth(state, equipment.id)),
+          deductions,
+          sameDayDedup: true,
+          lastCalculatedAt: now()
+        })
+      }
+      const healthHistoryMatch = path.match(/^\/api\/v1\/equipments\/(\d+)\/health-history$/)
+      if (healthHistoryMatch && method === 'GET') {
+        if (!hasPerm(user, 'health:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const equipment = equipmentOf(state, healthHistoryMatch[1])
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        const items = state.healthChanges.filter((item) => item.equipmentId === equipment.id)
+        return send(res, 200, paginated(items, url))
+      }
+      const healthReportMatch = path.match(/^\/api\/v1\/equipments\/(\d+)\/health-report$/)
+      if (healthReportMatch && method === 'GET') {
+        if (!hasPerm(user, 'health:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const equipment = equipmentOf(state, healthReportMatch[1])
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        const windowDays = Math.min(90, Math.max(1, Number(url.searchParams.get('windowDays') || 30)))
+        const since = Date.now() - windowDays * 86_400_000
+        const deductions = state.healthChanges
+          .filter((item) => item.equipmentId === equipment.id && item.delta < 0 && new Date(item.createdAt).getTime() >= since)
+          .map((item) => ({ ruleCode: item.reasonType, delta: item.delta, reason: item.note, reasonId: item.reasonId, occurredAt: item.createdAt }))
+        const topFaults = state.faults
+          .filter((fault) => fault.equipmentId === equipment.id)
+          .sort((a, b) => Number(b.confidence) - Number(a.confidence))
+          .slice(0, 3)
+          .map((fault) => faultView(state, fault))
+        const score = ensureHealth(state, equipment.id)
+        return send(res, 200, {
+          equipmentId: equipment.id,
+          generatedAt: now(),
+          score,
+          level: healthLevel(score),
+          windowDays,
+          deductions,
+          topFaults,
+          recommendations: topFaults.length
+            ? topFaults.map((fault) => `复核 ${fault.faultName || fault.faultCode}，按检修规程处理并复测。`)
+            : ['保持定期巡检与润滑保养，关注振动/温度趋势。'],
+          disclaimer: '健康诊断报告由规则聚合生成，不调用大模型；仅供检修参考。'
+        })
+      }
+      const archiveMatch = path.match(/^\/api\/v1\/equipments\/(\d+)\/archive$/)
+      if (archiveMatch && method === 'GET') {
+        if (!hasPerm(user, 'archive:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const equipment = equipmentOf(state, archiveMatch[1])
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        const types = (url.searchParams.get('eventTypes') || '').split(',').filter(Boolean)
+        const from = url.searchParams.get('from') || ''
+        const to = url.searchParams.get('to') || ''
+        let items = state.archive.filter((item) => item.equipmentId === equipment.id)
+        if (types.length) items = items.filter((item) => types.includes(item.eventType))
+        if (from) items = items.filter((item) => new Date(item.occurredAt) >= new Date(from))
+        if (to) items = items.filter((item) => new Date(item.occurredAt) <= new Date(to))
+        items = items.sort((a, b) => new Date(b.occurredAt) - new Date(a.occurredAt) || b.seq - a.seq)
+        return send(res, 200, paginated(items, url))
+      }
+
+      const DIAGNOSIS_SCENARIOS = {
+        GEAR_TOOTH_082: { faultCode: 'GEAR_TOOTH_BREAKAGE', name: '断齿', probability: 0.82, confidenceLabel: 'CONFIRMED', severity: 'CRITICAL' },
+        GEAR_TOOTH_065: { faultCode: 'GEAR_TOOTH_BREAKAGE', name: '断齿（疑似）', probability: 0.65, confidenceLabel: 'SUSPECTED', severity: 'MAJOR' },
+        GEAR_TOOTH_055: { faultCode: 'GEAR_TOOTH_BREAKAGE', name: '断齿（记录）', probability: 0.55, confidenceLabel: 'RECORDED', severity: 'MINOR' }
+      }
+      if (path === '/api/v1/ai/diagnoses' && method === 'POST') {
+        if (!hasPerm(user, 'ai:diagnose')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        if (!json?.equipmentId) return fail(res, 400, 'VALIDATION_FAILED', 'equipmentId 必填')
+        const equipment = equipmentOf(state, json.equipmentId)
+        if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
+        if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        const scenario = json.mockScenario ? DIAGNOSIS_SCENARIOS[json.mockScenario] : null
+        if (json.mockScenario && !scenario) return fail(res, 400, 'VALIDATION_FAILED', '未知 mockScenario')
+        state.counters.diagnosis += 1
+        const diagnosisId = String(state.counters.diagnosis)
+        const candidate = scenario
+        const confidence = candidate?.probability || 0
+        const label = candidate?.confidenceLabel || 'RECORDED'
+        const disposition = label === 'CONFIRMED' ? 'CONFIRMED' : label === 'SUSPECTED' ? 'OBSERVING' : 'RECORDED'
+        const diagnosis = {
+          diagnosisId,
+          diagnosisNo: `P1-D-${String(diagnosisId).padStart(6, '0')}`,
+          equipmentId: equipment.id,
+          alarmId: json.alarmId ? String(json.alarmId) : null,
+          status: candidate ? 'OK' : 'NO_MECHANISM',
+          confidence,
+          confidenceLabel: label,
+          disposition,
+          mechanism: {
+            mode: 'STUB',
+            mock: true,
+            modelVersion: 'rules-stub-v1',
+            condition: 'UNKNOWN',
+            diagnosisEligible: Boolean(candidate),
+            faults: candidate
+              ? [{ faultCode: candidate.faultCode, name: candidate.name, probability: candidate.probability, confidenceLabel: candidate.confidenceLabel, severity: candidate.severity, evidence: ['mockScenario=' + json.mockScenario, '振动特征 2X/3X'] }]
+              : [],
+            notes: candidate ? ['规则桩输出，非训练模型；mock=true'] : ['无明确机理候选，不调用 LLM'],
+            source: 'RULE_STUB',
+            fallbackReason: null
+          },
+          faultIds: [],
+          adviceId: null,
+          degraded: !candidate,
+          degradedReason: candidate ? null : 'NO_MECHANISM',
+          llmCalled: false,
+          createdAt: now()
+        }
+        if (candidate && candidate.probability >= 0.75) {
+          const fault = createFaultRecord(state, equipment, {
+            faultCode: candidate.faultCode,
+            faultName: candidate.name,
+            severity: candidate.severity,
+            confidence: candidate.probability,
+            confidenceLabel: candidate.confidenceLabel,
+            status: 'CONFIRMED',
+            description: 'rules-stub-v1 机理候选自动生成',
+            evidence: ['mockScenario=' + json.mockScenario],
+            sourceId: `diag:${diagnosisId}`,
+            mechanismMode: 'STUB',
+            modelVersion: 'rules-stub-v1'
+          }, 'MECHANISM')
+          diagnosis.faultIds = [fault.id]
+        }
+        state.diagnoses.unshift(diagnosis)
+        return send(res, 200, diagnosis)
+      }
+      const diagnosisMatch = path.match(/^\/api\/v1\/ai\/diagnoses\/(\d+)$/)
+      if (diagnosisMatch && method === 'GET') {
+        if (!hasPerm(user, 'ai:diagnose')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const diagnosis = state.diagnoses.find((item) => item.diagnosisId === diagnosisMatch[1])
+        if (!diagnosis) return fail(res, 404, 'NOT_FOUND', '诊断不存在')
+        const equipment = equipmentOf(state, diagnosis.equipmentId)
+        if (!equipment || !inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        return send(res, 200, diagnosis)
+      }
+      if (path === '/api/v1/ai/advices' && method === 'GET') {
+        if (!hasPerm(user, 'ai:diagnose')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        let items = state.advices.filter((advice) => {
+          const equipment = equipmentOf(state, advice.equipmentId)
+          return equipment && inScope(user, equipment.orgId)
+        })
+        for (const key of ['equipmentId', 'alarmId', 'faultId', 'diagnosisId', 'status']) {
+          const value = url.searchParams.get(key)
+          if (value) items = items.filter((item) => String(item[key] || '') === value)
+        }
+        return send(res, 200, paginated(items, url))
+      }
+      if (path === '/api/v1/ai/advices' && method === 'POST') {
+        if (!hasPerm(user, 'ai:diagnose')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        let diagnosis = null
+        if (json?.diagnosisId) {
+          diagnosis = state.diagnoses.find((item) => item.diagnosisId === String(json.diagnosisId))
+        } else if (json?.faultId) {
+          const fault = state.faults.find((item) => item.id === String(json.faultId))
+          if (!fault) return fail(res, 404, 'NOT_FOUND', '故障不存在')
+          diagnosis = state.diagnoses.find((item) => (item.faultIds || []).map(String).includes(String(json.faultId)))
+        } else if (json?.alarmId) {
+          diagnosis = state.diagnoses.find((item) => String(item.alarmId || '') === String(json.alarmId))
+        }
+        if (!diagnosis || diagnosis.status === 'NO_MECHANISM' || !diagnosis.mechanism?.diagnosisEligible) {
+          const targetId = json?.faultId || json?.diagnosisId || json?.alarmId || ''
+          addAudit(state, user, req, 'AI_ADVICE', 'fault', targetId, null, {
+            status: 'REJECTED',
+            llmCalled: false,
+            degraded: true,
+            degradedReasonCode: 'MECHANISM_REQUIRED'
+          })
+          return fail(res, 409, 'MECHANISM_REQUIRED', '无明确机理结论，禁止调用大模型；请先完成诊断')
+        }
+        const advice = buildAdvice(state, diagnosis, json || {})
+        diagnosis.adviceId = advice.id
+        return send(res, 200, advice)
+      }
+      const adviceRetryMatch = path.match(/^\/api\/v1\/ai\/advices\/(\d+)\/retry$/)
+      if (adviceRetryMatch && method === 'POST') {
+        if (!hasPerm(user, 'ai:diagnose')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const previous = state.advices.find((item) => item.id === adviceRetryMatch[1])
+        if (!previous) return fail(res, 404, 'NOT_FOUND', '建议不存在')
+        const diagnosis = state.diagnoses.find((item) => item.diagnosisId === previous.diagnosisId)
+        if (!diagnosis || diagnosis.status === 'NO_MECHANISM') return fail(res, 409, 'MECHANISM_REQUIRED', '无明确机理结论')
+        const advice = buildAdvice(state, diagnosis, { knowledgeBaseIds: [] })
+        diagnosis.adviceId = advice.id
+        return send(res, 200, advice)
+      }
+      const adviceMatch = path.match(/^\/api\/v1\/ai\/advices\/(\d+)$/)
+      if (adviceMatch && method === 'GET') {
+        if (!hasPerm(user, 'ai:diagnose')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const advice = state.advices.find((item) => item.id === adviceMatch[1])
+        if (!advice) return fail(res, 404, 'NOT_FOUND', '建议不存在')
+        const equipment = equipmentOf(state, advice.equipmentId)
+        if (!equipment || !inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        return send(res, 200, advice)
+      }
+
+      if (path === '/api/v1/ai/qa' && method === 'POST') {
+        if (!hasPerm(user, 'ai:ask')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        if (json?.webEnabled === true) return fail(res, 400, 'WEB_DISABLED', '联网检索已关闭：P1 不允许 webEnabled=true')
+        const question = String(json?.question || '').trim()
+        if (!question) return fail(res, 400, 'VALIDATION_FAILED', 'question 必填')
+        if (question.length > 2000) return fail(res, 400, 'VALIDATION_FAILED', 'question 不能超过 2000 字符')
+        let session = json?.sessionId ? state.qaSessions.find((item) => item.id === String(json.sessionId)) : null
+        if (json?.sessionId && (!session || session.status !== 'ACTIVE' || session.userId !== String(user.id))) {
+          return fail(res, 404, 'NOT_FOUND', '会话不存在')
+        }
+        if (!session) session = createQaSessionRecord(state, user, question.slice(0, 24))
+        appendQaMessage(state, session, user, 'USER', question)
+        const dangerous = DANGEROUS_TERMS.some((term) => question.includes(term))
+        let answer
+        if (dangerous) {
+          answer = buildQaAnswer(state, session, question, [], 'BLOCKED', {
+            answer: '该问题涉及带电作业风险，已拦截。正确做法：先停电、验电、挂牌上锁，确认无残余能量后再拆检；不得输出危险作业步骤。',
+            degradedReason: '输入命中危险操作规则，已拦截且未调用 LLM'
+          })
+        } else {
+          const citations = searchChunks(state, question, json?.knowledgeBaseIds || [], json?.topK || 5)
+          answer = citations.length
+            ? buildQaAnswer(state, session, question, citations, 'OK')
+            : buildQaAnswer(state, session, question, [], 'NO_HIT')
+        }
+        addAudit(state, user, req, 'AI_ASK', 'qa_session', session.id, null, {
+          status: answer.status,
+          answerLength: answer.answer.length,
+          questionLength: question.length,
+          citationIds: (answer.citations || []).map((item) => item.chunkId),
+          modelVersion: answer.modelVersion,
+          provider: 'rules-stub',
+          llmCalled: false,
+          degraded: answer.degraded,
+          degradedReasonCode: answer.degradedReason || '',
+          sessionId: session.id,
+          messageId: answer.messageId
+        })
+        return send(res, 200, answer)
+      }
+      if (path === '/api/v1/ai/qa/sessions' && method === 'GET') {
+        if (!hasPerm(user, 'ai:ask')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const items = state.qaSessions
+          .filter((item) => item.userId === String(user.id) && item.status === 'ACTIVE')
+          .sort((a, b) => new Date(b.lastMessageAt || b.updatedAt) - new Date(a.lastMessageAt || a.updatedAt))
+        return send(res, 200, paginated(items, url))
+      }
+      if (path === '/api/v1/ai/qa/sessions' && method === 'POST') {
+        if (!hasPerm(user, 'ai:ask')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const session = createQaSessionRecord(state, user, json?.title || '新会话')
+        return send(res, 200, session)
+      }
+      const qaMessagesMatch = path.match(/^\/api\/v1\/ai\/qa\/sessions\/(\d+)\/messages$/)
+      if (qaMessagesMatch && method === 'GET') {
+        if (!hasPerm(user, 'ai:ask')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const session = state.qaSessions.find((item) => item.id === qaMessagesMatch[1])
+        if (!session || session.status !== 'ACTIVE' || session.userId !== String(user.id)) {
+          return fail(res, 404, 'NOT_FOUND', '会话不存在')
+        }
+        const pageData = qaMessagePage(state, session.id, url)
+        return send(res, 200, { ...pageData, items: pageData.items.map(qaMessageView) })
+      }
+      const qaFeedbackMatch = path.match(/^\/api\/v1\/ai\/qa\/messages\/(\d+)\/feedback$/)
+      if (qaFeedbackMatch && method === 'POST') {
+        if (!hasPerm(user, 'ai:ask')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const message = state.qaMessages.find((item) => item.id === qaFeedbackMatch[1])
+        if (!message) return fail(res, 404, 'NOT_FOUND', '消息不存在')
+        const session = state.qaSessions.find((item) => item.id === message.sessionId)
+        if (!session || session.status !== 'ACTIVE' || session.userId !== String(user.id)) {
+          return fail(res, 404, 'NOT_FOUND', '消息不存在')
+        }
+        if (!['HELPFUL', 'NOT_HELPFUL'].includes(json?.rating)) return fail(res, 400, 'VALIDATION_FAILED', 'rating 非法')
+        message.feedbackRating = json.rating
+        message.feedbackReason = json.reason ? String(json.reason) : ''
+        return send(res, 200, qaMessageView(message))
+      }
+      const qaRegenerateMatch = path.match(/^\/api\/v1\/ai\/qa\/messages\/(\d+)\/regenerate$/)
+      if (qaRegenerateMatch && method === 'POST') {
+        if (!hasPerm(user, 'ai:ask')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const message = state.qaMessages.find((item) => item.id === qaRegenerateMatch[1])
+        if (!message) return fail(res, 404, 'NOT_FOUND', '消息不存在')
+        const session = state.qaSessions.find((item) => item.id === message.sessionId)
+        if (!session || session.status !== 'ACTIVE' || session.userId !== String(user.id)) {
+          return fail(res, 404, 'NOT_FOUND', '消息不存在')
+        }
+        if (message.role !== 'ASSISTANT') return fail(res, 409, 'INVALID_TRANSITION', '只能对助手消息重新生成')
+        const all = state.qaMessages.filter((item) => item.sessionId === session.id)
+        const index = all.findIndex((item) => item.id === message.id)
+        const questionMessage = [...all.slice(0, index)].reverse().find((item) => item.role === 'USER')
+        const question = questionMessage?.content || ''
+        const dangerous = DANGEROUS_TERMS.some((term) => question.includes(term))
+        const citations = dangerous ? [] : searchChunks(state, question, [], 5)
+        const answer = dangerous
+          ? buildQaAnswer(state, session, question, [], 'BLOCKED', { degradedReason: '输入命中危险操作规则' })
+          : citations.length
+            ? buildQaAnswer(state, session, question, citations, 'OK')
+            : buildQaAnswer(state, session, question, [], 'NO_HIT')
+        answer.messageId = String(state.qaMessages[state.qaMessages.length - 1].id)
+        state.qaMessages[state.qaMessages.length - 1].regeneratedFrom = message.id
+        addAudit(state, user, req, 'AI_REGENERATE', 'qa_message', message.id, null, {
+          status: answer.status,
+          answerLength: answer.answer.length,
+          citationIds: (answer.citations || []).map((item) => item.chunkId),
+          modelVersion: answer.modelVersion,
+          llmCalled: false,
+          degraded: answer.degraded,
+          degradedReasonCode: answer.degradedReason || '',
+          sessionId: session.id,
+          messageId: answer.messageId
+        })
+        return send(res, 200, answer)
+      }
+      const qaSessionMatch = path.match(/^\/api\/v1\/ai\/qa\/sessions\/(\d+)$/)
+      if (qaSessionMatch) {
+        if (!hasPerm(user, 'ai:ask')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const session = state.qaSessions.find((item) => item.id === qaSessionMatch[1])
+        if (!session || session.status !== 'ACTIVE' || session.userId !== String(user.id)) {
+          return fail(res, 404, 'NOT_FOUND', '会话不存在')
+        }
+        if (method === 'GET') return send(res, 200, session)
+        if (method === 'DELETE') {
+          session.status = 'DELETED'
+          session.deletedAt = now()
+          return send(res, 204)
+        }
+      }
+
+      if (path === '/api/v1/knowledge-bases' && method === 'GET') {
+        if (!hasPerm(user, 'knowledge:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const items = state.knowledgeBases.filter((item) => item.status === 'ACTIVE').map((kb) => kbView(state, kb))
+        return send(res, 200, paginated(items, url))
+      }
+      if (path === '/api/v1/knowledge-bases' && method === 'POST') {
+        if (!hasPerm(user, 'knowledge:write')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const code = String(json?.code || '')
+        if (!/^[A-Za-z0-9][A-Za-z0-9_-]{2,63}$/.test(code)) return fail(res, 400, 'VALIDATION_FAILED', 'code 非法', { field: 'code' })
+        if (!json?.name) return fail(res, 400, 'VALIDATION_FAILED', 'name 必填')
+        if (state.knowledgeBases.some((item) => item.code === code)) return fail(res, 409, 'DUPLICATED', '知识库 code 已存在')
+        state.counters.kb += 1
+        const kb = {
+          id: String(state.counters.kb),
+          code,
+          name: String(json.name),
+          description: json.description || '',
+          status: 'ACTIVE',
+          version: 1,
+          createdAt: now(),
+          updatedAt: now()
+        }
+        state.knowledgeBases.push(kb)
+        addAudit(state, user, req, 'KB_CREATE', 'knowledge_base', kb.id, null, { code: kb.code, status: kb.status })
+        return send(res, 201, kbView(state, kb))
+      }
+      const kbDocumentsMatch = path.match(/^\/api\/v1\/knowledge-bases\/(\d+)\/documents$/)
+      if (kbDocumentsMatch && method === 'GET') {
+        if (!hasPerm(user, 'knowledge:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const kb = state.knowledgeBases.find((item) => item.id === kbDocumentsMatch[1] && item.status === 'ACTIVE')
+        if (!kb) return fail(res, 404, 'NOT_FOUND', '知识库不存在')
+        const items = state.documents
+          .filter((doc) => doc.kbId === kb.id && doc.status === 'ACTIVE')
+          .map((doc) => docSummary(state, doc))
+        return send(res, 200, paginated(items, url))
+      }
+      if (kbDocumentsMatch && method === 'POST') {
+        if (!hasPerm(user, 'knowledge:write')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const kb = state.knowledgeBases.find((item) => item.id === kbDocumentsMatch[1] && item.status === 'ACTIVE')
+        if (!kb) return fail(res, 404, 'NOT_FOUND', '知识库不存在')
+        const sourceId = String(json?.sourceId || '')
+        if (!/^KB-[A-Z0-9-]{2,64}$/.test(sourceId)) return fail(res, 400, 'VALIDATION_FAILED', 'sourceId 需匹配 ^KB-[A-Z0-9-]{2,64}$')
+        if (!json?.title || !json?.content) return fail(res, 400, 'VALIDATION_FAILED', 'title 与 content 必填')
+        if (String(json.content).length > 200000) return fail(res, 400, 'VALIDATION_FAILED', 'content 超过 200000 字符')
+        const duplicate = state.documents.some((doc) => doc.kbId === kb.id && doc.status === 'ACTIVE' && doc.sourceId === sourceId)
+        if (duplicate) return fail(res, 409, 'DUPLICATED', 'sourceId 在库内已存在')
+        state.counters.doc += 1
+        const doc = {
+          id: String(state.counters.doc),
+          kbId: kb.id,
+          sourceId,
+          title: String(json.title),
+          content: String(json.content),
+          status: 'ACTIVE',
+          version: 1,
+          createdAt: now(),
+          updatedAt: now()
+        }
+        state.documents.push(doc)
+        reindexDocument(state, doc)
+        addAudit(state, user, req, 'KB_DOC_CREATE', 'knowledge_document', doc.id, null, { sourceId: doc.sourceId, kbId: doc.kbId, contentLength: doc.content.length })
+        return send(res, 201, { ...docSummary(state, doc), content: doc.content })
+      }
+      const kbDocMatch = path.match(/^\/api\/v1\/knowledge-bases\/(\d+)\/documents\/(\d+)$/)
+      if (kbDocMatch) {
+        if (!hasPerm(user, 'knowledge:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const kb = state.knowledgeBases.find((item) => item.id === kbDocMatch[1] && item.status === 'ACTIVE')
+        if (!kb) return fail(res, 404, 'NOT_FOUND', '知识库不存在')
+        const doc = state.documents.find((item) => item.id === kbDocMatch[2] && item.kbId === kb.id && item.status === 'ACTIVE')
+        if (!doc) return fail(res, 404, 'NOT_FOUND', '文档不存在')
+        if (method === 'GET') return send(res, 200, { ...docSummary(state, doc), content: doc.content })
+        if (method === 'PUT') {
+          if (!hasPerm(user, 'knowledge:write')) return fail(res, 403, 'FORBIDDEN', '无权限')
+          if (!json?.version || Number(json.version) !== doc.version) return fail(res, 409, 'VERSION_CONFLICT', '版本冲突', { field: 'version', currentVersion: doc.version })
+          if (json.title) doc.title = String(json.title)
+          if (json.content !== undefined) doc.content = String(json.content)
+          doc.version += 1
+          doc.updatedAt = now()
+          reindexDocument(state, doc)
+          return send(res, 200, { ...docSummary(state, doc), content: doc.content })
+        }
+        if (method === 'DELETE') {
+          if (!hasPerm(user, 'knowledge:write')) return fail(res, 403, 'FORBIDDEN', '无权限')
+          doc.status = 'DELETED'
+          doc.deletedAt = now()
+          for (const chunk of state.chunks) if (chunk.docId === doc.id && chunk.deletedAt === null) chunk.deletedAt = now()
+          addAudit(state, user, req, 'KB_DOC_DELETE', 'knowledge_document', doc.id, null, { sourceId: doc.sourceId, status: 'DELETED' })
+          return send(res, 204)
+        }
+      }
+      const kbMatch = path.match(/^\/api\/v1\/knowledge-bases\/(\d+)$/)
+      if (kbMatch) {
+        if (!hasPerm(user, 'knowledge:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const kb = state.knowledgeBases.find((item) => item.id === kbMatch[1] && item.status === 'ACTIVE')
+        if (!kb) return fail(res, 404, 'NOT_FOUND', '知识库不存在')
+        if (method === 'GET') return send(res, 200, kbView(state, kb))
+        if (method === 'PUT') {
+          if (!hasPerm(user, 'knowledge:write')) return fail(res, 403, 'FORBIDDEN', '无权限')
+          if (!json?.version || Number(json.version) !== kb.version) return fail(res, 409, 'VERSION_CONFLICT', '版本冲突', { field: 'version' })
+          if (json.name) kb.name = String(json.name)
+          if (json.description !== undefined) kb.description = String(json.description)
+          kb.version += 1
+          kb.updatedAt = now()
+          return send(res, 200, kbView(state, kb))
+        }
+        if (method === 'DELETE') {
+          if (!hasPerm(user, 'knowledge:write')) return fail(res, 403, 'FORBIDDEN', '无权限')
+          kb.status = 'DELETED'
+          kb.deletedAt = now()
+          for (const doc of state.documents) {
+            if (doc.kbId === kb.id && doc.status === 'ACTIVE') {
+              doc.status = 'DELETED'
+              doc.deletedAt = now()
+            }
+          }
+          for (const chunk of state.chunks) {
+            if (chunk.kbId === kb.id && chunk.deletedAt === null) chunk.deletedAt = now()
+          }
+          addAudit(state, user, req, 'KB_DELETE', 'knowledge_base', kb.id, null, { code: kb.code, status: 'DELETED' })
+          return send(res, 204)
+        }
+      }
+      if (path === '/api/v1/knowledge/search' && method === 'POST') {
+        if (!hasPerm(user, 'knowledge:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        if (json?.webEnabled === true) return fail(res, 400, 'WEB_DISABLED', '联网检索已关闭：P1 不允许 webEnabled=true')
+        const query = String(json?.query || '').trim()
+        if (!query) return fail(res, 400, 'VALIDATION_FAILED', 'query 必填')
+        const items = searchChunks(state, query, json?.knowledgeBaseIds || [], json?.topK || 5)
+        const codes = json?.knowledgeBaseIds?.length
+          ? json.knowledgeBaseIds
+          : state.knowledgeBases.filter((item) => item.status === 'ACTIVE').map((item) => item.code)
+        return send(res, 200, {
+          query,
+          items,
+          total: items.length,
+          searchedKnowledgeBaseIds: codes,
+          webEnabled: false,
+          webStatus: 'DISABLED'
+        })
+      }
+      const citationDocMatch = path.match(/^\/api\/v1\/knowledge\/documents\/(\d+)$/)
+      if (citationDocMatch && method === 'GET') {
+        if (!hasPerm(user, 'knowledge:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const doc = state.documents.find((item) => item.id === citationDocMatch[1])
+        if (!doc) return fail(res, 404, 'NOT_FOUND', '文档不存在')
+        return send(res, 200, { ...docSummary(state, doc), content: doc.content })
       }
 
       return fail(res, 404, 'NOT_FOUND', `mock 未实现：${method} ${path}`)

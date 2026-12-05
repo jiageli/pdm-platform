@@ -11,9 +11,9 @@ is safety-checked twice and then degrades.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
+import re
 import uuid
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -24,8 +24,11 @@ from .llm import LLMRouter
 from .mechanism import (
     CONFIDENCE_OBSERVED,
     MechanismAdapter,
+    MockScenarioForbidden,
+    canonical_condition,
     confidence_label,
     confidence_text,
+    match_condition,
 )
 from .rag import (
     DEFAULT_KNOWLEDGE_DIR,
@@ -35,6 +38,7 @@ from .rag import (
 )
 from .safety import SafetyGuard
 from .schemas import (
+    APIError,
     Citation,
     DiagnosisRequest,
     DiagnosisResponse,
@@ -52,6 +56,23 @@ from .schemas import (
 ANALYSIS_LIMIT = 300
 SUGGESTION_LIMIT = 300
 SNIPPET_LIMIT = 180
+QA_ANSWER_LIMIT = 500
+
+# Degradation reason codes exposed to the backend for audit metadata.
+CODE_LLM_TIMEOUT = "LLM_TIMEOUT"
+CODE_LLM_UNAVAILABLE = "LLM_UNAVAILABLE"
+CODE_OUTPUT_INCOMPLETE = "OUTPUT_INCOMPLETE"
+CODE_CITATION_OUT_OF_SCOPE = "CITATION_OUT_OF_SCOPE"
+CODE_SAFETY_DEGRADED = "SAFETY_DEGRADED"
+CODE_SAFETY_BLOCKED = "SAFETY_BLOCKED"
+CODE_MODEL_NOT_CONFIGURED = "LLM_UNAVAILABLE"
+
+# Source identifiers that look like knowledge citations.  Only matched IDs are
+# allowed to remain in a generated answer; anything else triggers a RAG
+# fallback instead of leaking a hallucinated citation (C-08 / AI-14).
+_CITATION_ID_RE = re.compile(
+    r"\bKB-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*\b", re.IGNORECASE
+)
 
 _FAULT_ACTIONS: dict[str, list[tuple[str, str, str, str]]] = {
     "BEARING_WEAR": [
@@ -208,8 +229,6 @@ def _clip(text: Any, limit: int) -> str:
 
 def _snippet(text: Any, limit: int = SNIPPET_LIMIT) -> str:
     """Flatten a knowledge chunk into a readable citation snippet."""
-    import re
-
     value = str(text or "").strip()
     value = re.sub(r"^#+\s*[^\n]*\n+", "", value)
     value = re.sub(r"\s+", " ", value).strip()
@@ -265,6 +284,121 @@ def _dedupe_faults(faults: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return result[:3]
 
 
+def _citation_whitelist(citations: Sequence[Citation]) -> set[str]:
+    allowed: set[str] = set()
+    for citation in citations:
+        if citation.sourceId:
+            allowed.add(citation.sourceId)
+        if citation.chunkId:
+            allowed.add(citation.chunkId)
+    return allowed
+
+
+def _invalid_citation_ids(
+    text: str, citations: Sequence[Citation]
+) -> list[str]:
+    """Return source IDs that are not in this request's Top-5 whitelist.
+
+    Only KB-style IDs are scanned so ordinary numbers/prose are ignored.  If a
+    model invents ``KB-P1-001`` the caller degrades to a retrieval excerpt and
+    the fabricated ID never appears in the response.
+    """
+    allowed = {item.casefold() for item in _citation_whitelist(citations)}
+    return sorted(
+        {
+            match.group(0)
+            for match in _CITATION_ID_RE.finditer(str(text or ""))
+            if match.group(0).casefold() not in allowed
+        }
+    )
+
+
+def _first_valid_citation(
+    citations: Sequence[Citation],
+) -> Citation | None:
+    return citations[0] if citations else None
+
+
+def _failure_code(error_code: str) -> str:
+    code = str(error_code or "").upper()
+    if code == "TIMEOUT":
+        return CODE_LLM_TIMEOUT
+    if code in {"INVALID_JSON", "EMPTY_RESPONSE", "INVALID_RESPONSE"}:
+        return CODE_OUTPUT_INCOMPLETE
+    if code == "NOT_CONFIGURED":
+        return CODE_MODEL_NOT_CONFIGURED
+    return CODE_LLM_UNAVAILABLE
+
+
+def _failure_reason(code: str, suffix: str) -> str:
+    labels = {
+        CODE_LLM_TIMEOUT: "LLM 调用超时",
+        CODE_LLM_UNAVAILABLE: "模型不可用",
+        CODE_OUTPUT_INCOMPLETE: "模型输出不完整",
+        CODE_MODEL_NOT_CONFIGURED: "模型未配置",
+        CODE_CITATION_OUT_OF_SCOPE: "引用不在检索白名单",
+        CODE_SAFETY_DEGRADED: "安全规则二次命中",
+    }
+    return f"AI 生成失败：{labels.get(code, code)}，{suffix}"
+
+
+def _parse_suggestion(
+    item: Any,
+) -> tuple[str, str, str, str, str] | None:
+    """Normalize one model suggestion; return None when required fields miss.
+
+    The model is asked for action/object/frequency/deadline, but a compact
+    ``text`` string (``动作，对象：…；频次：…；时限：…。``) is also accepted.
+    Missing critical fields degrade the whole answer as OUTPUT_INCOMPLETE
+    instead of silently inventing generic values.
+    """
+    if isinstance(item, Mapping):
+        action = str(item.get("action") or "").strip()
+        object_text = str(item.get("object") or "").strip()
+        frequency = str(item.get("frequency") or "").strip()
+        deadline = str(item.get("deadline") or "").strip()
+        text = str(item.get("text") or "").strip()
+    else:
+        action = object_text = frequency = deadline = ""
+        text = str(item or "").strip()
+    if not text:
+        if not (action and object_text and frequency and deadline):
+            return None
+        text = (
+            f"{action}，对象：{object_text}；频次：{frequency}；"
+            f"时限：{deadline}。"
+        )
+    object_match = re.search(r"对象[：:]\s*([^；;。\n]+)", text)
+    frequency_match = re.search(r"频次[：:]\s*([^；;。\n]+)", text)
+    deadline_match = re.search(r"时限[：:]\s*([^；;。\n]+)", text)
+    if object_match and not object_text:
+        object_text = object_match.group(1).strip()
+    if frequency_match and not frequency:
+        frequency = frequency_match.group(1).strip()
+    if deadline_match and not deadline:
+        deadline = deadline_match.group(1).strip()
+    if not action:
+        action = re.split(r"[，,；;。]|对象[：:]", text, maxsplit=1)[0].strip()
+    if not action:
+        action = "按建议执行"
+    if not object_text:
+        return None
+    if not frequency and not deadline:
+        return None
+    # Requirement: every action carries action + object + frequency/deadline.
+    if not frequency:
+        frequency = "按规程周期"
+    if not deadline:
+        deadline = "按计划"
+    body = (
+        f"{action}，对象：{object_text}；频次：{frequency}；"
+        f"时限：{deadline}。"
+    )
+    # Always rebuild text with stable markers; this preserves safety scanning
+    # without trusting model formatting.
+    return action, object_text, frequency, deadline, body
+
+
 class AIService:
     """Application service; all external calls are injectable for tests."""
 
@@ -300,6 +434,7 @@ class AIService:
         self.mechanism = mechanism_adapter or MechanismAdapter(
             self.settings.mechanism_service_url,
             self.settings.mechanism_timeout_seconds,
+            self.settings.normalized_mechanism_mode,
         )
         self.llm = llm_router or LLMRouter(self.settings)
 
@@ -307,18 +442,23 @@ class AIService:
     # Shared helpers
     # ------------------------------------------------------------------
     def _citations(self, retrieved: Sequence[Any]) -> list[Citation]:
-        return [
-            Citation(
-                sourceId=item.chunk.source_id,
-                title=item.chunk.title,
-                snippet=_snippet(item.chunk.text, SNIPPET_LIMIT),
-                score=float(item.score),
-                knowledgeBaseId=item.chunk.knowledge_base_id,
-                chunkId=item.chunk.chunk_id,
-                source="KB",
+        items: list[Citation] = []
+        for item in retrieved:
+            metadata = getattr(item.chunk, "metadata", None) or {}
+            items.append(
+                Citation(
+                    sourceId=item.chunk.source_id,
+                    title=item.chunk.title,
+                    snippet=_snippet(item.chunk.text, SNIPPET_LIMIT),
+                    score=float(item.score),
+                    knowledgeBaseId=item.chunk.knowledge_base_id,
+                    chunkId=item.chunk.chunk_id,
+                    source="KB",
+                    documentId=str(metadata.get("documentId") or "") or None,
+                    documentUrl=str(metadata.get("documentUrl") or "") or None,
+                )
             )
-            for item in retrieved
-        ]
+        return items
 
     def _retrieval_query(
         self, request: DiagnosisRequest, mechanism: Mapping[str, Any]
@@ -342,11 +482,25 @@ class AIService:
             normalized = MechanismAdapter.normalize(
                 request.mechanism.model_dump(by_alias=False)
             )
+            if normalized.get("condition") == "UNKNOWN":
+                local_condition = canonical_condition(request.condition)
+                if local_condition == "UNKNOWN":
+                    local_condition = match_condition(request.speedHz)
+                normalized["condition"] = local_condition
             if request.faults:
                 normalized["faults"] = _dedupe_faults(
                     list(normalized.get("faults") or [])
                     + [fault.model_dump() for fault in request.faults]
                 )
+            top = (
+                float(normalized["faults"][0]["probability"])
+                if normalized.get("faults")
+                else 0.0
+            )
+            normalized["diagnosisEligible"] = bool(
+                normalized["condition"] != "UNKNOWN"
+                and top >= CONFIDENCE_OBSERVED
+            )
             return normalized
         payload = request.model_dump(by_alias=False)
         payload["requestId"] = request_id
@@ -379,9 +533,13 @@ class AIService:
         mechanism: Mapping[str, Any],
         citations: Sequence[Citation],
         *,
+        status: str,
         reason: str | None,
-        degraded: bool,
+        reason_code: str | None,
+        retryable: bool,
+        llm_called: bool,
         model_version: str,
+        safety_retries: int = 0,
     ) -> DiagnosisResponse:
         equipment = request.equipmentName or request.equipmentId or "设备"
         faults = list(mechanism.get("faults") or [])
@@ -389,6 +547,7 @@ class AIService:
         probability = float(top.get("probability") or 0.0) if top else 0.0
         condition = str(mechanism.get("condition") or "UNKNOWN")
         mode = str(mechanism.get("mode") or "STUB")
+        mock = bool(mechanism.get("mock", mode in {"STUB", "STUB_FALLBACK"}))
 
         if top and condition != "UNKNOWN":
             analysis = (
@@ -399,7 +558,10 @@ class AIService:
             if evidence:
                 analysis += "证据：" + str(evidence[0]) + "。"
             if mode in {"STUB", "STUB_FALLBACK"}:
-                analysis += f"结论来自机理规则桩 {mechanism.get('modelVersion')}，非训练模型。"
+                analysis += (
+                    f"结论来自机理规则桩 {mechanism.get('modelVersion')}"
+                    f"{'（mock 夹具）' if mock else ''}，非训练模型。"
+                )
             else:
                 analysis += f"结论来自机理模型 {mechanism.get('modelVersion')}。"
         elif condition == "UNKNOWN":
@@ -442,7 +604,25 @@ class AIService:
             line for line in suggestion_text.splitlines() if line.strip()
         ]
 
-        status = "DEGRADED" if degraded else "OK"
+        # "Rules failed" is a legitimate terminal state and must not be
+        # reported as OK/DEGRADED success (review item #3).
+        if not actions or not suggestions:
+            status = "FAILED"
+            reason = "AI 生成失败：规则建议生成失败，请稍后重试"
+            reason_code = CODE_OUTPUT_INCOMPLETE
+            retryable = True
+            analysis = _clip(
+                "规则建议生成失败，暂无可用建议；请人工复核设备状态并重试。",
+                ANALYSIS_LIMIT,
+            )
+            suggestions = []
+            suggestion_text = ""
+
+        if status in {"DEGRADED", "FAILED"} and reason is None:
+            reason = "AI 生成失败：降级为规则建议"
+            reason_code = reason_code or CODE_LLM_UNAVAILABLE
+        degraded = status in {"DEGRADED", "FAILED"}
+
         return DiagnosisResponse(
             requestId=request.requestId or "",
             status=status,
@@ -462,11 +642,10 @@ class AIService:
             source="RULES",
             degraded=degraded,
             degradedReason=reason,
-            safetyRetries=(
-                2
-                if reason and "安全规则二次命中" in reason
-                else 0
-            ),
+            degradedReasonCode=reason_code,
+            retryable=retryable,
+            llmCalled=llm_called,
+            safetyRetries=safety_retries,
             modelVersion=model_version,
             mechanism=MechanismResult.model_validate(mechanism),
             webEnabled=(
@@ -474,15 +653,7 @@ class AIService:
                 if request.webEnabled is not None
                 else self.settings.web_search_default
             ),
-            webStatus=(
-                "NOT_CONFIGURED"
-                if (
-                    request.webEnabled
-                    if request.webEnabled is not None
-                    else self.settings.web_search_default
-                )
-                else "DISABLED"
-            ),
+            webStatus="DISABLED",
         )
 
     # ------------------------------------------------------------------
@@ -512,6 +683,7 @@ class AIService:
             )
             blocked_mechanism = MechanismResult(
                 mode="STUB",
+                mock=True,
                 modelVersion="safety-guard-v1",
                 condition="UNKNOWN",
                 diagnosisEligible=False,
@@ -532,12 +704,22 @@ class AIService:
                 citationMode="GENERAL",
                 source="RULES",
                 degraded=True,
-                degradedReason="安全拦截：未生成内容",
+                degradedReason="安全拦截：未生成内容，未调用模型",
+                degradedReasonCode=CODE_SAFETY_BLOCKED,
+                retryable=False,
+                llmCalled=False,
                 modelVersion="safety-guard-v1",
                 mechanism=blocked_mechanism,
             )
 
-        mechanism = self._mechanism_result(request, request_id)
+        try:
+            mechanism = self._mechanism_result(request, request_id)
+        except MockScenarioForbidden as exc:
+            raise APIError(
+                400,
+                "MOCK_SCENARIO_FORBIDDEN",
+                "mockScenario 仅在 PDM_MECHANISM_MODE=mock 时可用",
+            ) from exc
         if request.faults:
             mechanism["faults"] = _dedupe_faults(
                 list(mechanism.get("faults") or [])
@@ -554,7 +736,8 @@ class AIService:
             and top_probability >= CONFIDENCE_OBSERVED
         )
 
-        retrieved = self.kb.retrieve(
+        knowledge_base = self._knowledge_base_for_documents(request.documents)
+        retrieved = knowledge_base.retrieve(
             self._retrieval_query(request, mechanism),
             top_k=request.topK,
             knowledge_base_ids=request.knowledgeBaseIds,
@@ -570,15 +753,20 @@ class AIService:
                 requestId=request_id,
                 contract="AI-02",
                 source="RULES",
+                status="NO_MECHANISM",
                 reason="NO_MECHANISM" if not mechanism.get("faults") else "LOW_CONFIDENCE",
                 confidence=top_probability,
+                llmCalled=False,
             )
             return self._rule_output(
                 request,
                 mechanism,
                 citations,
+                status="NO_MECHANISM",
                 reason=None,
-                degraded=False,
+                reason_code=None,
+                retryable=False,
+                llm_called=False,
                 model_version=str(mechanism.get("modelVersion") or "rules-stub-v1"),
             )
 
@@ -590,27 +778,51 @@ class AIService:
                 contract="AI-02",
                 reason="NOT_CONFIGURED",
                 status="DEGRADED",
+                degradedReasonCode=CODE_MODEL_NOT_CONFIGURED,
+                retryable=True,
+                llmCalled=False,
             )
             return self._rule_output(
                 request,
                 mechanism,
                 citations,
-                reason="AI 生成失败：模型未配置，已使用规则建议",
-                degraded=True,
+                status="DEGRADED",
+                reason=_failure_reason(
+                    CODE_MODEL_NOT_CONFIGURED, "已使用规则建议"
+                ),
+                reason_code=CODE_MODEL_NOT_CONFIGURED,
+                retryable=True,
+                llm_called=False,
                 model_version=str(mechanism.get("modelVersion") or "rules-stub-v1"),
             )
 
-        generated, failure_reason = await self._generate_diagnosis(
+        generated, failure_reason, failure_code = await self._generate_diagnosis(
             request, mechanism, citations, request_id
         )
         if generated is None:
+            self.guard.log(
+                self._logger,
+                "ai_diagnose_degraded",
+                requestId=request_id,
+                contract="AI-02",
+                status="DEGRADED",
+                degradedReasonCode=failure_code,
+                retryable=True,
+                llmCalled=True,
+            )
             return self._rule_output(
                 request,
                 mechanism,
                 citations,
+                status="DEGRADED",
                 reason=failure_reason,
-                degraded=True,
+                reason_code=failure_code,
+                retryable=True,
+                llm_called=True,
                 model_version=str(mechanism.get("modelVersion") or "rules-stub-v1"),
+                safety_retries=(
+                    2 if failure_code == CODE_SAFETY_DEGRADED else 0
+                ),
             )
 
         (
@@ -622,6 +834,21 @@ class AIService:
             safety_retries,
         ) = generated
         probability = top_probability
+        self.guard.log(
+            self._logger,
+            "ai_diagnose_model_ok",
+            requestId=request_id,
+            contract="AI-02",
+            status="OK",
+            provider=model_version.split(":", 1)[0],
+            modelVersion=model_version,
+            analysisLength=len(analysis),
+            suggestionLength=len(suggestion_text),
+            citationIds=[citation.sourceId for citation in citations],
+            safetyRetries=safety_retries,
+            llmCalled=True,
+            degraded=False,
+        )
         return DiagnosisResponse(
             requestId=request_id,
             status="OK",
@@ -640,6 +867,9 @@ class AIService:
             source="MODEL",
             degraded=False,
             degradedReason=None,
+            degradedReasonCode=None,
+            retryable=False,
+            llmCalled=True,
             safetyRetries=safety_retries,
             modelVersion=model_version,
             mechanism=MechanismResult.model_validate(mechanism),
@@ -648,15 +878,7 @@ class AIService:
                 if request.webEnabled is not None
                 else self.settings.web_search_default
             ),
-            webStatus=(
-                "NOT_CONFIGURED"
-                if (
-                    request.webEnabled
-                    if request.webEnabled is not None
-                    else self.settings.web_search_default
-                )
-                else "DISABLED"
-            ),
+            webStatus="DISABLED",
         )
 
     def _diagnosis_messages(
@@ -689,6 +911,7 @@ class AIService:
             },
             "condition": mechanism.get("condition"),
             "mechanismMode": mechanism.get("mode"),
+            "mock": bool(mechanism.get("mock")),
             "modelVersion": mechanism.get("modelVersion"),
             "faults": [
                 {
@@ -744,8 +967,8 @@ class AIService:
     ) -> tuple[
         tuple[str, list[SuggestionAction], str, str, str, int] | None,
         str,
+        str,
     ]:
-        equipment = request.equipmentName or request.equipmentId or "设备"
         safety_retries = 0
         for attempt in range(2):
             result = await self.llm.generate_json(
@@ -756,6 +979,7 @@ class AIService:
                 max_tokens=900,
             )
             if not result.ok or result.data is None:
+                code = _failure_code(result.error_code)
                 self.guard.log(
                     self._logger,
                     "ai_diagnose_model_failed",
@@ -763,57 +987,70 @@ class AIService:
                     contract="AI-02",
                     provider=result.provider,
                     errorCode=result.error_code,
+                    degradedReasonCode=code,
                     attempt=attempt + 1,
+                    llmCalled=True,
                 )
                 return (
                     None,
-                    f"AI 生成失败：{result.error_code or 'MODEL_ERROR'}，已使用规则建议",
+                    _failure_reason(code, "已使用规则建议"),
+                    code,
                 )
             data = result.data
             analysis_raw = str(data.get("analysis") or "").strip()
             raw_suggestions = data.get("suggestions")
-            if not analysis_raw or not isinstance(raw_suggestions, list) or not raw_suggestions:
+            if (
+                not analysis_raw
+                or not isinstance(raw_suggestions, list)
+                or not raw_suggestions
+            ):
                 self.guard.log(
                     self._logger,
                     "ai_diagnose_invalid_output",
                     requestId=request_id,
                     contract="AI-02",
                     provider=result.provider,
+                    degradedReasonCode=CODE_OUTPUT_INCOMPLETE,
                     attempt=attempt + 1,
+                    llmCalled=True,
                 )
                 return (
                     None,
-                    "AI 生成失败：模型输出结构不可用，已使用规则建议",
+                    _failure_reason(CODE_OUTPUT_INCOMPLETE, "已使用规则建议"),
+                    CODE_OUTPUT_INCOMPLETE,
+                )
+            # Do not truncate an over-length analysis and call it a success;
+            # the safe outcome is a deterministic rule fallback.
+            if len(analysis_raw) > ANALYSIS_LIMIT:
+                return (
+                    None,
+                    _failure_reason(CODE_OUTPUT_INCOMPLETE, "分析超过 300 字，已使用规则建议"),
+                    CODE_OUTPUT_INCOMPLETE,
                 )
 
             actions: list[SuggestionAction] = []
             texts: list[str] = []
             for index, item in enumerate(raw_suggestions[:3], start=1):
-                if isinstance(item, Mapping):
-                    action = str(item.get("action") or "按建议执行").strip()
-                    object_text = str(item.get("object") or equipment).strip()
-                    frequency = str(item.get("frequency") or "按规程周期").strip()
-                    deadline = str(item.get("deadline") or "按计划").strip()
-                    text = str(item.get("text") or "").strip()
-                else:
-                    action = "按建议执行"
-                    object_text = equipment
-                    frequency = "按规程周期"
-                    deadline = "按计划"
-                    text = str(item).strip()
-                if not text:
-                    text = (
-                        f"{action}，对象：{object_text}；频次：{frequency}；"
-                        f"时限：{deadline}。"
+                parsed = _parse_suggestion(item)
+                if parsed is None:
+                    self.guard.log(
+                        self._logger,
+                        "ai_diagnose_invalid_suggestion",
+                        requestId=request_id,
+                        contract="AI-02",
+                        provider=result.provider,
+                        degradedReasonCode=CODE_OUTPUT_INCOMPLETE,
+                        attempt=attempt + 1,
+                        llmCalled=True,
                     )
-                if not all(
-                    marker in text
-                    for marker in ("对象", "频次", "时限")
-                ):
-                    text = (
-                        f"{action}，对象：{object_text}；频次：{frequency}；"
-                        f"时限：{deadline}。"
+                    return (
+                        None,
+                        _failure_reason(
+                            CODE_OUTPUT_INCOMPLETE, "建议缺少动作/对象/频次/时限，已使用规则建议"
+                        ),
+                        CODE_OUTPUT_INCOMPLETE,
                     )
+                action, object_text, frequency, deadline, text = parsed
                 texts.append(text)
                 actions.append(
                     SuggestionAction(
@@ -825,8 +1062,22 @@ class AIService:
                         text=text,
                     )
                 )
-            suggestion_text = _fit_suggestions(texts)
-            analysis = _clip(analysis_raw, ANALYSIS_LIMIT)
+            if not actions:
+                return (
+                    None,
+                    _failure_reason(CODE_OUTPUT_INCOMPLETE, "无有效建议，已使用规则建议"),
+                    CODE_OUTPUT_INCOMPLETE,
+                )
+            suggestion_text = "\n".join(
+                f"{index}. {text}" for index, text in enumerate(texts, start=1)
+            )
+            if len(suggestion_text) > SUGGESTION_LIMIT:
+                return (
+                    None,
+                    _failure_reason(CODE_OUTPUT_INCOMPLETE, "建议超过 300 字，已使用规则建议"),
+                    CODE_OUTPUT_INCOMPLETE,
+                )
+            analysis = analysis_raw
             if not citations:
                 analysis = _clip(analysis + "（通用建议）", ANALYSIS_LIMIT)
             generated_notice = str(data.get("safetyNotice") or "").strip()
@@ -837,19 +1088,30 @@ class AIService:
             if generated_notice:
                 notice = _clip(f"{generated_notice} {notice}", 600)
             combined = " ".join([analysis, suggestion_text, notice])
-            safety = self.guard.check(combined)
-            if safety.ok:
-                model_version = f"{result.provider}:{result.model}"
+            invalid_ids = _invalid_citation_ids(combined, citations)
+            if invalid_ids:
                 self.guard.log(
                     self._logger,
-                    "ai_diagnose_model_ok",
+                    "ai_diagnose_citation_out_of_scope",
                     requestId=request_id,
                     contract="AI-02",
                     provider=result.provider,
+                    invalidCitationIds=invalid_ids,
+                    degradedReasonCode=CODE_CITATION_OUT_OF_SCOPE,
                     attempt=attempt + 1,
-                    safetyRetries=safety_retries,
-                    degraded=False,
+                    llmCalled=True,
                 )
+                return (
+                    None,
+                    _failure_reason(
+                        CODE_CITATION_OUT_OF_SCOPE, "已使用规则建议"
+                    ),
+                    CODE_CITATION_OUT_OF_SCOPE,
+                )
+            safety = self.guard.check(combined)
+            if safety.ok:
+                safety_retries = attempt
+                model_version = f"{result.provider}:{result.model}"
                 return (
                     (
                         analysis,
@@ -860,6 +1122,7 @@ class AIService:
                         safety_retries,
                     ),
                     "",
+                    "",
                 )
             safety_retries = attempt + 1
             self.guard.log(
@@ -869,6 +1132,7 @@ class AIService:
                 contract="AI-02",
                 categories=safety.categories,
                 attempt=attempt + 1,
+                llmCalled=True,
             )
         self.guard.log(
             self._logger,
@@ -876,17 +1140,22 @@ class AIService:
             requestId=request_id,
             contract="AI-02",
             status="DEGRADED",
+            degradedReasonCode=CODE_SAFETY_DEGRADED,
+            llmCalled=True,
         )
         return (
             None,
-            "AI 生成失败：安全规则二次命中，已降级为规则建议",
+            _failure_reason(CODE_SAFETY_DEGRADED, "已降级为规则建议"),
+            CODE_SAFETY_DEGRADED,
         )
 
     # ------------------------------------------------------------------
     # AI-03 knowledge QA
     # ------------------------------------------------------------------
-    def _qa_knowledge_base(self, request: QARequest) -> KnowledgeBase:
-        if not request.documents:
+    def _knowledge_base_for_documents(
+        self, documents: Sequence[Any]
+    ) -> KnowledgeBase:
+        if not documents:
             return self.kb
         base = self.kb.clone()
         base.add_documents(
@@ -898,10 +1167,13 @@ class AIService:
                     "knowledge_base_id": document.knowledgeBaseId,
                     "metadata": document.metadata,
                 }
-                for document in request.documents
+                for document in documents
             ]
         )
         return base
+
+    def _qa_knowledge_base(self, request: QARequest) -> KnowledgeBase:
+        return self._knowledge_base_for_documents(request.documents)
 
     def _fallback_answer(self, citations: Sequence[Citation]) -> str:
         if not citations:
@@ -923,7 +1195,15 @@ class AIService:
             if request.webEnabled is not None
             else self.settings.web_search_default
         )
-        web_status = "NOT_CONFIGURED" if web_enabled else "DISABLED"
+        if web_enabled:
+            # Defensive check mirroring the public API: never reach the
+            # internet, even if the backend forwards the flag by mistake.
+            raise APIError(
+                400,
+                "WEB_DISABLED",
+                "联网检索已关闭；请使用本地知识库",
+            )
+        web_status = "DISABLED"
 
         safety = self.guard.check(request.question)
         if not safety.ok:
@@ -934,6 +1214,7 @@ class AIService:
                 contract="AI-03",
                 categories=safety.categories,
                 status="BLOCKED",
+                llmCalled=False,
             )
             return QAResponse(
                 requestId=request_id,
@@ -947,8 +1228,11 @@ class AIService:
                 safetyNotice=self.guard.safety_notice(request.question),
                 degraded=True,
                 degradedReason="安全拦截：未调用模型",
+                degradedReasonCode=CODE_SAFETY_BLOCKED,
+                retryable=False,
+                llmCalled=False,
                 modelVersion="safety-guard-v1",
-                webEnabled=web_enabled,
+                webEnabled=False,
                 webStatus=web_status,
             )
 
@@ -967,17 +1251,16 @@ class AIService:
                 contract="AI-03",
                 knowledgeBases=request.knowledgeBaseIds,
                 status="NO_HIT",
+                questionLength=len(request.question),
+                llmCalled=False,
             )
-            answer = (
-                "不知道：知识库中未找到与该问题相关的可引用依据。"
-                "请补充知识库文档或联系专业人员确认。"
-            )
-            if web_enabled:
-                answer += " 联网检索未配置，未使用外部来源。"
             return QAResponse(
                 requestId=request_id,
                 status="NO_HIT",
-                answer=answer,
+                answer=(
+                    "不知道：知识库中未找到与该问题相关的可引用依据。"
+                    "请补充知识库文档或联系专业人员确认。"
+                ),
                 citations=[],
                 citationMode="GENERAL",
                 noHit=True,
@@ -986,8 +1269,11 @@ class AIService:
                 safetyNotice=self.guard.safety_notice(request.question),
                 degraded=False,
                 degradedReason=None,
+                degradedReasonCode=None,
+                retryable=False,
+                llmCalled=False,
                 modelVersion="rules-v1",
-                webEnabled=web_enabled,
+                webEnabled=False,
                 webStatus=web_status,
             )
 
@@ -999,6 +1285,9 @@ class AIService:
                 contract="AI-03",
                 reason="NOT_CONFIGURED",
                 status="DEGRADED",
+                degradedReasonCode=CODE_MODEL_NOT_CONFIGURED,
+                retryable=True,
+                llmCalled=False,
             )
             answer = self._fallback_answer(citations)
             return QAResponse(
@@ -1014,17 +1303,33 @@ class AIService:
                     request.question + " " + answer
                 ),
                 degraded=True,
-                degradedReason="AI 生成失败：模型未配置，已返回知识库摘录",
+                degradedReason=_failure_reason(
+                    CODE_MODEL_NOT_CONFIGURED, "已返回知识库摘录"
+                ),
+                degradedReasonCode=CODE_MODEL_NOT_CONFIGURED,
+                retryable=True,
+                llmCalled=False,
                 modelVersion="rules-v1",
-                webEnabled=web_enabled,
+                webEnabled=False,
                 webStatus=web_status,
             )
 
-        generated, failure_reason = await self._generate_answer(
+        generated, failure_reason, failure_code = await self._generate_answer(
             request, citations, request_id
         )
         if generated is None:
             answer = self._fallback_answer(citations)
+            self.guard.log(
+                self._logger,
+                "ai_qa_degraded",
+                requestId=request_id,
+                contract="AI-03",
+                status="DEGRADED",
+                degradedReasonCode=failure_code,
+                retryable=True,
+                llmCalled=True,
+                citationIds=[citation.sourceId for citation in citations],
+            )
             return QAResponse(
                 requestId=request_id,
                 status="DEGRADED",
@@ -1039,15 +1344,33 @@ class AIService:
                 ),
                 degraded=True,
                 degradedReason=failure_reason,
+                degradedReasonCode=failure_code,
+                retryable=True,
+                llmCalled=True,
                 safetyRetries=(
-                    2 if "安全规则二次命中" in failure_reason else 0
+                    2 if failure_code == CODE_SAFETY_DEGRADED else 0
                 ),
                 modelVersion="rules-v1",
-                webEnabled=web_enabled,
+                webEnabled=False,
                 webStatus=web_status,
             )
 
         answer, model_version, safety_retries = generated
+        self.guard.log(
+            self._logger,
+            "ai_qa_model_ok",
+            requestId=request_id,
+            contract="AI-03",
+            status="OK",
+            provider=model_version.split(":", 1)[0],
+            modelVersion=model_version,
+            questionLength=len(request.question),
+            answerLength=len(answer),
+            citationIds=[citation.sourceId for citation in citations],
+            safetyRetries=safety_retries,
+            llmCalled=True,
+            degraded=False,
+        )
         return QAResponse(
             requestId=request_id,
             status="OK",
@@ -1062,9 +1385,12 @@ class AIService:
             ),
             degraded=False,
             degradedReason=None,
+            degradedReasonCode=None,
+            retryable=False,
+            llmCalled=True,
             safetyRetries=safety_retries,
             modelVersion=model_version,
-            webEnabled=web_enabled,
+            webEnabled=False,
             webStatus=web_status,
         )
 
@@ -1110,7 +1436,7 @@ class AIService:
         request: QARequest,
         citations: Sequence[Citation],
         request_id: str,
-    ) -> tuple[tuple[str, str, int] | None, str]:
+    ) -> tuple[tuple[str, str, int] | None, str, str]:
         safety_retries = 0
         for attempt in range(2):
             result = await self.llm.generate_json(
@@ -1119,6 +1445,7 @@ class AIService:
                 max_tokens=700,
             )
             if not result.ok or result.data is None:
+                code = _failure_code(result.error_code)
                 self.guard.log(
                     self._logger,
                     "ai_qa_model_failed",
@@ -1126,44 +1453,82 @@ class AIService:
                     contract="AI-03",
                     provider=result.provider,
                     errorCode=result.error_code,
+                    degradedReasonCode=code,
                     attempt=attempt + 1,
+                    llmCalled=True,
                 )
                 return (
                     None,
-                    f"AI 生成失败：{result.error_code or 'MODEL_ERROR'}，已返回知识库摘录",
+                    _failure_reason(code, "已返回知识库摘录"),
+                    code,
                 )
             answer = str(result.data.get("answer") or "").strip()
             if not answer:
                 return (
                     None,
-                    "AI 生成失败：模型输出为空，已返回知识库摘录",
+                    _failure_reason(CODE_OUTPUT_INCOMPLETE, "模型输出为空，已返回知识库摘录"),
+                    CODE_OUTPUT_INCOMPLETE,
                 )
-            answer = _clip(answer, 500)
-            if not any(
-                citation.sourceId in answer for citation in citations
-            ):
-                answer = _clip(
-                    answer + " 参考来源：" + citations[0].sourceId,
-                    500,
-                )
-            safety = self.guard.check(answer)
-            if safety.ok:
+            answer = _clip(answer, QA_ANSWER_LIMIT)
+            # Backend/AI citation whitelist: an answer that names a source
+            # outside this request's Top-5 must not be presented as trusted.
+            invalid_ids = _invalid_citation_ids(answer, citations)
+            model_citations = result.data.get("citations")
+            if isinstance(model_citations, list):
+                for item in model_citations:
+                    value = (
+                        str(item.get("sourceId") or "")
+                        if isinstance(item, Mapping)
+                        else str(item or "")
+                    )
+                    if value and value not in _citation_whitelist(citations):
+                        invalid_ids.append(value)
+            if invalid_ids:
+                deduped = sorted(set(invalid_ids))
                 self.guard.log(
                     self._logger,
-                    "ai_qa_model_ok",
+                    "ai_qa_citation_out_of_scope",
                     requestId=request_id,
                     contract="AI-03",
                     provider=result.provider,
+                    invalidCitationIds=deduped,
+                    degradedReasonCode=CODE_CITATION_OUT_OF_SCOPE,
                     attempt=attempt + 1,
-                    safetyRetries=safety_retries,
-                    degraded=False,
+                    llmCalled=True,
                 )
+                return (
+                    None,
+                    _failure_reason(
+                        CODE_CITATION_OUT_OF_SCOPE, "已返回知识库摘录"
+                    ),
+                    CODE_CITATION_OUT_OF_SCOPE,
+                )
+            if not any(
+                citation.sourceId in answer for citation in citations
+            ):
+                first = _first_valid_citation(citations)
+                if first is None:
+                    return (
+                        None,
+                        _failure_reason(
+                            CODE_CITATION_OUT_OF_SCOPE, "无有效引用，已返回知识库摘录"
+                        ),
+                        CODE_CITATION_OUT_OF_SCOPE,
+                    )
+                answer = _clip(
+                    answer + " 参考来源：" + first.sourceId,
+                    QA_ANSWER_LIMIT,
+                )
+            safety = self.guard.check(answer)
+            if safety.ok:
+                safety_retries = attempt
                 return (
                     (
                         answer,
                         f"{result.provider}:{result.model}",
                         safety_retries,
                     ),
+                    "",
                     "",
                 )
             safety_retries = attempt + 1
@@ -1174,6 +1539,7 @@ class AIService:
                 contract="AI-03",
                 categories=safety.categories,
                 attempt=attempt + 1,
+                llmCalled=True,
             )
         self.guard.log(
             self._logger,
@@ -1181,16 +1547,25 @@ class AIService:
             requestId=request_id,
             contract="AI-03",
             status="DEGRADED",
+            degradedReasonCode=CODE_SAFETY_DEGRADED,
+            llmCalled=True,
         )
         return (
             None,
-            "AI 生成失败：安全规则二次命中，已返回知识库摘录",
+            _failure_reason(CODE_SAFETY_DEGRADED, "已返回知识库摘录"),
+            CODE_SAFETY_DEGRADED,
         )
 
     # ------------------------------------------------------------------
     # Introspection
     # ------------------------------------------------------------------
     def search(self, request: SearchRequest) -> SearchResponse:
+        if request.webEnabled:
+            raise APIError(
+                400,
+                "WEB_DISABLED",
+                "联网检索已关闭；请使用本地知识库",
+            )
         retrieved = self.kb.retrieve(
             request.query,
             top_k=request.topK,
@@ -1222,13 +1597,25 @@ class AIService:
                     "name": "diagnosis",
                     "endpoints": ["/v1/diagnose", "/api/v1/ai/diagnose"],
                     "confidence": {"confirmed": 0.75, "observed": 0.60},
+                    "statuses": [
+                        "OK",
+                        "DEGRADED",
+                        "FAILED",
+                        "BLOCKED",
+                        "NO_MECHANISM",
+                    ],
                     "degradation": "rule advice labelled AI 生成失败",
+                    "retryable": True,
+                    "mockScenario": "PDM_MECHANISM_MODE=mock only",
                 },
                 "AI-03": {
                     "name": "knowledge-qa",
                     "endpoints": ["/v1/qa", "/api/v1/ai/qa"],
-                    "citations": "sourceId required; no hit says 不知道",
+                    "citations": "only retrieved sourceId/chunkId; no hit says 不知道",
+                    "citationWhitelist": True,
+                    "statuses": ["OK", "DEGRADED", "FAILED", "BLOCKED", "NO_HIT"],
                     "webSearchDefault": False,
+                    "webEnabledRejected": True,
                 },
             },
             "capabilities": self.settings.capabilities(),

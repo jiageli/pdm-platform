@@ -89,12 +89,19 @@ class Settings:
 
     llm_timeout_seconds: float = 10.0
     llm_max_retries: int = 2
+    # Whole-request budget for synchronous advise/QA generation.  The P1
+    # contract caps end-to-end latency at 12 s, so the router must stop even
+    # when a provider keeps timing out.
+    llm_total_budget_seconds: float = 12.0
     llm_circuit_failures: int = 3
     llm_circuit_cooldown_seconds: float = 60.0
 
     # Mechanism model service; empty means the deterministic rule stub.
+    # PDM_MECHANISM_MODE selects stub|mock|remote.  ``mock`` only enables the
+    # explicit test fixtures (mockScenario); it never claims a trained model.
     mechanism_service_url: str = field(default="", repr=False)
     mechanism_timeout_seconds: float = 10.0
+    mechanism_mode: str = "stub"
 
     # Optional embedding endpoint for hybrid RAG; empty means BM25 only.
     embedding_base_url: str = field(default="", repr=False)
@@ -138,6 +145,11 @@ class Settings:
     @property
     def mechanism_configured(self) -> bool:
         return bool(self.mechanism_service_url)
+
+    @property
+    def normalized_mechanism_mode(self) -> str:
+        value = str(self.mechanism_mode or "stub").strip().lower()
+        return value if value in {"stub", "mock", "remote"} else "stub"
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -195,6 +207,9 @@ class Settings:
                 source, "PDM_LLM_TIMEOUT_SECONDS", 10.0, minimum=0.1
             ),
             llm_max_retries=_int(source, "PDM_LLM_MAX_RETRIES", 2),
+            llm_total_budget_seconds=_float(
+                source, "PDM_LLM_TOTAL_BUDGET_SECONDS", 12.0, minimum=0.1
+            ),
             llm_circuit_failures=_int(
                 source, "PDM_LLM_CIRCUIT_FAILURES", 3, minimum=1
             ),
@@ -206,6 +221,9 @@ class Settings:
             ),
             mechanism_timeout_seconds=_float(
                 source, "PDM_MODEL_TIMEOUT_SECONDS", 10.0, minimum=0.1
+            ),
+            mechanism_mode=(
+                _env(source, "PDM_MECHANISM_MODE", "stub").lower() or "stub"
             ),
             embedding_base_url=_first(
                 source,
@@ -251,19 +269,36 @@ class Settings:
         """
         return {
             "llm": {
-                "primary": "qwen",
-                "backup": "deepseek" if self.backup_configured else None,
+                "primary": "primary",
+                "backup": "fallback" if self.backup_configured else None,
                 "configured": self.model_configured,
                 "timeoutSeconds": self.llm_timeout_seconds,
                 "maxRetries": self.llm_max_retries,
+                "totalBudgetSeconds": self.llm_total_budget_seconds,
                 "circuitFailures": self.llm_circuit_failures,
                 "circuitCooldownSeconds": self.llm_circuit_cooldown_seconds,
             },
             "mechanism": {
-                "mode": "MODEL" if self.mechanism_configured else "STUB",
+                "mode": (
+                    "MODEL"
+                    if self.normalized_mechanism_mode == "remote"
+                    and self.mechanism_configured
+                    else "STUB"
+                ),
+                "requestMode": self.normalized_mechanism_mode,
+                "mock": self.normalized_mechanism_mode != "remote",
                 "configured": self.mechanism_configured,
                 "modelVersion": "rules-stub-v1",
             },
+            "statuses": [
+                "OK",
+                "DEGRADED",
+                "FAILED",
+                "BLOCKED",
+                "NO_HIT",
+                "NO_MECHANISM",
+            ],
+            "citationWhitelist": True,
             "rag": {
                 "retriever": "bm25",
                 "embedding": self.embedding_configured,

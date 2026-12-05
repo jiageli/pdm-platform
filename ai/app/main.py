@@ -74,6 +74,7 @@ def create_app(settings: Settings | None = None) -> Any:
     from fastapi.responses import JSONResponse
 
     from .router import AIService, build_router
+    from .schemas import APIError
 
     resolved = settings or Settings.from_env()
     if resolved.enable_v1 and not resolved.api_token:
@@ -95,10 +96,12 @@ def create_app(settings: Settings | None = None) -> Any:
 
     app = FastAPI(
         title="PDM AI Service",
-        version="0.2.0",
+        version="0.3.0-p1",
         description=(
             "P0-B surface: GET /health only. P1 AI-02/AI-03 routes are opt-in "
-            "via PDM_AI_ENABLE_V1 and protected by a bearer token."
+            "via PDM_AI_ENABLE_V1 and protected by a bearer token. P1 adds "
+            "truthful OK/DEGRADED/FAILED/BLOCKED/NO_HIT/NO_MECHANISM status, "
+            "citation whitelist, mockScenario fixtures and a 12 s LLM budget."
         ),
         lifespan=lifespan,
     )
@@ -184,6 +187,20 @@ def create_app(settings: Settings | None = None) -> Any:
         # The endpoint may adopt a body-level requestId; keep header, log and
         # response body consistent.
         return finish(response)
+
+    @app.exception_handler(APIError)
+    async def business_error(
+        request: Request, exc: APIError
+    ) -> JSONResponse:
+        request_id = getattr(request.state, "request_id", "") or ""
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "code": exc.code,
+                "message": exc.message,
+                "requestId": request_id,
+            },
+        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(

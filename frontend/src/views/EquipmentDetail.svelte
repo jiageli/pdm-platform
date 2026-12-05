@@ -278,6 +278,26 @@
   {/if}
 </PageHeader>
 
+{#if equipment && !equipment.deletedAt}
+  <nav class="p1-tabs" aria-label="设备业务页签" data-testid="equipment-p1-tabs">
+    {#if can('health:read')}
+      <button type="button" class="p1-tab" onclick={() => navigate(`/equipments/${id}/health`)}>健康度</button>
+    {/if}
+    {#if can('fault:read')}
+      <button type="button" class="p1-tab" onclick={() => navigate(`/faults?equipmentId=${id}`)}>故障</button>
+    {/if}
+    {#if can('hazard:read')}
+      <button type="button" class="p1-tab" onclick={() => navigate(`/hazards?equipmentId=${id}`)}>隐患</button>
+    {/if}
+    {#if can('workorder:read')}
+      <button type="button" class="p1-tab" onclick={() => navigate(`/workorders?equipmentId=${id}`)}>工单</button>
+    {/if}
+    {#if can('archive:read')}
+      <button type="button" class="p1-tab" onclick={() => navigate(`/equipments/${id}/archive`)}>运行档案</button>
+    {/if}
+  </nav>
+{/if}
+
 {#if actionError}
   <div class="error-banner" role="alert" style="margin-bottom:14px">
     <span aria-hidden="true">!</span>

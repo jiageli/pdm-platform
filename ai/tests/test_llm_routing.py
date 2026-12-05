@@ -17,7 +17,7 @@ def _settings(**overrides):
     from app.config import Settings
 
     base = {
-        "llm_base_url": "https://qwen.invalid/v1",
+        "llm_base_url": "https://qwen.invalid/v1/chat/completions",
         "llm_api_key": "secret-qwen-key",
         "llm_model": "qwen-test",
     }
@@ -121,7 +121,7 @@ class LLMRoutingTest(unittest.TestCase):
             return _ok("backup answer")
 
         settings = _settings(
-            llm_backup_base_url="https://deepseek.invalid/v1",
+            llm_backup_base_url="https://deepseek.invalid/v1/chat/completions",
             llm_backup_api_key="secret-deepseek-key",
             llm_backup_model="deepseek-test",
         )
@@ -148,7 +148,7 @@ class LLMRoutingTest(unittest.TestCase):
         router = LLMRouter(
             _settings(
                 llm_max_retries=0,
-                llm_backup_base_url="https://deepseek.invalid/v1",
+                llm_backup_base_url="https://deepseek.invalid/v1/chat/completions",
                 llm_backup_api_key="secret-deepseek-key",
                 llm_backup_model="deepseek-test",
             ),

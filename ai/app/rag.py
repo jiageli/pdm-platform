@@ -357,7 +357,7 @@ class KnowledgeBase:
             created: list[Chunk] = []
             for ordinal, piece in enumerate(split_text(body)):
                 chunk = Chunk(
-                    chunk_id=f"{source_id}#{ordinal:03d}",
+                    chunk_id=f"{source_id}#{ordinal + 1}",
                     source_id=source_id,
                     title=title or source_id,
                     text=piece,

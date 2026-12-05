@@ -1,0 +1,501 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+  import { isApiError } from '../api/client'
+  import {
+    askQa,
+    createQaSession,
+    deleteQaSession,
+    feedbackQaMessage,
+    listKnowledgeBases,
+    listQaMessages,
+    listQaSessions,
+    regenerateQaMessage
+  } from '../api/p1'
+  import type { KnowledgeBase, Page, QaAnswer, QaMessage, QaSession } from '../api/types'
+  import CitationViewer from '../components/CitationViewer.svelte'
+  import ConfirmDialog from '../components/ConfirmDialog.svelte'
+  import EmptyState from '../components/EmptyState.svelte'
+  import ErrorState from '../components/ErrorState.svelte'
+  import LoadingState from '../components/LoadingState.svelte'
+  import PageHeader from '../components/PageHeader.svelte'
+  import Pagination from '../components/Pagination.svelte'
+  import { can } from '../stores/auth'
+  import { notify } from '../stores/notifications'
+  import { formatDateTime } from '../utils/format'
+  import { aiStatusClass, aiStatusLabels, aiSourceLabels } from '../utils/p1'
+
+  const PAGE_SIZE = 20
+
+  let sessions = $state<Page<QaSession> | null>(null)
+  let sessionPage = $state(1)
+  let sessionsLoading = $state(true)
+  let sessionsError = $state<unknown>(null)
+
+  let selectedId = $state('')
+  let messages = $state<QaMessage[]>([])
+  let msgPage = $state(1)
+  let msgTotal = $state(0)
+  let msgLoading = $state(false)
+  let msgError = $state<unknown>(null)
+  let initialLoaded = $state(false)
+
+  let question = $state('')
+  let asking = $state(false)
+  let askError = $state<unknown>(null)
+  let kbOptions = $state<KnowledgeBase[]>([])
+  let selectedKbs = $state<string[]>([])
+  let webEnabled = $state(false)
+
+  let deleteOpen = $state(false)
+  let deleteBusy = $state(false)
+  let busyMessageId = $state('')
+  let copiedId = $state('')
+  let copyError = $state('')
+
+  const currentSession = $derived((sessions?.items || []).find((item) => item.id === selectedId) || null)
+  const hasEarlier = $derived(messages.length < msgTotal)
+
+  async function loadSessions(): Promise<void> {
+    sessionsLoading = true
+    sessionsError = null
+    try {
+      const result = await listQaSessions({ page: sessionPage, size: 50 })
+      sessions = result
+      if (!selectedId && result.items[0]) {
+        selectedId = result.items[0].id
+        await loadMessages(1)
+      }
+    } catch (err) {
+      sessionsError = err
+    } finally {
+      sessionsLoading = false
+    }
+  }
+
+  async function loadKbs(): Promise<void> {
+    if (!can('knowledge:read')) return
+    try {
+      const result = await listKnowledgeBases({ page: 1, size: 100 })
+      kbOptions = result.items.filter((item) => item.status !== 'DELETED')
+    } catch {
+      kbOptions = []
+    }
+  }
+
+  async function selectSession(id: string): Promise<void> {
+    if (selectedId === id && initialLoaded) return
+    selectedId = id
+    messages = []
+    msgPage = 1
+    msgTotal = 0
+    initialLoaded = false
+    await loadMessages(1)
+  }
+
+  async function loadMessages(nextPage: number): Promise<void> {
+    if (!selectedId) return
+    msgLoading = true
+    msgError = null
+    try {
+      const result = await listQaMessages(selectedId, { page: nextPage, size: PAGE_SIZE })
+      if (nextPage === 1) {
+        messages = result.items
+        msgPage = 1
+      } else {
+        const known = new Set(messages.map((item) => item.id))
+        const older = result.items.filter((item) => !known.has(item.id))
+        messages = [...older, ...messages]
+        msgPage = nextPage
+      }
+      msgTotal = result.total
+      initialLoaded = true
+    } catch (err) {
+      msgError = err
+    } finally {
+      msgLoading = false
+    }
+  }
+
+  onMount(() => {
+    void loadSessions()
+    void loadKbs()
+  })
+
+  async function newSession(): Promise<void> {
+    sessionsError = null
+    try {
+      const created = await createQaSession({ title: '新会话' })
+      selectedId = created.id
+      messages = []
+      msgPage = 1
+      msgTotal = 0
+      initialLoaded = true
+      await loadSessions()
+      notify('success', `会话 #${created.id} 已创建`)
+    } catch (err) {
+      sessionsError = err
+    }
+  }
+
+  async function confirmDelete(): Promise<void> {
+    if (!selectedId) return
+    deleteBusy = true
+    try {
+      await deleteQaSession(selectedId)
+      messages = []
+      selectedId = ''
+      initialLoaded = false
+      deleteOpen = false
+      notify('success', '会话已删除（软删，消息保留 180 天）')
+      await loadSessions()
+    } catch (err) {
+      notify('error', isApiError(err) ? err.display() : '删除会话失败')
+    } finally {
+      deleteBusy = false
+    }
+  }
+
+  function answerToMessage(answer: QaAnswer): QaMessage {
+    return {
+      id: answer.messageId,
+      sessionId: answer.sessionId,
+      role: 'ASSISTANT',
+      content: answer.answer,
+      citations: answer.citations || [],
+      status: answer.status,
+      source: answer.source,
+      modelVersion: answer.modelVersion,
+      degraded: answer.degraded,
+      degradedReason: answer.degradedReason,
+      createdAt: answer.generatedAt
+    }
+  }
+
+  async function submitAsk(event: SubmitEvent): Promise<void> {
+    event.preventDefault()
+    const text = question.trim()
+    if (!text || asking) return
+    asking = true
+    askError = null
+    const wasNew = !selectedId
+    try {
+      const answer = await askQa({
+        question: text,
+        sessionId: selectedId || undefined,
+        knowledgeBaseIds: selectedKbs,
+        webEnabled: false,
+        topK: 5
+      })
+      const userMessage: QaMessage = {
+        id: `local-user-${Date.now()}`,
+        sessionId: answer.sessionId,
+        role: 'USER',
+        content: text,
+        createdAt: new Date().toISOString()
+      }
+      if (wasNew) {
+        selectedId = answer.sessionId
+        messages = [userMessage, answerToMessage(answer)]
+        msgPage = 1
+        msgTotal = 2
+        initialLoaded = true
+      } else {
+        // 追加新消息，不重置已加载的历史分页。
+        messages = [...messages, userMessage, answerToMessage(answer)]
+        msgTotal += 2
+      }
+      question = ''
+      await loadSessions()
+      notify(
+        answer.status === 'OK' ? 'success' : answer.status === 'BLOCKED' ? 'warning' : 'info',
+        `问答结果：${aiStatusLabels[answer.status] || answer.status}`
+      )
+    } catch (err) {
+      askError = err
+      if (isApiError(err) && err.code === 'WEB_DISABLED') {
+        webEnabled = false
+      }
+    } finally {
+      asking = false
+    }
+  }
+
+  async function copyMessage(message: QaMessage): Promise<void> {
+    copyError = ''
+    try {
+      await navigator.clipboard.writeText(message.content)
+      copiedId = message.id
+      notify('success', '答案已复制到剪贴板')
+      window.setTimeout(() => {
+        if (copiedId === message.id) copiedId = ''
+      }, 2000)
+    } catch {
+      copiedId = ''
+      copyError = '浏览器拒绝剪贴板访问，请手动选择文本复制'
+    }
+  }
+
+  async function regenerate(message: QaMessage): Promise<void> {
+    if (busyMessageId) return
+    busyMessageId = message.id
+    try {
+      const answer = await regenerateQaMessage(message.id)
+      const replacement: QaMessage = {
+        ...answerToMessage(answer),
+        regeneratedFrom: message.regeneratedFrom || message.id
+      }
+      messages = messages.map((item) => (item.id === message.id ? replacement : item))
+      notify('success', `已重新生成答案（保留版本链 ${replacement.regeneratedFrom}）`)
+    } catch (err) {
+      notify('error', isApiError(err) ? err.display() : '重新生成失败')
+    } finally {
+      busyMessageId = ''
+    }
+  }
+
+  async function feedback(message: QaMessage, rating: 'HELPFUL' | 'NOT_HELPFUL'): Promise<void> {
+    if (busyMessageId) return
+    busyMessageId = message.id
+    try {
+      const updated = await feedbackQaMessage(message.id, { rating })
+      messages = messages.map((item) =>
+        item.id === message.id
+          ? { ...item, feedbackRating: updated.feedbackRating ?? rating, feedbackReason: updated.feedbackReason || item.feedbackReason }
+          : item
+      )
+      notify('success', rating === 'HELPFUL' ? '已标记有用' : '已标记无用，感谢反馈')
+    } catch (err) {
+      notify('error', isApiError(err) ? err.display() : '反馈提交失败')
+    } finally {
+      busyMessageId = ''
+    }
+  }
+
+  function toggleKb(code: string): void {
+    selectedKbs = selectedKbs.includes(code)
+      ? selectedKbs.filter((item) => item !== code)
+      : [...selectedKbs, code]
+  }
+
+  function requestIdOf(err: unknown): string {
+    return isApiError(err) ? err.requestId : ''
+  }
+</script>
+
+<PageHeader
+  title="智能问答"
+  subtitle="知识库多选、引用只能来自本次检索 Top5、联网检索固定关闭；会话仅本人可见，消息列表最新优先分页。"
+  eyebrow="P1 / AI 问答"
+>
+  <span class="badge badge-gray" data-testid="qa-web-disabled">联网检索：已关闭</span>
+  <button type="button" class="btn btn-sm" onclick={() => loadSessions()} disabled={sessionsLoading}>刷新会话</button>
+  {#if can('ai:ask')}
+    <button type="button" class="btn btn-sm btn-primary" onclick={newSession} data-testid="qa-new-session">新建会话</button>
+  {/if}
+</PageHeader>
+
+<div class="qa-layout">
+  <aside class="card qa-sidebar">
+    <header class="card-header">
+      <div>
+        <div class="card-title">我的会话</div>
+        <div class="card-subtle">owner 私有 · 分页</div>
+      </div>
+      {#if sessions}<span class="badge badge-gray">{sessions.total}</span>{/if}
+    </header>
+    <div class="card-pad" style="padding-top:8px">
+      {#if sessionsLoading && !sessions}
+        <LoadingState label="加载会话…" rows={3} />
+      {:else if sessionsError && !sessions}
+        <ErrorState error={sessionsError} title="会话加载失败" onretry={loadSessions} />
+      {:else if !sessions?.items.length}
+        <EmptyState icon="✦" title="还没有会话" description="直接提问会自动创建会话，也可以先点「新建会话」。" />
+      {:else}
+        <ul class="qa-session-list" data-testid="qa-session-list">
+          {#each sessions.items as session (session.id)}
+            <li>
+              <button
+                type="button"
+                class="qa-session"
+                class:active={session.id === selectedId}
+                onclick={() => selectSession(session.id)}
+                data-testid="qa-session-item"
+              >
+                <span class="qa-session-title">{session.title || `会话 #${session.id}`}</span>
+                <span class="qa-session-meta">{session.messageCount} 条 · {formatDateTime(session.lastMessageAt || session.updatedAt)}</span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+        {#if sessions.total > sessions.items.length}
+          <div class="field-hint" style="margin-top:8px">仅展示最近 {sessions.items.length} / {sessions.total} 个会话；可在后端分页参数继续加载。</div>
+        {/if}
+      {/if}
+    </div>
+  </aside>
+
+  <section class="card qa-main">
+    <header class="card-header">
+      <div>
+        <div class="card-title">{currentSession?.title || (selectedId ? `会话 #${selectedId}` : '新提问')}</div>
+        <div class="card-subtle">
+          {#if selectedId}会话 #{selectedId} · 消息 {msgTotal} 条 · page {msgPage}{:else}未选择会话，提问后自动新建{/if}
+        </div>
+      </div>
+      {#if selectedId}
+        <button type="button" class="btn btn-sm btn-danger" onclick={() => (deleteOpen = true)} data-testid="qa-delete">删除会话</button>
+      {/if}
+    </header>
+
+    <div class="qa-messages" data-testid="qa-messages">
+      {#if !selectedId && messages.length === 0}
+        <EmptyState
+          icon="✦"
+          title="问点什么吧"
+          description="例如「轴承温度高怎么处理」。系统只检索选中的知识库，并强制 webEnabled=false。"
+        />
+      {:else if msgLoading && messages.length === 0}
+        <LoadingState label="正在加载消息历史…" rows={4} />
+      {:else if msgError && messages.length === 0}
+        <ErrorState error={msgError} title="消息加载失败" onretry={() => loadMessages(1)} />
+      {:else}
+        {#if hasEarlier}
+          <div style="text-align:center;margin-bottom:10px">
+            <button
+              type="button"
+              class="btn btn-sm btn-ghost"
+              onclick={() => loadMessages(msgPage + 1)}
+              disabled={msgLoading}
+              data-testid="qa-load-earlier"
+            >
+              {msgLoading ? '加载中…' : `加载更早消息（剩余 ${msgTotal - messages.length} 条）`}
+            </button>
+          </div>
+        {/if}
+        {#each messages as message (message.id)}
+          <div class="qa-message {message.role === 'USER' ? 'qa-user' : 'qa-assistant'}" data-testid="qa-message">
+            <div class="qa-bubble">
+              <div class="qa-meta">
+                <span class="badge {message.role === 'USER' ? 'badge-blue' : aiStatusClass(message.status || 'OK')}">
+                  {message.role === 'USER' ? '我' : aiStatusLabels[message.status || 'OK']}
+                </span>
+                {#if message.source}<span class="cell-muted">{aiSourceLabels[message.source] || message.source}</span>{/if}
+                {#if message.modelVersion}<span class="cell-muted">{message.modelVersion}</span>{/if}
+                <span class="cell-muted">{formatDateTime(message.createdAt)}</span>
+              </div>
+              <div class="qa-content">{message.content}</div>
+              {#if message.role === 'ASSISTANT'}
+                {#if message.degraded || message.status === 'DEGRADED' || message.status === 'FAILED'}
+                  <div class="warn-banner" style="margin:8px 0" data-testid="qa-degraded">
+                    {message.status === 'FAILED' ? 'AI 生成失败' : '已降级'}
+                    {#if message.degradedReason}：{message.degradedReason}{/if}
+                  </div>
+                {/if}
+                {#if message.status === 'BLOCKED'}
+                  <div class="error-banner" style="margin:8px 0" data-testid="qa-blocked">
+                    安全拦截：{message.degradedReason || '未输出危险操作步骤'}
+                  </div>
+                {/if}
+                <CitationViewer citations={message.citations || []} mode={message.citations?.length ? 'KB' : 'GENERAL'} />
+                <div class="qa-actions">
+                  <button type="button" class="btn-link" onclick={() => copyMessage(message)} data-testid="qa-copy">
+                    {copiedId === message.id ? '已复制' : '复制'}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-link"
+                    onclick={() => regenerate(message)}
+                    disabled={busyMessageId === message.id}
+                    data-testid="qa-regenerate"
+                  >
+                    {busyMessageId === message.id ? '重生成中…' : '重新生成'}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-link"
+                    class:active={message.feedbackRating === 'HELPFUL'}
+                    onclick={() => feedback(message, 'HELPFUL')}
+                    disabled={busyMessageId === message.id}
+                    data-testid="qa-feedback-helpful"
+                  >
+                    {message.feedbackRating === 'HELPFUL' ? '已赞' : '有用'}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-link"
+                    class:active={message.feedbackRating === 'NOT_HELPFUL'}
+                    onclick={() => feedback(message, 'NOT_HELPFUL')}
+                    disabled={busyMessageId === message.id}
+                    data-testid="qa-feedback-not-helpful"
+                  >
+                    {message.feedbackRating === 'NOT_HELPFUL' ? '已踩' : '无用'}
+                  </button>
+                  {#if message.regeneratedFrom}<span class="cell-muted">版本链 ← {message.regeneratedFrom}</span>{/if}
+                </div>
+              {/if}
+            </div>
+          </div>
+        {/each}
+        {#if copyError}<div class="form-error" role="alert">{copyError}</div>{/if}
+      {/if}
+    </div>
+
+    <form class="qa-composer" onsubmit={submitAsk}>
+      <div class="field">
+        <label for="qa-question">问题</label>
+        <textarea
+          id="qa-question"
+          class="textarea"
+          bind:value={question}
+          maxlength="2000"
+          placeholder="例如：轴承温度高怎么处理"
+          disabled={asking}
+          data-testid="qa-question"
+        ></textarea>
+      </div>
+      <div class="qa-composer-row">
+        <div class="qa-kb-picker">
+          <span class="field-label">知识库多选</span>
+          {#if kbOptions.length === 0}
+            <span class="cell-muted">暂无可见知识库，空选=全部可见库</span>
+          {:else}
+            {#each kbOptions as kb (kb.id)}
+              <label class="checkbox-row">
+                <input type="checkbox" checked={selectedKbs.includes(kb.code)} onchange={() => toggleKb(kb.code)} />
+                {kb.name} <span class="cell-mono cell-muted">{kb.code}</span>
+              </label>
+            {/each}
+          {/if}
+        </div>
+        <label class="checkbox-row" title="P1 不接联网检索 provider；webEnabled=true 会被后端 400 WEB_DISABLED">
+          <input type="checkbox" bind:checked={webEnabled} disabled />
+          联网检索（固定关闭）
+        </label>
+        <button type="submit" class="btn btn-primary" disabled={asking || !question.trim()} data-testid="qa-submit">
+          {#if asking}<span class="spinner" aria-hidden="true"></span>{/if}
+          {asking ? '检索并生成中…' : '发送'}
+        </button>
+      </div>
+      {#if askError}
+        <div class="form-error" role="alert" data-testid="qa-error">
+          {isApiError(askError) ? askError.message : '提问失败'}
+          {#if requestIdOf(askError)}<span class="request-id">requestId: {requestIdOf(askError)}</span>{/if}
+        </div>
+      {/if}
+      <div class="field-hint">
+        仅检索选中库（{selectedKbs.length ? selectedKbs.join(', ') : '全部可见库'}）；引用只允许本次命中 chunkId，越界会剔除或降级；会话正文仅本人可读。
+      </div>
+    </form>
+  </section>
+</div>
+
+<ConfirmDialog
+  open={deleteOpen}
+  title="删除会话"
+  message="软删除后会话在列表中隐藏，消息保留 180 天后分批清理；此操作不可撤销。"
+  confirmText="确认删除"
+  danger
+  loading={deleteBusy}
+  onconfirm={confirmDelete}
+  oncancel={() => (deleteOpen = false)}
+/>

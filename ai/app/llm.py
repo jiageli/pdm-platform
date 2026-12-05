@@ -29,6 +29,22 @@ from .config import Settings
 RETRYABLE_STATUS = {408, 425, 429, 500, 502, 503, 504}
 
 
+def provider_label(slot_name: str, model: str) -> str:
+    """Human/audit provider label derived from the configured model.
+
+    The deployment's generic slots are ``PDM_LLM_*`` (primary) and
+    ``PDM_LLM_FALLBACK_*`` (backup); the actual vendors can differ between
+    environments.  Deriving the label from the model name keeps audit
+    metadata truthful without exposing the model identifier itself.
+    """
+    lowered = str(model or "").lower()
+    if "qwen" in lowered:
+        return "qwen"
+    if "deepseek" in lowered:
+        return "deepseek"
+    return str(slot_name or "provider")
+
+
 @dataclass(frozen=True)
 class ProviderConfig:
     name: str
@@ -43,12 +59,14 @@ class ProviderConfig:
         return bool(self.base_url and self.api_key and self.model)
 
     def chat_url(self) -> str:
-        base = self.base_url.rstrip("/")
-        if base.endswith("/chat/completions"):
-            return base
-        if base.endswith("/v1"):
-            return f"{base}/chat/completions"
-        return f"{base}/v1/chat/completions"
+        """Return the configured endpoint verbatim.
+
+        P1 injects ``PDM_LLM_BASE_URL`` as a *complete* chat/completions URL
+        (already including ``/v1/chat/completions``).  Appending a path here
+        would silently send traffic to the wrong resource, so the value is
+        used as-is.  The endpoint is never logged or returned to callers.
+        """
+        return self.base_url.strip()
 
 
 @dataclass
@@ -238,6 +256,7 @@ class LLMRouter:
         temperature: float,
         max_tokens: int,
         json_mode: bool,
+        timeout_seconds: float | None = None,
     ) -> tuple[bool, str, str, int]:
         payload: dict[str, Any] = {
             "model": provider.model,
@@ -247,10 +266,15 @@ class LLMRouter:
         }
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
+        timeout = (
+            provider.timeout_seconds
+            if timeout_seconds is None
+            else max(0.05, float(timeout_seconds))
+        )
         started = self._clock()
         try:
             async with httpx.AsyncClient(
-                timeout=provider.timeout_seconds,
+                timeout=timeout,
                 transport=self._transport,
             ) as client:
                 response = await client.post(
@@ -315,35 +339,69 @@ class LLMRouter:
                 error_message="LLM is not configured",
             )
 
+        budget = max(0.1, float(self.settings.llm_total_budget_seconds))
+        deadline = self._clock() + budget
         attempted_providers: list[str] = []
         last_code = ""
+        timed_out = False
         for provider in configured:
             breaker = self.breakers[provider.name]
             if not breaker.allow():
                 attempted_providers.append(provider.name)
                 last_code = "CIRCUIT_OPEN"
                 continue
+            if self._clock() >= deadline:
+                last_code = "TIMEOUT"
+                timed_out = True
+                break
             attempted_providers.append(provider.name)
             total_attempts = 1 + max(0, int(provider.max_retries))
             final_code = ""
             for attempt in range(total_attempts):
-                ok, text, error_code, latency = await self._call_once(
-                    provider, messages, temperature, max_tokens, json_mode
-                )
+                remaining = deadline - self._clock()
+                if remaining <= 0:
+                    final_code = "TIMEOUT"
+                    timed_out = True
+                    break
+                per_call_timeout = min(provider.timeout_seconds, remaining)
+                try:
+                    ok, text, error_code, latency = await asyncio.wait_for(
+                        self._call_once(
+                            provider,
+                            messages,
+                            temperature,
+                            max_tokens,
+                            json_mode,
+                            timeout_seconds=per_call_timeout,
+                        ),
+                        timeout=per_call_timeout,
+                    )
+                except asyncio.TimeoutError:
+                    ok, text, error_code, latency = (
+                        False,
+                        "",
+                        "TIMEOUT",
+                        int(per_call_timeout * 1000),
+                    )
                 if ok:
                     breaker.record_success()
                     return LLMResult(
                         ok=True,
                         text=text,
-                        provider=provider.name,
+                        provider=provider_label(provider.name, provider.model),
                         model=provider.model,
                         attempts=attempt + 1,
                         latency_ms=latency,
                         attempted_providers=attempted_providers,
                     )
                 final_code = error_code
+                if error_code == "TIMEOUT":
+                    # Design §7.2: a 10 s timeout is already at the latency
+                    # budget, so retrying the same provider would exceed the
+                    # 12 s synchronous cap.  Fail over instead.
+                    timed_out = True
+                    break
                 retryable = error_code in {
-                    "TIMEOUT",
                     "NETWORK_ERROR",
                     "EMPTY_RESPONSE",
                     "INVALID_RESPONSE",
@@ -354,10 +412,16 @@ class LLMRouter:
                 )
                 if not retryable or attempt == total_attempts - 1:
                     break
+                if self._clock() + min(0.05 * (2**attempt), 0.2) >= deadline:
+                    final_code = "TIMEOUT"
+                    timed_out = True
+                    break
                 await self._sleep(min(0.05 * (2**attempt), 0.2))
             breaker.record_failure()
             last_code = final_code or "PROVIDER_ERROR"
 
+        if timed_out:
+            last_code = "TIMEOUT"
         return LLMResult(
             ok=False,
             error_code=last_code or "AI_GENERATION_FAILED",
