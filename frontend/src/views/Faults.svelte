@@ -546,18 +546,19 @@
             {#if ['RECORDED', 'OBSERVING'].includes(selected.status)}
               <button type="button" class="btn btn-sm btn-primary" onclick={() => applyStatus('CONFIRMED')} disabled={transitionBusy} data-testid="fault-confirm">确认故障</button>
             {/if}
-            {#if ['CONFIRMED', 'OBSERVING', 'RECORDED'].includes(selected.status)}
+            {#if selected.status === 'CONFIRMED'}
               <button type="button" class="btn btn-sm" onclick={() => applyStatus('HANDLING')} disabled={transitionBusy} data-testid="fault-handle">转处理中</button>
             {/if}
-            {#if selected.status !== 'HANDLING'}
-              <button type="button" class="btn btn-sm btn-ghost" onclick={() => applyStatus('IGNORED')} disabled={transitionBusy} data-testid="fault-ignore">忽略</button>
-            {/if}
+            <button type="button" class="btn btn-sm btn-ghost" onclick={() => applyStatus('IGNORED')} disabled={transitionBusy} data-testid="fault-ignore">忽略</button>
           </div>
         </div>
       </div>
+      {#if selected.status === 'CONFIRMED'}
+        <div class="field-hint" style="margin-top:8px">关闭故障前需先「转处理中」，状态机只允许 HANDLING → CLOSED。</div>
+      {/if}
     {/if}
 
-    {#if selected.status === 'HANDLING' || selected.status === 'CONFIRMED'}
+    {#if selected.status === 'HANDLING'}
       {#if can('fault:write')}
         <div class="form-section" style="margin-top:14px">
           <div class="form-section-head"><span class="form-section-title">关闭故障（幂等回补健康分）</span></div>

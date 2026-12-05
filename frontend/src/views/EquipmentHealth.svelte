@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import { isApiError } from '../api/client'
   import { getHealthHistory, getHealthReport, getHealthSnapshot } from '../api/p1'
-  import type { HealthChange, HealthReport, HealthSnapshot, Page } from '../api/types'
+  import type { HealthChange, HealthDeduction, HealthReport, HealthSnapshot, Page } from '../api/types'
   import EmptyState from '../components/EmptyState.svelte'
   import ErrorState from '../components/ErrorState.svelte'
   import LoadingState from '../components/LoadingState.svelte'
@@ -38,6 +38,31 @@
           }
         ]
       : []
+  )
+
+  const sourceTypeLabels: Record<HealthDeduction['sourceType'], string> = {
+    ALARM: '告警',
+    FAULT: '故障',
+    HAZARD: '隐患'
+  }
+  const sourceTypeClass: Record<HealthDeduction['sourceType'], string> = {
+    ALARM: 'badge-amber',
+    FAULT: 'badge-red',
+    HAZARD: 'badge-orange'
+  }
+  const kindLabels: Record<HealthDeduction['kind'], string> = {
+    DEDUCT: '扣分',
+    RESTORE: '回补'
+  }
+
+  // 统一台账：Σdelta + 100 必须对账到 score（openapi HealthDeduction/HealthSnapshot）。
+  const deductionTotal = $derived(
+    report?.deductionTotal ??
+      (report?.deductions || []).reduce((sum, item) => sum + item.delta, 0)
+  )
+  const scoreReconciled = $derived(
+    report?.scoreReconciled ??
+      Math.max(0, Math.min(100, 100 + deductionTotal)) === (report?.score ?? snapshot?.score ?? 0)
   )
 
   const levelClass = $derived(
@@ -118,9 +143,13 @@
       <div class="stat-foot">同 dedupKey 同日只扣一次</div>
     </div>
     <div class="stat-card">
-      <div class="stat-label">近 {windowDays} 日扣分</div>
-      <div class="stat-value">{(report?.deductions || []).reduce((sum, item) => sum + Math.abs(item.delta), 0)}</div>
-      <div class="stat-foot">{(report?.deductions || []).length} 条扣分记录</div>
+      <div class="stat-label">近 {windowDays} 日净变化</div>
+      <div class="stat-value" data-testid="health-deduction-total">{deductionTotal > 0 ? '+' : ''}{deductionTotal}</div>
+      <div class="stat-foot">
+        Σdelta + 100 = {report?.score ?? snapshot.score} ·
+        <span data-testid="health-reconcile">{scoreReconciled ? '对账一致' : '存在未入明细调整'}</span>
+        · {(report?.deductions || []).length} 条记录
+      </div>
     </div>
     <div class="stat-card">
       <div class="stat-label">Top 故障</div>
@@ -189,15 +218,22 @@
         </header>
         <div class="card-pad">
           {#if !report?.deductions?.length}
-            <div class="field-hint">窗口内没有扣分记录。</div>
+            <div class="field-hint">窗口内没有扣分/回补记录（已合并 P0-B 告警扣分）。</div>
           {:else}
-            {#each report.deductions.slice(0, 10) as item (item.ruleCode + item.occurredAt)}
-              <div class="health-row">
-                <span>{item.reason || item.ruleCode}</span>
-                <span class="badge badge-red">{item.delta}</span>
+            {#each report.deductions.slice(0, 10) as item, index (`${item.sourceType}-${item.sourceId || item.reasonId || item.ruleCode}-${index}`)}
+              <div class="health-row" data-testid="health-deduction-row">
+                <span>
+                  <span class="badge {sourceTypeClass[item.sourceType] || 'badge-gray'}">{sourceTypeLabels[item.sourceType] || item.sourceType}</span>
+                  {item.reason || item.ruleCode}
+                  <div class="cell-muted" style="font-size:10.5px">{kindLabels[item.kind] || item.kind}{#if item.restored} · 已回补{/if} · {item.sourceId || item.reasonId || '—'}</div>
+                </span>
+                <span class="badge {item.delta >= 0 ? 'badge-green' : 'badge-red'}" data-testid="health-deduction-delta">{item.delta >= 0 ? '+' : ''}{item.delta}</span>
               </div>
-              <div class="cell-muted" style="font-size:10.5px;margin:-4px 0 6px">{formatDateTime(item.occurredAt)} · {item.reasonId || '—'}</div>
+              <div class="cell-muted" style="font-size:10.5px;margin:-4px 0 6px">{formatDateTime(item.occurredAt)} · {item.ruleCode}</div>
             {/each}
+            {#if report.deductions.length > 10}
+              <div class="field-hint">共 {report.deductions.length} 条，仅展示最近 10 条；完整明细见 /health 与 /health-history。</div>
+            {/if}
           {/if}
         </div>
       </section>
@@ -243,8 +279,16 @@
       <div class="card-pad">
         <div class="health-row"><span class="health-label">最近计算</span><span>{formatDateTime(snapshot.lastCalculatedAt)}</span></div>
         <div class="health-row"><span class="health-label">同日去重</span><span>{snapshot.sameDayDedup ? '是' : '否'}</span></div>
-        {#each snapshot.deductions as item (item.ruleCode + item.occurredAt)}
-          <div class="health-row"><span>{item.reason || item.ruleCode}</span><span class="badge badge-red">{item.delta}</span></div>
+        <div class="health-row"><span class="health-label">Σdelta + 100</span><span>{snapshot.deductionTotal > 0 ? '+' : ''}{snapshot.deductionTotal} + 100 = {snapshot.score} · {snapshot.scoreReconciled ? '对账一致' : '存在未入明细调整'}</span></div>
+        {#each snapshot.deductions.slice(0, 20) as item, index (`snapshot-${item.sourceType}-${item.sourceId || item.reasonId || item.ruleCode}-${index}`)}
+          <div class="health-row">
+            <span>
+              <span class="badge {sourceTypeClass[item.sourceType] || 'badge-gray'}">{sourceTypeLabels[item.sourceType] || item.sourceType}</span>
+              {item.reason || item.ruleCode}
+              <div class="cell-muted" style="font-size:10.5px">{kindLabels[item.kind] || item.kind}{#if item.restored} · 已回补{/if} · {item.sourceId || item.reasonId || '—'}</div>
+            </span>
+            <span class="badge {item.delta >= 0 ? 'badge-green' : 'badge-red'}">{item.delta >= 0 ? '+' : ''}{item.delta}</span>
+          </div>
         {/each}
       </div>
     </section>

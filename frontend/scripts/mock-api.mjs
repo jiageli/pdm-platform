@@ -126,6 +126,7 @@ function createState() {
     workorders: [],
     archive: [],
     healthChanges: [],
+    alarmHealth: [],
     diagnoses: [],
     advices: [],
     qaSessions: [],
@@ -472,7 +473,20 @@ function createAlarm(state, req, payload) {
     updatedAt: now()
   }
   state.alarms.unshift(alarm)
-  if (alarm.scoreDelta < 0) adjustHealth(state, alarm.deviceId, alarm.scoreDelta)
+  if (alarm.scoreDelta < 0) {
+    adjustHealth(state, alarm.deviceId, alarm.scoreDelta)
+    state.alarmHealth.unshift({
+      sourceType: 'ALARM',
+      sourceId: alarm.id,
+      kind: 'DEDUCT',
+      restored: false,
+      ruleCode: alarm.level,
+      delta: alarm.scoreDelta,
+      reason: `告警 ${alarm.level} ${alarm.paramCode} 扣分`,
+      reasonId: alarm.id,
+      occurredAt: alarm.firstTs
+    })
+  }
   alarmChange(state, alarm)
   if (payload.type !== 'THRESHOLD') {
     addQuality(state, req, {
@@ -883,6 +897,37 @@ function addHealthChange(state, equipmentId, delta, reasonType, reasonId, note) 
   state.healthChanges.unshift(change)
   addArchiveEvent(state, equipmentId, 'HEALTH', reasonType, `${reasonId}:${state.counters.healthChange}`, `健康分 ${delta >= 0 ? '+' : ''}${delta}`, note || reasonType)
   return change
+}
+
+function healthLedger(state, equipmentId) {
+  const changes = state.healthChanges
+    .filter((item) => item.equipmentId === String(equipmentId))
+    .map((item) => {
+      const sourceType = String(item.reasonType || '').startsWith('HAZARD') ? 'HAZARD' : 'FAULT'
+      return {
+        sourceType,
+        sourceId: item.reasonId,
+        kind: item.delta < 0 ? 'DEDUCT' : 'RESTORE',
+        restored: item.delta > 0,
+        ruleCode: item.reasonType,
+        delta: item.delta,
+        reason: item.note,
+        reasonId: item.reasonId,
+        occurredAt: item.createdAt
+      }
+    })
+  const alarms = state.alarmHealth
+    .filter((item) => String(equipmentId) === String(state.alarms.find((alarm) => String(alarm.id) === String(item.sourceId))?.deviceId))
+    .map((item) => ({ ...item }))
+  return [...changes, ...alarms].sort((a, b) => new Date(b.occurredAt) - new Date(a.occurredAt))
+}
+
+function scoreOfLedger(rows) {
+  return rows.reduce((sum, item) => sum + Number(item.delta || 0), 0)
+}
+
+function reconciled(score, total) {
+  return Math.max(0, Math.min(100, 100 + total)) === score
 }
 
 function faultView(state, fault) {
@@ -1503,6 +1548,27 @@ export function createMockServer() {
         alarm.restored = true
         alarm.updatedAt = now()
         const score = alarm.scoreDelta < 0 ? adjustHealth(state, alarm.deviceId, -alarm.scoreDelta) : ensureHealth(state, alarm.deviceId)
+        const ledgerRow = state.alarmHealth.find((item) => String(item.sourceId) === String(alarm.id))
+        if (alarm.scoreDelta < 0) {
+          if (ledgerRow) {
+            ledgerRow.kind = 'RESTORE'
+            ledgerRow.restored = true
+            ledgerRow.delta = -alarm.scoreDelta
+            ledgerRow.occurredAt = now()
+          } else {
+            state.alarmHealth.unshift({
+              sourceType: 'ALARM',
+              sourceId: alarm.id,
+              kind: 'RESTORE',
+              restored: true,
+              ruleCode: alarm.level,
+              delta: -alarm.scoreDelta,
+              reason: `告警 ${alarm.level} ${alarm.paramCode} 处理回补`,
+              reasonId: alarm.id,
+              occurredAt: now()
+            })
+          }
+        }
         alarmChange(state, alarm)
         addAudit(state, user, req, 'ALARM_HANDLE', 'alarm', alarm.id, { status: 'OPEN' }, { status: 'HANDLED', note: alarm.handleNote })
         return send(res, 200, {
@@ -2023,11 +2089,13 @@ export function createMockServer() {
         const equipment = equipmentOf(state, json.equipmentId)
         if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
         if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
+        // 与 backend CreateFault 一致：人工上报为 RECORDED、confidence=0、manual-v1。
         const fault = createFaultRecord(state, equipment, {
           ...json,
-          status: json.status || 'CONFIRMED',
-          confidence: json.confidence ?? 1,
-          confidenceLabel: json.confidenceLabel || 'CONFIRMED',
+          status: 'RECORDED',
+          confidence: 0,
+          confidenceLabel: 'RECORDED',
+          modelVersion: 'manual-v1',
           sourceId: json.clientRequestId
         }, 'MANUAL')
         return send(res, 201, faultView(state, fault))
@@ -2066,12 +2134,16 @@ export function createMockServer() {
         if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
         if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
         if (fault.status === 'CLOSED') return send(res, 200, faultView(state, fault))
+        if (fault.status !== 'HANDLING') {
+          return fail(res, 409, 'INVALID_TRANSITION', `故障状态不能从 ${fault.status} 迁移到 CLOSED`)
+        }
         if (!json?.version || Number(json.version) !== fault.version) {
           return fail(res, 409, 'VERSION_CONFLICT', '版本冲突，请刷新后重试', { field: 'version', currentVersion: fault.version })
         }
+        const beforeStatus = fault.status
         if (json?.closeNote) fault.closeNote = String(json.closeNote)
         closeFaultRecord(state, fault)
-        addAudit(state, user, req, 'FAULT_CLOSE', 'fault', fault.id, { status: 'HANDLING' }, { status: 'CLOSED', closeNote: fault.closeNote || '' })
+        addAudit(state, user, req, 'FAULT_CLOSE', 'fault', fault.id, { status: beforeStatus }, { status: 'CLOSED', closeNote: fault.closeNote || '' })
         return send(res, 200, faultView(state, fault))
       }
       const faultMatch = path.match(/^\/api\/v1\/faults\/(\d+)$/)
@@ -2092,8 +2164,8 @@ export function createMockServer() {
           }
           if (json.status) {
             const allowed = {
-              RECORDED: ['CONFIRMED', 'HANDLING', 'IGNORED'],
-              OBSERVING: ['CONFIRMED', 'HANDLING', 'IGNORED'],
+              RECORDED: ['CONFIRMED', 'IGNORED'],
+              OBSERVING: ['CONFIRMED', 'IGNORED'],
               CONFIRMED: ['HANDLING', 'IGNORED'],
               HANDLING: ['IGNORED']
             }
@@ -2148,12 +2220,16 @@ export function createMockServer() {
         if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
         if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
         if (hazard.status === 'CLOSED') return send(res, 200, hazardView(state, hazard))
+        if (hazard.status !== 'HANDLING') {
+          return fail(res, 409, 'INVALID_TRANSITION', `隐患状态不能从 ${hazard.status} 迁移到 CLOSED`)
+        }
         if (!json?.version || Number(json.version) !== hazard.version) {
           return fail(res, 409, 'VERSION_CONFLICT', '版本冲突，请刷新后重试', { field: 'version', currentVersion: hazard.version })
         }
+        const beforeStatus = hazard.status
         if (json?.closeNote) hazard.closeNote = String(json.closeNote)
         closeHazardRecord(state, hazard)
-        addAudit(state, user, req, 'HAZARD_CLOSE', 'hazard', hazard.id, null, { status: 'CLOSED' })
+        addAudit(state, user, req, 'HAZARD_CLOSE', 'hazard', hazard.id, { status: beforeStatus }, { status: 'CLOSED' })
         return send(res, 200, hazardView(state, hazard))
       }
       const hazardMatch = path.match(/^\/api\/v1\/hazards\/(\d+)$/)
@@ -2351,15 +2427,16 @@ export function createMockServer() {
         const equipment = equipmentOf(state, healthMatch[1])
         if (!equipment) return fail(res, 404, 'NOT_FOUND', '设备不存在')
         if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
-        const deductions = state.healthChanges
-          .filter((item) => item.equipmentId === equipment.id && item.delta < 0)
-          .slice(0, 10)
-          .map((item) => ({ ruleCode: item.reasonType, delta: item.delta, reason: item.note, reasonId: item.reasonId, occurredAt: item.createdAt }))
+        const score = ensureHealth(state, equipment.id)
+        const deductions = healthLedger(state, equipment.id)
+        const deductionTotal = scoreOfLedger(deductions)
         return send(res, 200, {
           equipmentId: equipment.id,
-          score: ensureHealth(state, equipment.id),
-          level: healthLevel(ensureHealth(state, equipment.id)),
+          score,
+          level: healthLevel(score),
           deductions,
+          deductionTotal,
+          scoreReconciled: reconciled(score, deductionTotal),
           sameDayDedup: true,
           lastCalculatedAt: now()
         })
@@ -2381,15 +2458,15 @@ export function createMockServer() {
         if (!inScope(user, equipment.orgId)) return fail(res, 403, 'FORBIDDEN', '设备不在数据范围')
         const windowDays = Math.min(90, Math.max(1, Number(url.searchParams.get('windowDays') || 30)))
         const since = Date.now() - windowDays * 86_400_000
-        const deductions = state.healthChanges
-          .filter((item) => item.equipmentId === equipment.id && item.delta < 0 && new Date(item.createdAt).getTime() >= since)
-          .map((item) => ({ ruleCode: item.reasonType, delta: item.delta, reason: item.note, reasonId: item.reasonId, occurredAt: item.createdAt }))
+        const deductions = healthLedger(state, equipment.id)
+          .filter((item) => new Date(item.occurredAt).getTime() >= since)
         const topFaults = state.faults
           .filter((fault) => fault.equipmentId === equipment.id)
           .sort((a, b) => Number(b.confidence) - Number(a.confidence))
           .slice(0, 3)
           .map((fault) => faultView(state, fault))
         const score = ensureHealth(state, equipment.id)
+        const deductionTotal = scoreOfLedger(deductions)
         return send(res, 200, {
           equipmentId: equipment.id,
           generatedAt: now(),
@@ -2397,6 +2474,8 @@ export function createMockServer() {
           level: healthLevel(score),
           windowDays,
           deductions,
+          deductionTotal,
+          scoreReconciled: reconciled(score, deductionTotal),
           topFaults,
           recommendations: topFaults.length
             ? topFaults.map((fault) => `复核 ${fault.faultName || fault.faultCode}，按检修规程处理并复测。`)

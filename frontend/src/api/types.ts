@@ -8,7 +8,24 @@ export type ValueType = 'FLOAT' | 'INT' | 'BOOL'
 export type ThresholdLevel = 'WARNING' | 'ALARM' | 'CRITICAL' | 'STOP'
 export type ThresholdDirection = 'HIGH' | 'LOW' | 'BOTH'
 export type ThresholdOp = 'GT' | 'GE' | 'LT' | 'LE' | 'OUTSIDE' | 'INSIDE'
-export type AuditTargetType = 'equipment' | 'parameter' | 'sensor' | 'point' | 'threshold' | 'import' | 'alarm' | 'device_token'
+export type AuditTargetType =
+  | 'equipment'
+  | 'parameter'
+  | 'sensor'
+  | 'point'
+  | 'threshold'
+  | 'import'
+  | 'fault'
+  | 'hazard'
+  | 'workorder'
+  | 'ai_diagnosis'
+  | 'ai_advice'
+  | 'qa_session'
+  | 'qa_message'
+  | 'knowledge_base'
+  | 'knowledge_document'
+  | 'alarm'
+  | 'device_token'
 export type AlarmLevel = 'WARNING' | 'ALARM' | 'CRITICAL' | 'STOP'
 export type AlarmType = 'THRESHOLD' | 'OFFLINE' | 'FLAT_VALUES'
 export type AlarmStatus = 'OPEN' | 'HANDLED'
@@ -857,8 +874,17 @@ export interface ArchiveListQuery {
   size?: number
 }
 
+export type HealthSourceType = 'ALARM' | 'FAULT' | 'HAZARD'
+export type HealthDeductionKind = 'DEDUCT' | 'RESTORE'
+
+/** 统一健康台账行：合并 P1 health_changes 与 P0-B health_deductions。 */
 export interface HealthDeduction {
+  sourceType: HealthSourceType
+  sourceId?: string
+  kind: HealthDeductionKind
+  restored?: boolean
   ruleCode: string
+  /** 带符号：扣分为负、回补为正。 */
   delta: number
   reason?: string
   reasonId?: string
@@ -870,6 +896,10 @@ export interface HealthSnapshot {
   score: number
   level: HealthStatus
   deductions?: HealthDeduction[]
+  /** Σdelta（含扣分与回补）。 */
+  deductionTotal: number
+  /** 明细加总与 score 是否一致。 */
+  scoreReconciled: boolean
   sameDayDedup?: boolean
   lastCalculatedAt: string
 }
@@ -892,6 +922,8 @@ export interface HealthReport {
   level: HealthStatus
   windowDays: number
   deductions?: HealthDeduction[]
+  deductionTotal: number
+  scoreReconciled: boolean
   topFaults?: FaultEvent[]
   recommendations?: string[]
   disclaimer?: string

@@ -368,9 +368,10 @@
         <button type="button" class="btn btn-sm btn-primary" onclick={() => applyStatus('HANDLING')} disabled={busy} data-testid="hazard-handle">开始整改</button>
         <button type="button" class="btn btn-sm btn-ghost" onclick={() => applyStatus('IGNORED')} disabled={busy} data-testid="hazard-ignore">忽略</button>
       </div>
+      <div class="field-hint" style="margin-top:8px">OPEN 隐患需先「开始整改」进入 HANDLING，才允许关闭。</div>
     {/if}
 
-    {#if selected.status !== 'CLOSED' && selected.status !== 'IGNORED' && can('hazard:write')}
+    {#if selected.status === 'HANDLING' && can('hazard:write')}
       <div class="form-section" style="margin-top:14px">
         <div class="form-section-head"><span class="form-section-title">关闭隐患（幂等）</span></div>
         <div class="form-section-body">

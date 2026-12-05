@@ -32,9 +32,9 @@ let equipmentCode = ''
 async function call(
   method: string,
   path: string,
-  options: { token?: string; json?: Json } = {}
+  options: { token?: string; json?: Json; headers?: Record<string, string> } = {}
 ): Promise<{ status: number; body: any; headers: Headers }> {
-  const headers: Record<string, string> = {}
+  const headers: Record<string, string> = { ...(options.headers || {}) }
   if (options.token) headers.Authorization = `Bearer ${options.token}`
   if (options.json) headers['Content-Type'] = 'application/json'
   const response = await fetch(base + path, {
@@ -58,11 +58,11 @@ async function login(username: string): Promise<Session> {
   return response.body as Session
 }
 
-async function createFaultApi(code: string): Promise<any> {
+async function createFaultApi(code: string, targetEquipmentId = equipmentId): Promise<any> {
   const response = await call('POST', '/api/v1/faults', {
     token: admin.token,
     json: {
-      equipmentId,
+      equipmentId: targetEquipmentId,
       faultCode: code,
       faultName: `${code} 测试故障`,
       severity: 'MAJOR',
@@ -72,6 +72,61 @@ async function createFaultApi(code: string): Promise<any> {
   })
   expect(response.status).toBe(201)
   return response.body
+}
+
+async function createStopAlarmFor(equipment: string): Promise<string> {
+  const suffix = Date.now().toString(36).toUpperCase()
+  const paramCode = `P1_ALARM_${suffix}`
+  const parameter = await call('POST', '/api/v1/parameters', {
+    token: admin.token,
+    json: { paramCode, name: 'P1 告警振动', unit: 'mm/s', valueType: 'FLOAT', rangeMin: 0, rangeMax: 200 }
+  })
+  expect(parameter.status).toBe(201)
+  const sensor = await call('POST', '/api/v1/sensors', {
+    token: admin.token,
+    json: { sensorSn: `P1-ALARM-SN-${suffix}`, type: 'VIBRATION', equipmentId: equipment, paramCodes: [paramCode] }
+  })
+  expect(sensor.status).toBe(201)
+  const point = await call('POST', '/api/v1/points', {
+    token: admin.token,
+    json: { equipmentId: equipment, pointCode: `P1-ALARM-PT-${suffix}`, name: 'P1 告警测点', sensorId: sensor.body.id, paramCode }
+  })
+  expect(point.status).toBe(201)
+  const threshold = await call('PUT', `/api/v1/points/${point.body.id}/thresholds`, {
+    token: admin.token,
+    json: {
+      version: 1,
+      levels: [
+        { level: 'WARNING', direction: 'HIGH', op: 'GT', value: 70, durationPoints: 3 },
+        { level: 'ALARM', direction: 'HIGH', op: 'GT', value: 75, durationPoints: 3 },
+        { level: 'CRITICAL', direction: 'HIGH', op: 'GT', value: 78, durationPoints: 3 },
+        { level: 'STOP', direction: 'HIGH', op: 'GT', value: 80, durationPoints: 3 }
+      ]
+    }
+  })
+  expect(threshold.status).toBe(200)
+  const token = await call('POST', `/api/v1/equipments/${equipment}/tokens`, {
+    token: admin.token,
+    json: { name: 'P1 页面告警 Token', ttlDays: 1 }
+  })
+  expect(token.status).toBe(201)
+  const stamp = Date.now() - 10_000
+  for (let index = 1; index <= 3; index += 1) {
+    const ingest = await call('POST', '/api/v1/telemetry/points', {
+      headers: { 'X-Device-Token': token.body.token },
+      json: {
+        batchId: `p1-alarm-${suffix}-${index}`,
+        mode: 'REALTIME',
+        deviceId: equipment,
+        points: [{ pointId: point.body.id, ts: new Date(stamp + index * 1000).toISOString(), value: 85, quality: 'GOOD' }]
+      }
+    })
+    expect(ingest.status).toBe(200)
+  }
+  const alarms = await call('GET', `/api/v1/alarms?deviceId=${equipment}&type=THRESHOLD`, { token: admin.token })
+  expect(alarms.status).toBe(200)
+  expect(alarms.body.items?.[0]?.level).toBe('STOP')
+  return alarms.body.items[0].id
 }
 
 beforeAll(async () => {
@@ -127,10 +182,18 @@ describe('P1 页面流程（真实 HTTP mock + Svelte 页面）', () => {
 
     const panel = await screen.findByTestId('fault-detail-panel', {}, { timeout: 8000 })
     expect(panel).toHaveTextContent('页面轴承过热')
-    expect(panel).toHaveTextContent('确认')
+    expect(panel).toHaveTextContent('已记录')
+    // 状态机只允许 HANDLING -> CLOSED：RECORDED/CONFIRMED 不渲染关闭入口。
+    expect(screen.queryByTestId('fault-close')).not.toBeInTheDocument()
+
+    await user.click(screen.getByTestId('fault-confirm'))
+    await waitFor(() => expect(panel).toHaveTextContent('已确认'), { timeout: 8000 })
+    expect(screen.queryByTestId('fault-close')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('fault-handle')).not.toBeDisabled(), { timeout: 8000 })
 
     await user.click(screen.getByTestId('fault-handle'))
     await waitFor(() => expect(panel).toHaveTextContent('处理中'), { timeout: 8000 })
+    await waitFor(() => expect(screen.getByTestId('fault-close')).not.toBeDisabled(), { timeout: 8000 })
 
     await user.type(screen.getByLabelText(/关闭说明/), '页面流程已更换轴承并复测')
     await user.click(screen.getByTestId('fault-close'))
@@ -149,20 +212,27 @@ describe('P1 页面流程（真实 HTTP mock + Svelte 页面）', () => {
     expect(panel).toHaveTextContent('待派工')
 
     await user.click(await screen.findByTestId('workorder-action-assign'))
-    await user.click(await screen.findByTestId('workorder-transition-submit'))
+    await waitFor(() => expect(screen.getByTestId('workorder-transition-submit')).not.toBeDisabled(), { timeout: 8000 })
+    await user.click(screen.getByTestId('workorder-transition-submit'))
     await waitFor(() => expect(panel).toHaveTextContent('已派工'), { timeout: 8000 })
 
-    await user.click(await screen.findByTestId('workorder-action-start'))
-    await user.click(await screen.findByTestId('workorder-transition-submit'))
+    await waitFor(() => expect(screen.getByTestId('workorder-action-start')).not.toBeDisabled(), { timeout: 8000 })
+    await user.click(screen.getByTestId('workorder-action-start'))
+    await waitFor(() => expect(screen.getByTestId('workorder-transition-submit')).not.toBeDisabled(), { timeout: 8000 })
+    await user.click(screen.getByTestId('workorder-transition-submit'))
     await waitFor(() => expect(panel).toHaveTextContent('处理中'), { timeout: 8000 })
 
-    await user.click(await screen.findByTestId('workorder-action-complete'))
-    await user.click(await screen.findByTestId('workorder-transition-submit'))
+    await waitFor(() => expect(screen.getByTestId('workorder-action-complete')).not.toBeDisabled(), { timeout: 8000 })
+    await user.click(screen.getByTestId('workorder-action-complete'))
+    await waitFor(() => expect(screen.getByTestId('workorder-transition-submit')).not.toBeDisabled(), { timeout: 8000 })
+    await user.click(screen.getByTestId('workorder-transition-submit'))
     await waitFor(() => expect(panel).toHaveTextContent('已完成'), { timeout: 8000 })
 
-    await user.click(await screen.findByTestId('workorder-action-close'))
+    await waitFor(() => expect(screen.getByTestId('workorder-action-close')).not.toBeDisabled(), { timeout: 8000 })
+    await user.click(screen.getByTestId('workorder-action-close'))
     await user.type(await screen.findByLabelText(/关闭说明/), '页面流程关单')
-    await user.click(await screen.findByTestId('workorder-transition-submit'))
+    await waitFor(() => expect(screen.getByTestId('workorder-transition-submit')).not.toBeDisabled(), { timeout: 8000 })
+    await user.click(screen.getByTestId('workorder-transition-submit'))
     await waitFor(() => expect(panel).toHaveTextContent('已关闭'), { timeout: 8000 })
   })
 
@@ -287,9 +357,12 @@ describe('P1 页面流程（真实 HTTP mock + Svelte 页面）', () => {
     await user.click(screen.getByTestId('hazard-detail'))
     const panel = await screen.findByTestId('hazard-detail-panel', {}, { timeout: 8000 })
     expect(panel).toHaveTextContent('待处理')
+    // OPEN 不允许直接关闭，必须先进入 HANDLING。
+    expect(screen.queryByTestId('hazard-close')).not.toBeInTheDocument()
 
     await user.click(screen.getByTestId('hazard-handle'))
     await waitFor(() => expect(panel).toHaveTextContent('整改中'), { timeout: 8000 })
+    await waitFor(() => expect(screen.getByTestId('hazard-close')).not.toBeDisabled(), { timeout: 8000 })
     await user.type(screen.getByLabelText(/关闭说明/), '页面流程已更换密封')
     await user.click(screen.getByTestId('hazard-close'))
     await waitFor(() => expect(panel).toHaveTextContent('已关闭'), { timeout: 8000 })
@@ -422,21 +495,35 @@ describe('P1 页面流程（真实 HTTP mock + Svelte 页面）', () => {
     expect(assignedPanel).toHaveTextContent('已派工')
 
     await maintUser.click(await screen.findByTestId('workorder-action-start'))
-    await maintUser.click(await screen.findByTestId('workorder-transition-submit'))
+    await waitFor(() => expect(screen.getByTestId('workorder-transition-submit')).not.toBeDisabled(), { timeout: 8000 })
+    await maintUser.click(screen.getByTestId('workorder-transition-submit'))
     await waitFor(() => expect(assignedPanel).toHaveTextContent('处理中'), { timeout: 8000 })
   })
 
-  it('流程 6：/equipments/:id/health 健康趋势/扣分明细 + /archive 运行档案', async () => {
-    await createFaultApi('PAGE_HEALTH_FAULT')
-    window.history.replaceState({}, '', `/equipments/${equipmentId}/health`)
+  it('流程 6：/equipments/:id/health 合并 P0-B 告警扣分并对账 + /archive 运行档案', async () => {
+    const healthEquipment = await call('POST', '/api/v1/equipments', {
+      token: admin.token,
+      json: { code: `${equipmentCode}-H`, name: 'P1 健康度联调泵', type: 'PUMP', orgId: '1' }
+    })
+    expect(healthEquipment.status).toBe(201)
+    const healthEquipmentId = healthEquipment.body.id
+    await createStopAlarmFor(healthEquipmentId)
+    await createFaultApi('PAGE_HEALTH_FAULT', healthEquipmentId)
+    window.history.replaceState({}, '', `/equipments/${healthEquipmentId}/health`)
     render(App)
 
     const summary = await screen.findByTestId('health-summary', {}, { timeout: 8000 })
-    expect(summary).toHaveTextContent('70')
+    // STOP 告警 -20 + 故障 -30 => 50；明细必须同时包含 ALARM 与 FAULT。
+    expect(summary).toHaveTextContent('50')
+    expect(await screen.findByTestId('health-deduction-total')).toHaveTextContent('-50')
+    expect(screen.getByTestId('health-reconcile')).toHaveTextContent('对账一致')
+    const rows = screen.getAllByTestId('health-deduction-row')
+    expect(rows.some((row) => row.textContent?.includes('告警'))).toBe(true)
+    expect(rows.some((row) => row.textContent?.includes('故障'))).toBe(true)
     expect(await screen.findByTestId('health-history-table')).toHaveTextContent('FAULT_CREATE')
 
     cleanup()
-    window.history.replaceState({}, '', `/equipments/${equipmentId}/archive`)
+    window.history.replaceState({}, '', `/equipments/${healthEquipmentId}/archive`)
     render(App)
     const archive = await screen.findByTestId('archive-list', {}, { timeout: 8000 })
     expect(archive).toHaveTextContent('故障')

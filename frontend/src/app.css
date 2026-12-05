@@ -720,6 +720,12 @@ button:disabled {
   border-color: #f2c8c3;
 }
 
+.badge-orange {
+  color: #b45309;
+  background: #fff2e6;
+  border-color: #f3d0b0;
+}
+
 .badge-blue {
   color: var(--blue);
   background: var(--blue-soft);

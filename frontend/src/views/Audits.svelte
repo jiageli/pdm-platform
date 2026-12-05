@@ -30,7 +30,26 @@
   let detailError = $state<unknown>(null)
   let requestSeq = 0
 
-  const targetTypes: AuditTargetType[] = ['equipment', 'parameter', 'sensor', 'point', 'threshold', 'import']
+  // requirement §4/F7：targetType 合法集合 17 类（P0 六类 + P1 十一类）。
+  const targetTypes: AuditTargetType[] = [
+    'equipment',
+    'parameter',
+    'sensor',
+    'point',
+    'threshold',
+    'import',
+    'fault',
+    'hazard',
+    'workorder',
+    'ai_diagnosis',
+    'ai_advice',
+    'qa_session',
+    'qa_message',
+    'knowledge_base',
+    'knowledge_document',
+    'alarm',
+    'device_token'
+  ]
   const quickActions = [
     'EQUIPMENT_CREATE',
     'EQUIPMENT_UPDATE',
@@ -39,7 +58,19 @@
     'EQUIPMENT_IMPORT_COMMIT',
     'THRESHOLD_UPDATE',
     'PARAMETER_DELETE',
-    'SENSOR_DELETE'
+    'SENSOR_DELETE',
+    'FAULT_CREATE',
+    'FAULT_CLOSE',
+    'HAZARD_CREATE',
+    'HAZARD_CLOSE',
+    'WORKORDER_CREATE',
+    'WORKORDER_TRANSITION',
+    'AI_DIAGNOSE',
+    'AI_ADVICE',
+    'AI_ASK',
+    'AI_REGENERATE',
+    'KB_CREATE',
+    'KB_DOC_CREATE'
   ]
 
   async function load(): Promise<void> {
@@ -104,11 +135,12 @@
   }
 
   function actionClass(name: string): string {
-    if (name.includes('DELETE')) return 'badge-red'
+    if (name.includes('DELETE') || name.includes('CLOSE')) return 'badge-red'
     if (name.includes('CREATE')) return 'badge-green'
-    if (name.includes('UPDATE')) return 'badge-blue'
+    if (name.includes('UPDATE') || name.includes('TRANSITION')) return 'badge-blue'
     if (name.includes('IMPORT')) return 'badge-purple'
-    if (name.includes('RESTORE')) return 'badge-teal'
+    if (name.includes('RESTORE') || name.includes('REGENERATE')) return 'badge-teal'
+    if (name.startsWith('AI_') || name.startsWith('KB_')) return 'badge-amber'
     return 'badge-gray'
   }
 </script>
