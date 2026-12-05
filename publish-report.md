@@ -1,6 +1,6 @@
 # 发布报告
 
-- 时间：2026-12-04 22:13:29 +0800
-- 分支：p0b-telemetry-alarm-ingest-12040632
-- 远端：https://github.com/jiageli/pdm-platform.git
+- 时间：2026-12-06 01:25:56 +0800
+- 分支：p1-closed-loop-ai-12041205
+- 远端：git://172.17.0.1:9418/pdm-platform.git
 
