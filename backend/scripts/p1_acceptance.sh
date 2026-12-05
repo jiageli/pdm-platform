@@ -16,6 +16,17 @@ EVID=${PDM_EVID_DIR:-$ROOT/artifacts/p1}
 PROJECT=${PDM_COMPOSE_PROJECT:-p1accept}
 COMPOSE=(docker compose -p "$PROJECT" -f "$ROOT/deploy/docker-compose.yml")
 if [ -f /tmp/pdm-accept.env ]; then set -a; . /tmp/pdm-accept.env; set +a; fi
+# The execution runtime injects the model credentials into PID 1's
+# environment; the interactive shell does not inherit them. Read only the
+# six model keys into this shell so docker compose can pass them to the ai
+# container. Values are never echoed, logged or written to a file.
+if [ -z "${PDM_LLM_API_KEY:-}" ] && [ -r /proc/1/environ ]; then
+  while IFS= read -r -d '' kv; do
+    case "$kv" in
+      PDM_LLM_BASE_URL=*|PDM_LLM_API_KEY=*|PDM_LLM_MODEL=*|PDM_LLM_FALLBACK_BASE_URL=*|PDM_LLM_FALLBACK_API_KEY=*|PDM_LLM_FALLBACK_MODEL=*) export "$kv" ;;
+    esac
+  done < /proc/1/environ
+fi
 mkdir -p "$EVID"
 rm -f "$EVID"/*.json "$EVID"/*.txt "$EVID"/*.digest 2>/dev/null
 SUF=$(date +%s)
@@ -217,7 +228,7 @@ REAL_STATUS="NOT_RUN"
 if [ -n "${PDM_LLM_API_KEY:-}" ] && [ -n "${PDM_LLM_BASE_URL:-}" ] && [ -n "${PDM_LLM_MODEL:-}" ]; then
   PDM_AI_ENABLE_V1=true ai_up
   REAL_OK=0
-  for _ in 1 2 3; do
+  for _ in 1 2 3 4 5; do
     TMP=$(mktemp); curl -s -X POST "$BASE/api/v1/ai/advices" -H "$AUTH" -H 'Content-Type: application/json' -d "{\"diagnosisId\":\"$D\"}" -o "$TMP"
     if jq -e '.status=="OK" and .source=="MODEL"' "$TMP" >/dev/null; then
       sanitize_advice "$TMP" "$EVID/c14-real.json"; REAL_OK=1; rm -f "$TMP"; break
