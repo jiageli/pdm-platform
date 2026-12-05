@@ -1004,7 +1004,9 @@ class AIService:
                     errorCode=result.error_code,
                     degradedReasonCode=code,
                     attempt=attempt + 1,
-                    llmCalled=True,
+                    # A circuit that opened before this request never sent an
+                    # HTTP call; keep the failure log as truthful as the body.
+                    llmCalled=result.request_sent,
                 )
                 return (
                     None,
@@ -1486,7 +1488,9 @@ class AIService:
                     errorCode=result.error_code,
                     degradedReasonCode=code,
                     attempt=attempt + 1,
-                    llmCalled=True,
+                    # Mirrors the response body: CIRCUIT_OPEN did not send a
+                    # request, so the audit/log metadata must say false.
+                    llmCalled=result.request_sent,
                 )
                 return (
                     None,

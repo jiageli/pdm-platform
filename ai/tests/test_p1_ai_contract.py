@@ -287,6 +287,80 @@ class StatusTruthfulnessTest(unittest.TestCase):
         finally:
             client.__exit__(None, None, None)
 
+    def test_circuit_open_failure_log_does_not_claim_llm_call(self) -> None:
+        """P2-2: OPEN circuit sends no HTTP request, so logs must say false.
+
+        The response body already propagated ``LLMResult.request_sent``; the
+        failure log used to hard-code ``llmCalled=true``, which made audit
+        metadata from the AI side look like a real model call.
+        """
+        app, client = _qa_client(
+            mechanism_mode="mock",
+            llm_base_url="https://qwen.invalid/v1/chat/completions",
+            llm_api_key="secret-test-key",
+            llm_model="qwen-test",
+            llm_circuit_failures=1,
+        )
+        import httpx
+
+        calls = []
+
+        def handler(request):
+            calls.append(1)
+            return _content(
+                httpx,
+                {
+                    "analysis": "不应被调用的模型输出",
+                    "suggestions": [
+                        {
+                            "action": "巡检",
+                            "object": "1#设备",
+                            "frequency": "每 8 小时 1 次",
+                            "deadline": "当班内",
+                        }
+                    ],
+                },
+            )
+
+        _install_llm(app, handler)
+        breaker = app.state.ai_service.llm.breakers["qwen"]
+        breaker.failures = breaker.threshold
+        breaker.opened_at = time.monotonic()
+        try:
+            with self.assertLogs("pdm.ai", level="INFO") as captured:
+                body = client.post(
+                    "/v1/diagnose",
+                    json={"equipmentId": "1", "mockScenario": "GEAR_TOOTH_082"},
+                ).json()
+            self.assertEqual(body["status"], "DEGRADED")
+            self.assertEqual(body["degradedReasonCode"], "LLM_UNAVAILABLE")
+            self.assertFalse(body["llmCalled"])
+            self.assertEqual(calls, [])
+            records = []
+            for line in captured.output:
+                start = line.find("{")
+                if start < 0:
+                    continue
+                try:
+                    records.append(json.loads(line[start:]))
+                except json.JSONDecodeError:
+                    continue
+            failed = [
+                record
+                for record in records
+                if record.get("event") == "ai_diagnose_model_failed"
+            ]
+            self.assertTrue(failed)
+            self.assertFalse(failed[0]["llmCalled"])
+            self.assertFalse(
+                any(
+                    record.get("event") == "ai_diagnose_model_ok"
+                    for record in records
+                )
+            )
+        finally:
+            client.__exit__(None, None, None)
+
 
 @unittest.skipUnless(DEPS, "FastAPI/httpx/pydantic not installed")
 class LLMBudgetTest(unittest.TestCase):

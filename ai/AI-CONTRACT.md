@@ -144,6 +144,7 @@
 | 引用 | 有命中 `citationMode=KB` 且每条带 `sourceId`；无命中 `citationMode=GENERAL`，分析标注「通用建议」 |
 | 模型失败 | `source=RULES`、`status=DEGRADED`、`degradedReason` 含「AI 生成失败」、`retryable=true`，返回规则建议 |
 | 模型未配置 | `status=DEGRADED`、`degradedReasonCode=LLM_UNAVAILABLE`、`llmCalled=false`、`retryable=true` |
+| 熔断 OPEN | 未发出 HTTP 时响应与 `ai_*_model_failed` 日志均为 `llmCalled=false`；`CIRCUIT_OPEN` 不冒充真实调用 |
 | 模型输出不完整 | `analysis>300` 字、建议缺动作/对象/频次/时限、JSON 非法 → `status=DEGRADED`/`OUTPUT_INCOMPLETE`，不截断冒充通过 |
 | 无机理结论 | 无候选、工况 `UNKNOWN`、候选最高 `<0.60` → `status=NO_MECHANISM`、`llmCalled=false`、`retryable=false`，不调用 LLM |
 | 规则也失败 | `status=FAILED`、`retryable=true`，不得标 `OK/DEGRADED` 成功 |
@@ -294,7 +295,7 @@ Qwen 主/DeepSeek 备/重试/熔断/总预算、安全拦截与二次命中降�
 无命中「不知道」、`NO_MECHANISM/FAILED` 真实状态、`webEnabled` 拒绝、密钥与用户原文不入响应/日志。
 单元测试中的模型路径使用 `httpx.MockTransport`；真实端点证据由独立 C-14 脚本在进程级
 HTTP 上执行，并与 mock 分列，不在自动化测试中依赖外网。
-2026-12 本仓库实测：`pytest -q` = 83 passed, 0 skipped；`unittest discover` = 83 tests OK。
+2026-12 本仓库实测：`pytest -q` = 84 passed, 0 skipped；`unittest discover` = 84 tests OK。
 
 ## 10. 已知限制
 
