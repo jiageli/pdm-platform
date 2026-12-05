@@ -68,6 +68,11 @@
     [
       { path: '/monitor', icon: '◉', title: '在线监测', desc: '在线/离线、健康分、告警标识与最后更新时间', permission: 'monitor:read' },
       { path: '/alarms', icon: '⚠', title: '告警中心', desc: '阈值/离线/恒值告警，按 dedupKey 去重与幂等处理', permission: 'alarm:read' },
+      { path: '/faults', icon: '⚑', title: '故障清单', desc: '告警转故障、置信度落点与状态机', permission: 'fault:read' },
+      { path: '/hazards', icon: '⚐', title: '隐患清单', desc: '上报、整改与关闭', permission: 'hazard:read' },
+      { path: '/workorders', icon: '☑', title: '工单中心', desc: '派工/开始/完成/关闭，关闭回补健康分', permission: 'workorder:read' },
+      { path: '/ai/qa', icon: '✦', title: '智能问答', desc: '知识库多选、引用回原文、反馈与重生成', permission: 'ai:ask' },
+      { path: '/knowledge', icon: '▤', title: '知识库', desc: '最小 CRUD + Top5 检索', permission: 'knowledge:read' },
       { path: '/equipments', icon: '⚙', title: '设备台账', desc: '按组织范围查看与维护设备', permission: 'equipment:read' },
       { path: '/parameters', icon: '≡', title: '参数库', desc: '参数、单位与关联型号', permission: 'parameter:read' },
       { path: '/sensors', icon: '◎', title: '传感器', desc: '唯一绑定测点与参数多选', permission: 'sensor:read' },

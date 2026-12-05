@@ -1,16 +1,18 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { getAlarm, handleAlarm, listAlarms } from '../api/alarms'
+  import { convertAlarmToFault, generateAdvice, listAdvices } from '../api/p1'
   import { getMonitorOverview } from '../api/monitor'
   import { isApiError } from '../api/client'
-  import type { Alarm, AlarmLevel, AlarmStatus, AlarmType, MonitorOverview, Page } from '../api/types'
+  import type { Advice, Alarm, AlarmLevel, AlarmStatus, AlarmType, MonitorOverview, Page } from '../api/types'
+  import AdviceCard from '../components/AdviceCard.svelte'
   import EmptyState from '../components/EmptyState.svelte'
   import ErrorState from '../components/ErrorState.svelte'
   import LoadingState from '../components/LoadingState.svelte'
   import Modal from '../components/Modal.svelte'
   import PageHeader from '../components/PageHeader.svelte'
   import Pagination from '../components/Pagination.svelte'
-  import { queryParam } from '../router'
+  import { navigate, queryParam } from '../router'
   import { alarmFeed, dedupeAlarms, resetAlarmFeed, startAlarmFeed, stopAlarmFeed } from '../stores/alarmFeed'
   import { can } from '../stores/auth'
   import { notify } from '../stores/notifications'
@@ -52,6 +54,12 @@
   let handleBusy = $state(false)
   let handleError = $state<unknown>(null)
   let seenReceived = $state(0)
+  let adviceOpen = $state(false)
+  let adviceAlarm = $state<Alarm | null>(null)
+  let advice = $state<Advice | null>(null)
+  let adviceLoading = $state(false)
+  let adviceError = $state<unknown>(null)
+  let convertBusy = $state<string>('')
 
   const rows = $derived.by(() => {
     const items = dedupeAlarms(data?.items ?? [])
@@ -183,6 +191,40 @@
       if (isApiError(err)) notify('error', err.display(), err.requestId)
     } finally {
       handleBusy = false
+    }
+  }
+
+  async function openAdvice(alarm: Alarm): Promise<void> {
+    adviceAlarm = alarm
+    adviceOpen = true
+    advice = null
+    adviceError = null
+    adviceLoading = true
+    try {
+      const existing = await listAdvices({ alarmId: alarm.id, page: 1, size: 1 })
+      if (existing.items[0]) {
+        advice = existing.items[0]
+      } else {
+        advice = await generateAdvice({ alarmId: alarm.id })
+      }
+    } catch (err) {
+      adviceError = err
+    } finally {
+      adviceLoading = false
+    }
+  }
+
+  async function convertToFault(alarm: Alarm): Promise<void> {
+    if (convertBusy) return
+    convertBusy = alarm.id
+    try {
+      const fault = await convertAlarmToFault(alarm.id, { note: '由告警中心转故障' })
+      notify('success', `告警已转故障 ${fault.faultNo}，状态 ${fault.status}`)
+      navigate(`/faults/${fault.id}`)
+    } catch (err) {
+      notify('error', isApiError(err) ? err.display() : '告警转故障失败', isApiError(err) ? err.requestId : undefined)
+    } finally {
+      convertBusy = ''
     }
   }
 
@@ -358,6 +400,14 @@
                       {#if can('alarm:handle') && alarm.status === 'OPEN'}
                         <button type="button" class="btn-link" onclick={() => openDetail(alarm)} data-testid="alarm-handle-entry">处理</button>
                       {/if}
+                      {#if can('fault:write') && alarm.status === 'OPEN'}
+                        <button type="button" class="btn-link" onclick={() => convertToFault(alarm)} disabled={convertBusy === alarm.id} data-testid="alarm-to-fault">
+                          转故障
+                        </button>
+                      {/if}
+                      {#if can('ai:diagnose') && ['CRITICAL', 'STOP'].includes(alarm.level)}
+                        <button type="button" class="btn-link" onclick={() => openAdvice(alarm)} data-testid="alarm-ai-advice">AI 建议</button>
+                      {/if}
                     </div>
                   </td>
                 </tr>
@@ -479,5 +529,24 @@
         {handleBusy ? '提交中…' : '标记已处理'}
       </button>
     </div>
+  {/if}
+</Modal>
+
+
+<Modal open={adviceOpen} title={adviceAlarm ? `AI 建议 · 告警 #${adviceAlarm.id}` : 'AI 建议'} size="wide" onclose={() => (adviceOpen = false)}>
+  {#if adviceLoading}
+    <LoadingState label="正在读取/生成建议；严重告警由 outbox worker 生成，超过 15s 会提示处理中…" rows={4} />
+  {:else if adviceError}
+    <ErrorState error={adviceError} title="AI 建议不可用" />
+    <div class="info-banner" style="margin-top:10px">
+      若返回 MECHANISM_REQUIRED，请先在故障/诊断中补齐机理结论；P1 不会在无机理时调用大模型。
+    </div>
+  {:else if advice}
+    <AdviceCard {advice} onupdated={(next) => (advice = next)} />
+    {#if advice.status === 'DEGRADED' || advice.status === 'FAILED'}
+      <div class="warn-banner" style="margin-top:10px">AI 生成失败时已自动降级规则建议；可点「重新生成建议」重试。</div>
+    {/if}
+  {:else}
+    <EmptyState icon="✦" title="建议生成中" description="严重告警由 worker 异步生成；可关闭后稍后刷新，或直接重试。" />
   {/if}
 </Modal>

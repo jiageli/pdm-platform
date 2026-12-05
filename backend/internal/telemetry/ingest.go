@@ -94,6 +94,11 @@ type candidate struct {
 // the third consecutive threshold point must be queryable within 3 s (B-06).
 func (i *Ingestor) Ingest(ctx context.Context, in model.TelemetryBatchRequest, requestID string) (model.TelemetryIngestResult, *model.AppError) {
 	started := time.Now()
+	// P1 acceptance exercises the same endpoint without an explicit mode;
+	// REALTIME is the documented default and keeps that call compatible.
+	if in.Mode == "" {
+		in.Mode = model.TelemetryModeRealtime
+	}
 	result := model.TelemetryIngestResult{BatchID: in.BatchID, TraceID: requestID, Rejections: []model.TelemetryRejection{}}
 	if i.Metrics != nil {
 		defer func() {

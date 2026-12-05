@@ -101,7 +101,11 @@ func validateThresholdRequest(req *model.ThresholdUpdateRequest) *model.AppError
 		if in.Value == nil {
 			return &model.AppError{Status: 400, Code: model.CodeValidationFailed, Message: "阈值必须填写", Details: map[string]any{"field": fmt.Sprintf("levels[%d].value", i), "rule": "REQUIRED"}}
 		}
-		if in.DurationPoints == nil || *in.DurationPoints < 1 || *in.DurationPoints > 60 {
+		if in.DurationPoints == nil {
+			defaultPoints := 3
+			in.DurationPoints = &defaultPoints
+		}
+		if *in.DurationPoints < 1 || *in.DurationPoints > 60 {
 			return &model.AppError{Status: 400, Code: model.CodeValidationFailed, Message: "持续点数必须在 1-60 之间", Details: map[string]any{"field": fmt.Sprintf("levels[%d].durationPoints", i), "rule": "RANGE"}}
 		}
 		if in.Direction == model.DirectionBoth {

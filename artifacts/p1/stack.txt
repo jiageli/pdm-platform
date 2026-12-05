@@ -1,0 +1,52 @@
+date=2026-12-05T16:38:22Z
+branch=p1-closed-loop-ai-12041205
+code_commit=72e234febb06870afcc618e5c803cf340bf6d357
+edge=nginx:1.27-alpine deploy/nginx.conf :30030 -> backend:8080
+compose_project=p1accept
+backend_image=sha256:d855823287654107d59226fa535a946d90c4e687c87d1cbab99e54201cd54c80
+ai_image=sha256:98171cad4bda80d1708e80887b0fc8a83459383821a65259c6d26021cc76ccc0
+mysql=mysql  Ver 8.0.46 for Linux on x86_64 (MySQL Community Server - GPL)
+redis=redis_version:7.4.12
+nginx=nginx version: nginx/1.27.5
+--- compose ps
+       Name                      Command                  State                       Ports                 
+------------------------------------------------------------------------------------------------------------
+p1accept_ai_1         uvicorn app.main:app --hos ...   Up (healthy)   127.0.0.1:8090->8090/tcp              
+p1accept_backend_1    /app/pdm-server                  Up (healthy)   127.0.0.1:8080->8080/tcp              
+p1accept_frontend_1   /docker-entrypoint.sh ngin ...   Up (healthy)   0.0.0.0:30030->80/tcp,:::30030->80/tcp
+p1accept_migrate_1    /app/pdm-server -migrate         Exit 0                                               
+p1accept_mysql_1      docker-entrypoint.sh --cha ...   Up (healthy)   3306/tcp, 33060/tcp                   
+p1accept_redis_1      docker-entrypoint.sh redis ...   Up (healthy)   6379/tcp                              
+--- health
+{
+  "status": "UP",
+  "service": "pdm-backend",
+  "phase": "P1",
+  "components": {
+    "db": "UP",
+    "redis": "UP",
+    "timeseries": "UP"
+  }
+}
+--- migrations applied
+000001_auth_org.sql
+000002_equipment.sql
+000003_param_sensor.sql
+000004_point_threshold.sql
+000005_import_batch.sql
+000006_audit_log.sql
+000007_seed_rbac.sql
+000008_import_batch_org.sql
+000009_sensor_org.sql
+000010_telemetry.sql
+000011_alarm_health.sql
+000012_quality_token.sql
+000013_seed_health_rules.sql
+000014_fault_hazard.sql
+000015_workorder.sql
+000016_ai_advice.sql
+000017_qa.sql
+000018_knowledge.sql
+000019_events_health.sql
+000020_advice_task_lease.sql
+000021_qa_message_kb_selection.sql

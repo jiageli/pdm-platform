@@ -27,6 +27,10 @@ const (
 	CodeTooManyRequests       = "TOO_MANY_REQUESTS"
 	CodeDependencyUnavailable = "DEPENDENCY_UNAVAILABLE"
 	CodeInternal              = "INTERNAL"
+	CodeInvalidTransition     = "INVALID_TRANSITION"
+	CodeMechanismRequired     = "MECHANISM_REQUIRED"
+	CodeWebDisabled           = "WEB_DISABLED"
+	CodeMockForbidden         = "MOCK_SCENARIO_FORBIDDEN"
 )
 
 // ErrDependencyUnavailable marks an infrastructure dependency (Redis/DB)
@@ -100,4 +104,16 @@ type Reference struct {
 	Type string `json:"type"`
 	ID   string `json:"id"`
 	Code string `json:"code"`
+}
+
+func InvalidTransition(message string) *AppError {
+	return NewError(409, CodeInvalidTransition, message)
+}
+
+func MechanismRequired(message string) *AppError {
+	return NewError(409, CodeMechanismRequired, message)
+}
+
+func WebDisabled(message string) *AppError {
+	return NewError(400, CodeWebDisabled, message)
 }

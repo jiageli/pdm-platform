@@ -98,6 +98,7 @@ services:
       PDM_SEED_PASSWORD: "${PDM_SEED_PASSWORD:?必须显式设置 PDM_SEED_PASSWORD}"
       PDM_SSO_MODE: mock
       PDM_IMPORT_DIR: /app/data/imports
+      PDM_CLEANUP_TZ: "${PDM_CLEANUP_TZ:-Asia/Shanghai}"
       PDM_AUTO_MIGRATE: "false"
       PDM_LOG_LEVEL: "${PDM_LOG_LEVEL:-info}"
       # P0-B telemetry/alarm/jobs knobs (no secrets; safe defaults).
@@ -113,6 +114,16 @@ services:
       PDM_TELEMETRY_RATE_LIMIT: "${PDM_TELEMETRY_RATE_LIMIT:-200}"
       PDM_DEVICE_TOKEN_TTL_DAYS: "${PDM_DEVICE_TOKEN_TTL_DAYS:-90}"
       PDM_JOBS_ENABLED: "${PDM_JOBS_ENABLED:-true}"
+      # P1 AI orchestration: internal AI service only. The backend never gets
+      # an LLM endpoint/key; it authenticates to the ai container with the
+      # internal token. Leave the token empty to run without the AI surface.
+      PDM_AI_BASE_URL: "${PDM_AI_BASE_URL:-http://ai:8090}"
+      PDM_AI_API_TOKEN: "${PDM_AI_API_TOKEN:-}"
+      PDM_AI_TIMEOUT_SECONDS: "${PDM_AI_TIMEOUT_SECONDS:-11}"
+      PDM_MECHANISM_MODE: "${PDM_MECHANISM_MODE:-stub}"
+      PDM_MODEL_SERVICE_URL: "${PDM_MODEL_SERVICE_URL:-}"
+      PDM_MODEL_TIMEOUT_SECONDS: "${PDM_MODEL_TIMEOUT_SECONDS:-10}"
+      PDM_P1_WORKER_ENABLED: "${PDM_P1_WORKER_ENABLED:-true}"
       # Only nginx's fixed container address may supply forwarding headers.
       PDM_TRUSTED_PROXIES: "${PDM_TRUSTED_PROXIES:-172.31.240.10/32}"
     ports:
@@ -146,9 +157,24 @@ services:
       context: ..
       dockerfile: deploy/ai.Dockerfile
     environment:
+      # P1 internal surface. Enabled only when the operator supplies a token;
+      # the same token is injected into the backend.
+      PDM_AI_ENABLE_V1: "${PDM_AI_ENABLE_V1:-false}"
+      PDM_AI_API_TOKEN: "${PDM_AI_API_TOKEN:-}"
+      PDM_AI_MAX_BODY_BYTES: "${PDM_AI_MAX_BODY_BYTES:-1048576}"
+      # Full chat/completions endpoints, never logged or returned.
       PDM_LLM_BASE_URL: "${PDM_LLM_BASE_URL:-}"
       PDM_LLM_API_KEY: "${PDM_LLM_API_KEY:-}"
       PDM_LLM_MODEL: "${PDM_LLM_MODEL:-}"
+      PDM_LLM_FALLBACK_BASE_URL: "${PDM_LLM_FALLBACK_BASE_URL:-}"
+      PDM_LLM_FALLBACK_API_KEY: "${PDM_LLM_FALLBACK_API_KEY:-}"
+      PDM_LLM_FALLBACK_MODEL: "${PDM_LLM_FALLBACK_MODEL:-}"
+      PDM_LLM_TIMEOUT_SECONDS: "${PDM_LLM_TIMEOUT_SECONDS:-10}"
+      PDM_LLM_MAX_RETRIES: "${PDM_LLM_MAX_RETRIES:-2}"
+      PDM_LLM_CIRCUIT_FAILURES: "${PDM_LLM_CIRCUIT_FAILURES:-3}"
+      PDM_LLM_CIRCUIT_COOLDOWN_SECONDS: "${PDM_LLM_CIRCUIT_COOLDOWN_SECONDS:-60}"
+      PDM_MODEL_SERVICE_URL: "${PDM_MODEL_SERVICE_URL:-}"
+      PDM_MODEL_TIMEOUT_SECONDS: "${PDM_MODEL_TIMEOUT_SECONDS:-10}"
     ports:
       - "127.0.0.1:${PDM_AI_PORT:-8090}:8090"
     healthcheck:

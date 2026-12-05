@@ -1,0 +1,1 @@
+{"code":"MECHANISM_REQUIRED","message":"该故障没有机理结论，请先诊断后再生成建议","requestId":"d234061fd6cc9b1856b79679c5a2df17"}

@@ -40,7 +40,7 @@ func (a *API) health(w http.ResponseWriter, r *http.Request, _ *auth.Principal) 
 		code = http.StatusServiceUnavailable
 	}
 	writeJSON(w, code, model.HealthResponse{
-		Status: status, Service: "pdm-backend", Phase: "P0-B",
+		Status: status, Service: "pdm-backend", Phase: "P1",
 		Time:       time.Now().UTC().Format(time.RFC3339),
 		Components: map[string]string{"db": dbStatus, "redis": redisStatus, "timeseries": tsStatus},
 	})

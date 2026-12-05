@@ -1,0 +1,23 @@
+{
+  "total": 2,
+  "page": 1,
+  "size": 20,
+  "messageCount": 2,
+  "roles": [
+    "USER",
+    "ASSISTANT"
+  ],
+  "contentLengths": [
+    9,
+    228
+  ],
+  "statuses": [
+    "",
+    "DEGRADED"
+  ],
+  "citationCounts": [
+    0,
+    2
+  ],
+  "responseSha256": "07b07100153d5aa799fac892447c027a7f9ae7d5785e5e37658b6f24062499b2"
+}

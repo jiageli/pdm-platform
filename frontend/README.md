@@ -1,8 +1,9 @@
-# PDM 前端（P0-B）
+# PDM 前端（P1）
 
 Svelte 5 + TypeScript + Vite + Axios + ECharts，测试使用 Vitest + `@testing-library/svelte`（jsdom）。
-P0-A「基座与主数据」保持兼容；P0-B 增量交付在线监测、告警中心、测点趋势（1 h/24 h/7 d）、数据质量与设备 Token 页面能力。
-AI 问答、故障/隐患完整闭环与健康快照仍属 P1，本阶段不伪造结论。
+P0-A/P0-B 的登录、主数据、在线监测、告警、趋势与设备 Token 能力保持兼容；P1 增量交付故障/隐患/工单闭环、
+设备健康度与运行档案、AI 诊断建议、智能问答（会话/消息分页、引用回原文、复制、重生成、反馈）、知识库 CRUD
+与 Top5 检索、审计 targetType 扩展。mock 与真实栈证据严格分列，不把 mock 写成真实模型通过。
 
 ## 快速开始
 
@@ -42,17 +43,18 @@ npm run check:seed   # 校验 mock 的组织树/闭包/账号与 backend/interna
 npm run smoke        # 本地 mock API 级流程自检（38 项，含 P0-B 遥测/告警/趋势 maxPoints，不作为真实后端 E2E 证据）
 ```
 
-真实后端 E2E 必须显式提供地址与种子密码；未设置 `PDM_E2E_BASE_URL` 时该用例 skip：
+真实后端 E2E 必须显式提供地址与种子密码；未设置 `PDM_E2E_BASE_URL` 时相关用例 skip：
 
 ```bash
-PDM_E2E_BASE_URL=http://127.0.0.1:18080 \
+PDM_E2E_BASE_URL=http://127.0.0.1:30030 \
 PDM_SEED_PASSWORD='<PDM_SEED_PASSWORD>' \
-npm run test:e2e
+npm test -- --run          # 全量：0 skip（含真实栈 E2E）
 ```
 
-E2E 覆盖：登录 → 设备列表 → 无效 token 401 跳登录 → mgr-a 跨组织详情 403（含 requestId）。
-`src/test/pages-mock.test.ts` 另用同一套 mock API + 真实 HTTP/axios 跑通 3 个页面流程：在线监测、告警详情/处理、设备详情最新值/趋势切换。
-mock 仅用于 UI 单测/本地联调，初始主数据为空；账号 `admin`、`mgr-a`、`mgr-b`、`operator`、`maint`、`viewer`，密码任意 ≥8 位（仅 mock）。
+- `src/test/e2e-real.test.ts`：登录 → 设备列表 → 无效 token 401 跳登录 → mgr-a 跨组织详情 403（含 requestId）。
+- `src/test/e2e-p1-real.test.ts`：真实栈 P1 页面流程——故障人工上报→确认→处理中→关闭、知识库新建→文档→Top5→软删不可检索、问答新建会话→正文/引用→反馈。
+- `src/test/pages-p1-mock.test.ts`：同一套 mock API + 真实 HTTP/axios 跑通 11 条 P1 页面流程；`pages-mock.test.ts` 覆盖 3 条 P0-B 流程。
+- mock 仅用于 UI 单测/本地联调，初始主数据为空；账号 `admin`、`mgr-a`、`mgr-b`、`operator`、`maint`、`viewer`，密码任意 ≥8 位（仅 mock）。
 
 ## 目录
 
@@ -61,10 +63,12 @@ src/
   api/          axios 客户端、统一错误、按 openapi 分域的 API 模块与类型
   stores/       auth（JWT/me/权限/菜单）、notifications
   router/       轻量 history 路由、匹配、权限守卫、401 跳转
-  views/        登录、总览、在线监测/监测详情、告警中心、设备列表/详情/编辑/导入、参数、传感器、测点、阈值、审计
-  components/   AppShell、DataTable 周边、Modal/Confirm、Toast、TrendChart、ThresholdEditor、AuditDiff
-  utils/        格式化、权限码、阈值顺序校验、diff
-  test/         Vitest 组件/路由/API 用例；e2e-real.test.ts 连真实后端（PDM_E2E_BASE_URL）
+  views/        登录、总览、在线监测/监测详情、告警中心、设备列表/详情/编辑/导入、参数、传感器、测点、阈值、审计，
+                以及 P1 故障/隐患/工单/健康度/运行档案/问答/知识库
+  components/   AppShell、DataTable 周边、Modal/Confirm、Toast、TrendChart、ThresholdEditor、AuditDiff、
+                AdviceCard、CitationViewer
+  utils/        格式化、权限码、阈值顺序校验、diff、P1 状态/等级/严重度映射
+  test/         Vitest 组件/路由/API 用例；e2e-real.test.ts / e2e-p1-real.test.ts 连真实后端（PDM_E2E_BASE_URL）
 scripts/
   build.mjs     调用 Vite 构建（contract requiredPaths 保留）
   test.mjs      调用 Vitest
@@ -88,6 +92,10 @@ scripts/
 - 趋势按范围显式传 `maxPoints`（1 h=1200、24 h=1500、7 d=2100）；服务端 `CapSamples` 必须保留最新桶（尾部截断）。页面不客户端截断，也不补造缺失桶。
 - 在线监测/告警使用 3 s / 10 s 轮询；SSE 以 fetch + ReadableStream 携带 Bearer 头，EventSource 无法自定义 Authorization，故未使用 EventSource。
 - 首页“健康度趋势”是本次会话按 3 s 轮询 `/monitor/overview` 的真实均值采样；按日健康快照属 P1，页面不补造历史点。
+- **Severity 契约差异**：openapi 为 `CRITICAL/MAJOR/MINOR/INFO`，当前后端运行时仍校验/返回 `CRITICAL/HIGH/MEDIUM/LOW`。
+  `api/p1.ts` 在请求层做兼容映射并在后端返回 severity 400 时回退 openapi 值；展示层同时识别两套值。根因应由
+  backend 或 openapi 任一侧对齐后删除兼容层，见 `ui-report.md` 的已知限制。
+- 前端 E2E 的默认 `npm test -- --run` 会跳过需要真实栈的用例；验收必须设置 `PDM_E2E_BASE_URL` 后重跑，报告按 0 skip 记录。
 - 设备 Token 明文只保留当前页面内存；OpenAPI 未提供 Token 列表接口，因此只能吊销本会话刚创建的 Token。
 - 仓库根 `openapi.yaml` 保持 P0-A 且本节点不改契约；P0-B 前端类型对齐运行工作区根的 P0-B `openapi.yaml`。
 - SSO 仅 mock adapter；真实 IdP 在 P2 接入。

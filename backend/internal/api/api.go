@@ -48,6 +48,7 @@ func (a *API) Handler() http.Handler {
 	// existing /equipments/import/{batchNo}: the two patterns are ambiguous
 	// for /equipments/import/series. Resolve the series path before the mux so
 	// both OpenAPI paths remain available without changing the import route.
+	h = a.equipmentP1Fallback(h)
 	h = a.equipmentSeriesFallback(h)
 	h = a.accessLog(h)
 	h = a.recoverer(h)
@@ -129,6 +130,52 @@ func (a *API) routes() {
 
 	m.HandleFunc("POST /api/v1/equipments/{id}/tokens", a.authed(auth.PermDeviceTokenManage, a.createDeviceToken))
 	m.HandleFunc("DELETE /api/v1/equipments/{id}/tokens/{tokenId}", a.authed(auth.PermDeviceTokenManage, a.revokeDeviceToken))
+
+	// P1 health / fault / hazard / workorder / archive closure.
+	m.HandleFunc("GET /api/v1/faults", a.authed(auth.PermFaultRead, a.listFaults))
+	m.HandleFunc("POST /api/v1/faults", a.authed(auth.PermFaultWrite, a.createFault))
+	m.HandleFunc("GET /api/v1/faults/{id}", a.authed(auth.PermFaultRead, a.getFault))
+	m.HandleFunc("PUT /api/v1/faults/{id}", a.authed(auth.PermFaultWrite, a.updateFault))
+	m.HandleFunc("POST /api/v1/faults/{id}/close", a.authed(auth.PermFaultWrite, a.closeFault))
+	m.HandleFunc("POST /api/v1/alarms/{id}/fault", a.authed(auth.PermFaultWrite, a.alarmToFault))
+	m.HandleFunc("GET /api/v1/hazards", a.authed(auth.PermHazardRead, a.listHazards))
+	m.HandleFunc("POST /api/v1/hazards", a.authed(auth.PermHazardWrite, a.createHazard))
+	m.HandleFunc("GET /api/v1/hazards/{id}", a.authed(auth.PermHazardRead, a.getHazard))
+	m.HandleFunc("PUT /api/v1/hazards/{id}", a.authed(auth.PermHazardWrite, a.updateHazard))
+	m.HandleFunc("POST /api/v1/hazards/{id}/close", a.authed(auth.PermHazardWrite, a.closeHazard))
+	m.HandleFunc("GET /api/v1/workorders", a.authed(auth.PermWorkOrderRead, a.listWorkOrders))
+	m.HandleFunc("POST /api/v1/workorders", a.authed(auth.PermWorkOrderWrite, a.createWorkOrder))
+	m.HandleFunc("GET /api/v1/workorders/{id}", a.authed(auth.PermWorkOrderRead, a.getWorkOrder))
+	m.HandleFunc("PUT /api/v1/workorders/{id}", a.authed(auth.PermWorkOrderWrite, a.updateWorkOrder))
+	m.HandleFunc("POST /api/v1/workorders/{id}/transitions", a.authed(auth.PermWorkOrderHandle, a.transitionWorkOrder))
+
+	// P1 AI diagnosis / advice / QA / knowledge.
+	m.HandleFunc("POST /api/v1/ai/diagnoses", a.authed(auth.PermAiDiagnose, a.diagnose))
+	m.HandleFunc("GET /api/v1/ai/diagnoses/{id}", a.authed(auth.PermAiDiagnose, a.getDiagnosis))
+	m.HandleFunc("GET /api/v1/ai/advices", a.authed(auth.PermAiDiagnose, a.listAdvices))
+	m.HandleFunc("POST /api/v1/ai/advices", a.authed(auth.PermAiDiagnose, a.createAdvice))
+	m.HandleFunc("GET /api/v1/ai/advices/{id}", a.authed(auth.PermAiDiagnose, a.getAdvice))
+	m.HandleFunc("POST /api/v1/ai/advices/{id}/retry", a.authed(auth.PermAiDiagnose, a.retryAdvice))
+	m.HandleFunc("POST /api/v1/ai/qa", a.authed(auth.PermAiAsk, a.askQA))
+	m.HandleFunc("GET /api/v1/ai/qa/sessions", a.authed(auth.PermAiAsk, a.listQaSessions))
+	m.HandleFunc("POST /api/v1/ai/qa/sessions", a.authed(auth.PermAiAsk, a.createQaSession))
+	m.HandleFunc("GET /api/v1/ai/qa/sessions/{id}", a.authed(auth.PermAiAsk, a.getQaSession))
+	m.HandleFunc("DELETE /api/v1/ai/qa/sessions/{id}", a.authed(auth.PermAiAsk, a.deleteQaSession))
+	m.HandleFunc("GET /api/v1/ai/qa/sessions/{id}/messages", a.authed(auth.PermAiAsk, a.listQaMessages))
+	m.HandleFunc("POST /api/v1/ai/qa/messages/{id}/feedback", a.authed(auth.PermAiAsk, a.feedbackQaMessage))
+	m.HandleFunc("POST /api/v1/ai/qa/messages/{id}/regenerate", a.authed(auth.PermAiAsk, a.regenerateQaMessage))
+	m.HandleFunc("GET /api/v1/knowledge-bases", a.authed(auth.PermKnowledgeRead, a.listKnowledgeBases))
+	m.HandleFunc("POST /api/v1/knowledge-bases", a.authed(auth.PermKnowledgeWrite, a.createKnowledgeBase))
+	m.HandleFunc("GET /api/v1/knowledge-bases/{id}", a.authed(auth.PermKnowledgeRead, a.getKnowledgeBase))
+	m.HandleFunc("PUT /api/v1/knowledge-bases/{id}", a.authed(auth.PermKnowledgeWrite, a.updateKnowledgeBase))
+	m.HandleFunc("DELETE /api/v1/knowledge-bases/{id}", a.authed(auth.PermKnowledgeWrite, a.deleteKnowledgeBase))
+	m.HandleFunc("GET /api/v1/knowledge-bases/{id}/documents", a.authed(auth.PermKnowledgeRead, a.listKnowledgeDocuments))
+	m.HandleFunc("POST /api/v1/knowledge-bases/{id}/documents", a.authed(auth.PermKnowledgeWrite, a.createKnowledgeDocument))
+	m.HandleFunc("GET /api/v1/knowledge-bases/{id}/documents/{docId}", a.authed(auth.PermKnowledgeRead, a.getKnowledgeDocumentScoped))
+	m.HandleFunc("PUT /api/v1/knowledge-bases/{id}/documents/{docId}", a.authed(auth.PermKnowledgeWrite, a.updateKnowledgeDocument))
+	m.HandleFunc("DELETE /api/v1/knowledge-bases/{id}/documents/{docId}", a.authed(auth.PermKnowledgeWrite, a.deleteKnowledgeDocument))
+	m.HandleFunc("POST /api/v1/knowledge/search", a.authed(auth.PermKnowledgeRead, a.searchKnowledge))
+	m.HandleFunc("GET /api/v1/knowledge/documents/{docId}", a.authed(auth.PermKnowledgeRead, a.getKnowledgeDocument))
 
 	m.HandleFunc("/api/v1/", a.notFound)
 }

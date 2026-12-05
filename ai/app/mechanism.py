@@ -24,6 +24,44 @@ from typing import Any, Iterable, Mapping
 CONFIDENCE_CONFIRMED = 0.75
 CONFIDENCE_OBSERVED = 0.60
 STUB_VERSION = "rules-stub-v1"
+VALID_MODES = {"stub", "mock", "remote"}
+
+# Deterministic P1 contract fixtures.  They are only enabled when
+# ``PDM_MECHANISM_MODE=mock`` and are always labelled ``mock=true`` so a test
+# fixture can never be reported as a trained model result (C-14).
+MOCK_SCENARIOS: dict[str, dict[str, Any]] = {
+    "GEAR_TOOTH_082": {
+        "faultCode": "GEAR_TOOTH_BREAKAGE",
+        "name": "齿轮断齿",
+        "probability": 0.82,
+        "severity": "MEDIUM",
+        "evidence": [
+            "mock 夹具 GEAR_TOOTH_082：振动冲击特征对应齿轮断齿，置信度 0.82（仅契约测试）"
+        ],
+    },
+    "GEAR_TOOTH_065": {
+        "faultCode": "GEAR_TOOTH_BREAKAGE",
+        "name": "齿轮断齿",
+        "probability": 0.65,
+        "severity": "LOW",
+        "evidence": [
+            "mock 夹具 GEAR_TOOTH_065：振动冲击特征对应齿轮断齿，置信度 0.65（仅契约测试）"
+        ],
+    },
+    "GEAR_TOOTH_055": {
+        "faultCode": "GEAR_TOOTH_BREAKAGE",
+        "name": "齿轮断齿",
+        "probability": 0.55,
+        "severity": "LOW",
+        "evidence": [
+            "mock 夹具 GEAR_TOOTH_055：振动冲击特征对应齿轮断齿，置信度 0.55（仅契约测试）"
+        ],
+    },
+}
+
+
+class MockScenarioForbidden(ValueError):
+    """Raised when a test fixture is supplied outside ``PDM_MECHANISM_MODE=mock``."""
 
 
 def confidence_label(probability: float) -> str:
@@ -348,12 +386,49 @@ def _stub_result(payload: Mapping[str, Any], mode: str = "STUB") -> dict[str, An
     return {
         "contract": "AI-02",
         "mode": mode,
+        "mock": True,
         "modelVersion": STUB_VERSION,
         "condition": condition,
         "diagnosisEligible": condition != "UNKNOWN" and top >= CONFIDENCE_OBSERVED,
         "faults": faults,
         "notes": notes,
         "source": "RULE_STUB" if mode == "STUB" else "RULE_STUB_FALLBACK",
+        "fallbackReason": None,
+    }
+
+
+def _mock_result(payload: Mapping[str, Any], scenario: str) -> dict[str, Any]:
+    """Deterministic ``PDM_MECHANISM_MODE=mock`` fixture for C-01..C-03."""
+    fixture = MOCK_SCENARIOS[str(scenario)]
+    condition = canonical_condition(payload.get("condition"))
+    if condition == "UNKNOWN":
+        condition = match_condition(payload.get("speedHz"))
+    if condition == "UNKNOWN":
+        # The fixture is intentionally standalone (equipmentId + mockScenario)
+        # so contract tests do not need to invent a speed; it never claims a
+        # real mechanism conclusion.
+        condition = "30HZ"
+    probability = float(fixture["probability"])
+    fault = {
+        "faultCode": fixture["faultCode"],
+        "name": fixture["name"],
+        "probability": probability,
+        "evidence": list(fixture["evidence"]),
+        "severity": fixture["severity"],
+        "confidenceLabel": confidence_label(probability),
+    }
+    return {
+        "contract": "AI-02",
+        "mode": "STUB",
+        "mock": True,
+        "modelVersion": STUB_VERSION,
+        "condition": condition,
+        "diagnosisEligible": probability >= CONFIDENCE_OBSERVED,
+        "faults": [fault],
+        "notes": [
+            f"mock 夹具 {scenario} 仅用于 P1 契约测试，不是训练模型或真实机理结论"
+        ],
+        "source": "RULE_STUB",
         "fallbackReason": None,
     }
 
@@ -387,9 +462,17 @@ def normalize_mechanism_result(data: Mapping[str, Any]) -> dict[str, Any]:
     faults = faults[:3]
     condition = canonical_condition(data.get("condition"))
     top = faults[0]["probability"] if faults else 0.0
+    mode = str(data.get("mode") or "MODEL")
+    mock_value = data.get("mock")
+    mock = (
+        bool(mock_value)
+        if mock_value is not None
+        else mode in {"STUB", "STUB_FALLBACK"}
+    )
     return {
         "contract": "AI-02",
-        "mode": str(data.get("mode") or "MODEL"),
+        "mode": mode,
+        "mock": mock,
         "modelVersion": str(data.get("modelVersion") or data.get("version") or "model"),
         "condition": condition,
         "diagnosisEligible": bool(
@@ -397,7 +480,7 @@ def normalize_mechanism_result(data: Mapping[str, Any]) -> dict[str, Any]:
         ),
         "faults": faults,
         "notes": [str(x) for x in (data.get("notes") or []) if str(x)],
-        "source": str(data.get("source") or "MODEL"),
+        "source": str(data.get("source") or ("RULE_STUB" if mock else "MODEL")),
         "fallbackReason": data.get("fallbackReason"),
     }
 
@@ -409,9 +492,18 @@ class MechanismAdapter:
         self,
         service_url: str = "",
         timeout_seconds: float = 10.0,
+        mode: str = "",
     ) -> None:
         self.service_url = (service_url or "").strip()
         self.timeout_seconds = float(timeout_seconds or 10.0)
+        normalized = str(mode or "").strip().lower()
+        if not normalized:
+            # Backward-compatible default for direct adapter construction: a
+            # configured URL means remote.  Settings always passes an explicit
+            # PDM_MECHANISM_MODE (default stub), so deployment defaults remain
+            # the conservative rule stub.
+            normalized = "remote" if self.service_url else "stub"
+        self.mode = normalized if normalized in VALID_MODES else "stub"
 
     def _remote(self, payload: Mapping[str, Any]) -> Mapping[str, Any]:
         body = {
@@ -448,35 +540,76 @@ class MechanismAdapter:
         return parsed
 
     def analyze(self, payload: Mapping[str, Any]) -> dict[str, Any]:
-        stub = _stub_result(payload, mode="STUB")
-        if not self.service_url:
-            return stub
-        try:
-            remote = self._remote(payload)
-            normalized = normalize_mechanism_result(remote)
-            # A remote model may omit the condition; retain the locally
-            # computed one instead of silently disabling diagnosis.
-            if normalized["condition"] == "UNKNOWN":
-                normalized["condition"] = stub["condition"]
-            # Preserve any remote mode (MODEL/STUB); never relabel a remote
-            # stub as a trained model.  Only the fallback path below is ours.
-            normalized["modelVersion"] = str(
-                remote.get("modelVersion")
-                or remote.get("version")
-                or normalized.get("modelVersion")
-                or "model"
-            )
-            normalized["diagnosisEligible"] = bool(
-                normalized["condition"] != "UNKNOWN"
-                and normalized["faults"]
-                and normalized["faults"][0]["probability"]
-                >= CONFIDENCE_OBSERVED
-            )
-            return normalized
-        except Exception:  # noqa: BLE001 - upstream failures degrade predictably
-            fallback = _stub_result(payload, mode="STUB_FALLBACK")
-            fallback["fallbackReason"] = "MODEL_SERVICE_UNAVAILABLE"
-            return fallback
+        scenario = str(payload.get("mockScenario") or "").strip()
+        if scenario:
+            if self.mode != "mock":
+                # Fixtures are contract-test only.  In remote mode the caller
+                # gets an explicit 400 instead of a fabricated trained result;
+                # in stub mode the fixture is ignored and the ordinary rule
+                # stub runs (the response remains mock=true).
+                if self.mode == "remote":
+                    raise MockScenarioForbidden(
+                        "mockScenario is only available when PDM_MECHANISM_MODE=mock"
+                    )
+                stub = _stub_result(payload, mode="STUB")
+                stub["notes"].append(
+                    "PDM_MECHANISM_MODE 不是 mock，已忽略 mockScenario"
+                )
+                return stub
+            if scenario not in MOCK_SCENARIOS:
+                raise MockScenarioForbidden("unknown mockScenario")
+            return _mock_result(payload, scenario)
+
+        if self.mode == "mock":
+            # No fixture supplied: deterministic rule stub, still mock-labelled.
+            return _stub_result(payload, mode="STUB")
+
+        if self.mode == "remote":
+            if not self.service_url:
+                fallback = _stub_result(payload, mode="STUB_FALLBACK")
+                fallback["fallbackReason"] = "MODEL_SERVICE_UNAVAILABLE"
+                fallback["notes"].append(
+                    "PDM_MECHANISM_MODE=remote 但未配置机理服务，已降级为规则桩"
+                )
+                return fallback
+            try:
+                remote = self._remote(payload)
+                normalized = normalize_mechanism_result(remote)
+                # A remote model may omit the condition; retain the locally
+                # computed one instead of silently disabling diagnosis.
+                if normalized["condition"] == "UNKNOWN":
+                    normalized["condition"] = _stub_result(
+                        payload, mode="STUB"
+                    )["condition"]
+                # Preserve any remote mode (MODEL/STUB); never relabel a
+                # remote stub as a trained model.  Only the fallback path
+                # below is ours.
+                normalized["modelVersion"] = str(
+                    remote.get("modelVersion")
+                    or remote.get("version")
+                    or normalized.get("modelVersion")
+                    or "model"
+                )
+                normalized["mock"] = bool(
+                    remote.get(
+                        "mock",
+                        normalized.get("mode") in {"STUB", "STUB_FALLBACK"},
+                    )
+                )
+                normalized["diagnosisEligible"] = bool(
+                    normalized["condition"] != "UNKNOWN"
+                    and normalized["faults"]
+                    and normalized["faults"][0]["probability"]
+                    >= CONFIDENCE_OBSERVED
+                )
+                return normalized
+            except Exception:  # noqa: BLE001 - upstream failures degrade predictably
+                fallback = _stub_result(payload, mode="STUB_FALLBACK")
+                fallback["fallbackReason"] = "MODEL_SERVICE_UNAVAILABLE"
+                return fallback
+
+        # Default: deterministic rule stub, never a trained model.
+        return _stub_result(payload, mode="STUB")
 
     @staticmethod
     def normalize(data: Mapping[str, Any]) -> dict[str, Any]:

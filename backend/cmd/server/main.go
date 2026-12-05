@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	klog "github.com/go-kratos/kratos/v2/log"
 	khttp "github.com/go-kratos/kratos/v2/transport/http"
@@ -21,7 +22,7 @@ import (
 	"github.com/jiageli/pdm-platform/backend/internal/store"
 )
 
-const version = "0.2.0-p0b"
+const version = "0.2.0-p1"
 
 func main() {
 	migrateOnly := flag.Bool("migrate", false, "apply migrations and seed data, then exit")
@@ -34,7 +35,7 @@ func main() {
 	}
 	log := observability.NewLogger(cfg.LogLevel)
 	klog.SetLogger(observability.NewKratosLogger(log))
-	log.Info("pdm-backend starting", "version", version, "phase", "P0-B", "env", cfg.Env, "addr", cfg.Addr, "dbDriver", cfg.DBDriver, "redisMode", cfg.RedisMode)
+	log.Info("pdm-backend starting", "version", version, "phase", "P1", "env", cfg.Env, "addr", cfg.Addr, "dbDriver", cfg.DBDriver, "redisMode", cfg.RedisMode)
 
 	st, err := store.Open(cfg, log)
 	if err != nil {
@@ -63,6 +64,7 @@ func main() {
 	svc := service.New(st, cfg, am, log)
 
 	go purgeLoop(ctx, svc, log)
+	go svc.StartP1Workers(ctx)
 	if cfg.JobsEnabled {
 		jobs.New(svc.Ingest, cfg, log).Start(ctx)
 	}
@@ -102,9 +104,14 @@ func main() {
 }
 
 func purgeLoop(ctx context.Context, svc *service.Service, log interface{ Info(string, ...any) }) {
+	loc, err := time.LoadLocation(svc.Cfg.CleanupTZ)
+	if err != nil {
+		log.Info("cleanup timezone invalid, falling back to UTC", "error", err.Error())
+		loc = time.UTC
+	}
 	for {
-		now := time.Now().UTC()
-		next := time.Date(now.Year(), now.Month(), now.Day(), 3, 0, 0, 0, time.UTC)
+		now := time.Now().In(loc)
+		next := time.Date(now.Year(), now.Month(), now.Day(), 3, 0, 0, 0, loc)
 		if !next.After(now) {
 			next = next.Add(24 * time.Hour)
 		}
@@ -119,6 +126,11 @@ func purgeLoop(ctx context.Context, svc *service.Service, log interface{ Info(st
 				log.Info("equipment purge failed", "error", err.Error())
 			} else if n > 0 {
 				log.Info("equipment purge completed", "purged", n)
+			}
+			if qn, qerr := svc.PurgeExpiredQaMessages(ctx, time.Now().UTC()); qerr != nil {
+				log.Info("qa purge failed", "error", qerr.Error())
+			} else if qn > 0 {
+				log.Info("qa purge completed", "purged", qn)
 			}
 		}
 	}

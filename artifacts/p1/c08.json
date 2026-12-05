@@ -1,0 +1,19 @@
+{
+  "messageId": "88",
+  "sessionId": "44",
+  "status": "DEGRADED",
+  "source": "RAG",
+  "modelVersion": "rules-v1",
+  "degraded": true,
+  "degradedReason": "AI 生成失败：模型未配置，已返回知识库摘录",
+  "citationMode": "KB",
+  "answerLength": 228,
+  "citationIds": [
+    "KB-ROT-001#1"
+  ],
+  "sourceIds": [
+    "KB-ROT-001"
+  ],
+  "documentUrl": "/api/v1/knowledge/documents/4?chunkId=KB-ROT-001#1",
+  "responseSha256": "30610fee114f35f03dc06d19f42ecdbe57a887903389e22f422a76fe87a10454"
+}

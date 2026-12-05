@@ -28,6 +28,13 @@
   import Points from './views/Points.svelte'
   import Sensors from './views/Sensors.svelte'
   import Thresholds from './views/Thresholds.svelte'
+  import Faults from './views/Faults.svelte'
+  import Hazards from './views/Hazards.svelte'
+  import WorkOrders from './views/WorkOrders.svelte'
+  import EquipmentHealth from './views/EquipmentHealth.svelte'
+  import EquipmentArchive from './views/EquipmentArchive.svelte'
+  import QaChat from './views/QaChat.svelte'
+  import Knowledge from './views/Knowledge.svelte'
 
   let location = $state(currentLocation())
 
@@ -53,6 +60,16 @@
     sensors: '传感器',
     points: '测点与阈值',
     thresholds: '四级阈值',
+    faults: '故障清单',
+    'fault-detail': '故障详情',
+    hazards: '隐患清单',
+    'hazard-detail': '隐患详情',
+    workorders: '工单中心',
+    'workorder-detail': '工单详情',
+    'equipment-health': '设备健康度',
+    'equipment-archive': '运行档案',
+    qa: '智能问答',
+    knowledge: '知识库',
     audits: '审计日志',
     forbidden: '无权限',
     'not-found': '页面不存在'
@@ -146,6 +163,26 @@
       <Points />
     {:else if match.route?.name === 'thresholds'}
       <Thresholds id={match.params.id} />
+    {:else if match.route?.name === 'faults'}
+      <Faults />
+    {:else if match.route?.name === 'fault-detail'}
+      <Faults id={match.params.id} />
+    {:else if match.route?.name === 'hazards'}
+      <Hazards />
+    {:else if match.route?.name === 'hazard-detail'}
+      <Hazards id={match.params.id} />
+    {:else if match.route?.name === 'workorders'}
+      <WorkOrders />
+    {:else if match.route?.name === 'workorder-detail'}
+      <WorkOrders id={match.params.id} />
+    {:else if match.route?.name === 'equipment-health'}
+      <EquipmentHealth id={match.params.id} />
+    {:else if match.route?.name === 'equipment-archive'}
+      <EquipmentArchive id={match.params.id} />
+    {:else if match.route?.name === 'qa'}
+      <QaChat />
+    {:else if match.route?.name === 'knowledge'}
+      <Knowledge />
     {:else if match.route?.name === 'audits'}
       <Audits />
     {:else}

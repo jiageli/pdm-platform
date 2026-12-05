@@ -1,36 +1,39 @@
 openapi: 3.0.3
 info:
-  title: PDM 设备预测性维护平台 API — P0-A
-  version: 0.1.1-p0a
-  description: |
-    P0-A 基座与主数据接口契约（评审返工版）。覆盖登录/组织/菜单、设备、导入导出、
-    参数库、传感器、测点、四级阈值、审计与统计。所有业务接口（除 health/login/sso）
-    需要 `Authorization: Bearer <JWT>`；列表接口按组织闭包过滤数据。
-    参数库为全局字典，写接口仅 ADMIN；AI 服务在 P0-A 仅暴露 GET /health。
-    错误体统一 `{code,message,requestId,details?}`；受保护接口在 Redis 拒绝名单
-    无法判定时 fail-closed，返回 503 `DEPENDENCY_UNAVAILABLE`。
+  title: PDM 设备预测性维护平台 API — P1 业务闭环与 AI
+  version: 0.2.1-p1
+  description: 'P1 业务闭环与 AI 接口契约（第 1～4 轮评审返工版）。在 P0-A 契约之上新增：健康度与健康诊断报告、故障/隐患/工单/运行档案、AI 诊断与建议、知识库问答（会话/历史/多库/引用/反馈/重生成）、知识库最小 CRUD 与 Top5 检索。所有 P1 业务接口需 `Authorization: Bearer <JWT>`；列表按组织闭包过滤，QA 会话按 owner 隔离。错误体统一 `{code,message,requestId,details?}`；分页统一 `{items,total,page,size}`（消息 `page=1` 返回最新 N 条）。AI 结果通过 `status/degraded/degradedReason/retryable` 表达降级；引用只能是本次检索命中的 `chunkId/sourceId`，越界引用会被剔除或降级；`webEnabled=true` 一律 400 `WEB_DISABLED`，不联网。审计只记录元数据，不记录问题/回答/建议/知识正文。按 id 的写操作（PUT/close/transitions）必须在事务内 `SELECT ... FOR UPDATE` 后校验数据范围，越权 403 且零写入。第 4 轮补充：CloseFault/CloseHazard 仅允许 HANDLING（已 CLOSED 幂等 200，其他 409）；健康明细合并 P1 health_changes 与 P0-B health_deductions（sourceType/kind/带符号 delta，Σdelta+100 对账 score）；/ai/advices 先做设备 scope 校验再判断机理/写审计，跨组织 403 零审计；审计 targetType 覆盖 P1 类型且只存元数据。'
+  x-write-scope-policy: '所有按 id 的写操作（faults/hazards/workorders 的 PUT、close、transitions）必须在同一事务内 SELECT ... FOR UPDATE 锁定目标行，并在任何 UPDATE/INSERT（含 health_scores、health_changes、equipment_events、audit_logs）之前校验调用者数据范围、设备 org 与关联 fault/hazard org；校验失败 ROLLBACK 返回 403（id 不存在 404），禁止先写后查。TransitionWorkOrder 对工单、设备、关联故障/隐患逐一校验，禁止跨组织级联。ASSIGN 动作要求 workorder:write，MAINTAINER 不得派工。CreateHazard 幂等查询 (source_type,source_id) 必须带 org 条件，跨组织冲突返回 404/409 且不返回记录。CloseFault/CloseHazard 仅 HANDLING 可关闭（CLOSED 幂等 200，其他 409）。POST /ai/advices 必须先解析 diagnosis/fault/alarm 的设备并在任何审计/生成前完成 scope 校验，跨组织 403 且零审计；无机理 409 仅限本组织上下文。'
+  x-audit-policy: '审计只追加，AI_ASK/AI_REGENERATE/AI_ADVICE/KB_* 的 after_json 仅允许元数据 status/answerLength/questionLength/citationIds/modelVersion/provider/llmCalled/durationMs/degraded/degradedReasonCode/sessionId/messageId/retryable；before_json=null；问题/回答/建议/知识正文/prompt/模型原始响应/base_url/API key 不得写入审计、日志、错误响应、报告或 artifacts。targetType 合法集合为 17 类。'
 servers:
-  - url: http://127.0.0.1:30030
-    description: 本地 compose（经 nginx 对外端口）
+- url: http://127.0.0.1:30030
+  description: 本地 compose（经 nginx 对外端口）
 tags:
-  - name: Health
-  - name: Auth
-  - name: Org
-  - name: Equipment
-  - name: ImportExport
-  - name: Parameter
-  - name: Sensor
-  - name: Point
-  - name: Threshold
-  - name: Audit
-  - name: Stats
+- name: Health
+- name: Auth
+- name: Org
+- name: Equipment
+- name: ImportExport
+- name: Parameter
+- name: Sensor
+- name: Point
+- name: Threshold
+- name: Audit
+- name: Stats
+- name: Fault
+- name: Hazard
+- name: WorkOrder
+- name: Archive
+- name: AI
+- name: QA
+- name: Knowledge
 security:
-  - bearerAuth: []
-
+- bearerAuth: []
 paths:
   /api/v1/health:
     get:
-      tags: [Health]
+      tags:
+      - Health
       summary: 健康检查（DB + Redis）
       security: []
       responses:
@@ -62,10 +65,10 @@ paths:
                 components:
                   db: UP
                   redis: DOWN
-
   /api/v1/auth/login:
     post:
-      tags: [Auth]
+      tags:
+      - Auth
       summary: 本地账号登录
       security: []
       requestBody:
@@ -76,7 +79,7 @@ paths:
               $ref: '#/components/schemas/LoginRequest'
             example:
               username: admin
-              password: '<PDM_SEED_PASSWORD>'
+              password: <PDM_SEED_PASSWORD>
       responses:
         '200':
           description: 登录成功
@@ -106,10 +109,10 @@ paths:
                 code: TOO_MANY_REQUESTS
                 message: 登录尝试过于频繁，请稍后再试
                 requestId: 7f3c2a1b9d8e4f60
-
   /api/v1/auth/logout:
     post:
-      tags: [Auth]
+      tags:
+      - Auth
       summary: 退出并吊销当前 JWT
       responses:
         '204':
@@ -118,10 +121,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '503':
           $ref: '#/components/responses/DependencyUnavailable'
-
   /api/v1/auth/me:
     get:
-      tags: [Auth]
+      tags:
+      - Auth
       summary: 当前用户、权限与菜单
       responses:
         '200':
@@ -134,19 +137,19 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '503':
           $ref: '#/components/responses/DependencyUnavailable'
-
   /api/v1/auth/sso/authorize:
     get:
-      tags: [Auth]
+      tags:
+      - Auth
       summary: SSO 授权入口（P0-A 为 mock adapter）
       security: []
       parameters:
-        - name: redirect
-          in: query
-          required: false
-          schema:
-            type: string
-            format: uri
+      - name: redirect
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uri
       responses:
         '200':
           description: mock 授权地址；P2 替换为真实 IdP 跳转
@@ -154,10 +157,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SsoAuthorizeResponse'
-
   /api/v1/orgs/tree:
     get:
-      tags: [Org]
+      tags:
+      - Org
       summary: 当前数据范围内的组织树
       responses:
         '200':
@@ -170,10 +173,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '503':
           $ref: '#/components/responses/DependencyUnavailable'
-
   /api/v1/menus:
     get:
-      tags: [Org]
+      tags:
+      - Org
       summary: 当前角色可见菜单
       responses:
         '200':
@@ -186,37 +189,56 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '503':
           $ref: '#/components/responses/DependencyUnavailable'
-
   /api/v1/equipments:
     get:
-      tags: [Equipment]
+      tags:
+      - Equipment
       summary: 设备分页列表（组织闭包过滤）
       parameters:
-        - $ref: '#/components/parameters/Keyword'
-        - name: orgId
-          in: query
-          schema: { type: string, pattern: '^[0-9]+$' }
-        - name: type
-          in: query
-          schema: { $ref: '#/components/schemas/EquipmentType' }
-        - name: status
-          in: query
-          schema: { $ref: '#/components/schemas/EquipmentStatus' }
-        - name: healthStatus
-          in: query
-          schema: { $ref: '#/components/schemas/HealthStatus' }
-        - name: includeDeleted
-          in: query
-          description: 仅 ADMIN 可置 true；用于软删记录审计
-          schema: { type: boolean, default: false }
-        - name: sort
-          in: query
-          schema: { type: string, enum: [createdAt, updatedAt, code, name], default: createdAt }
-        - name: order
-          in: query
-          schema: { type: string, enum: [asc, desc], default: desc }
-        - $ref: '#/components/parameters/Page'
-        - $ref: '#/components/parameters/Size'
+      - $ref: '#/components/parameters/Keyword'
+      - name: orgId
+        in: query
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: type
+        in: query
+        schema:
+          $ref: '#/components/schemas/EquipmentType'
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/EquipmentStatus'
+      - name: healthStatus
+        in: query
+        schema:
+          $ref: '#/components/schemas/HealthStatus'
+      - name: includeDeleted
+        in: query
+        description: 仅 ADMIN 可置 true；用于软删记录审计
+        schema:
+          type: boolean
+          default: false
+      - name: sort
+        in: query
+        schema:
+          type: string
+          enum:
+          - createdAt
+          - updatedAt
+          - code
+          - name
+          default: createdAt
+      - name: order
+        in: query
+        schema:
+          type: string
+          enum:
+          - asc
+          - desc
+          default: desc
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Size'
       responses:
         '200':
           description: 设备分页
@@ -231,7 +253,8 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
     post:
-      tags: [Equipment]
+      tags:
+      - Equipment
       summary: 新增设备
       requestBody:
         required: true
@@ -258,7 +281,8 @@ paths:
                     code: READ_ONLY_FIELD
                     message: healthStatus 为只读字段
                     requestId: 7f3c2a1b9d8e4f60
-                    details: { field: healthStatus }
+                    details:
+                      field: healthStatus
         '401':
           $ref: '#/components/responses/Unauthorized'
         '503':
@@ -267,10 +291,10 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Duplicated'
-
   /api/v1/equipments/batch:
     post:
-      tags: [Equipment]
+      tags:
+      - Equipment
       summary: 批量新增设备（最多 200 条，全有或全无）
       requestBody:
         required: true
@@ -297,7 +321,8 @@ paths:
                     code: BATCH_TOO_LARGE
                     message: 单次批量最多 200 条
                     requestId: 7f3c2a1b9d8e4f60
-                    details: { maxItems: 200 }
+                    details:
+                      maxItems: 200
         '401':
           $ref: '#/components/responses/Unauthorized'
         '503':
@@ -306,31 +331,40 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Duplicated'
-
   /api/v1/equipments/export:
     get:
-      tags: [ImportExport]
+      tags:
+      - ImportExport
       summary: 导出可见范围设备 CSV（UTF-8 BOM）
       parameters:
-        - name: format
-          in: query
-          schema: { type: string, enum: [csv], default: csv }
-        - $ref: '#/components/parameters/Keyword'
-        - name: orgId
-          in: query
-          schema: { type: string, pattern: '^[0-9]+$' }
-        - name: type
-          in: query
-          schema: { $ref: '#/components/schemas/EquipmentType' }
-        - name: status
-          in: query
-          schema: { $ref: '#/components/schemas/EquipmentStatus' }
+      - name: format
+        in: query
+        schema:
+          type: string
+          enum:
+          - csv
+          default: csv
+      - $ref: '#/components/parameters/Keyword'
+      - name: orgId
+        in: query
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: type
+        in: query
+        schema:
+          $ref: '#/components/schemas/EquipmentType'
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/EquipmentStatus'
       responses:
         '200':
           description: CSV 文件，首字节 EF BB BF
           headers:
             Content-Disposition:
-              schema: { type: string }
+              schema:
+                type: string
           content:
             text/csv:
               schema:
@@ -352,30 +386,33 @@ paths:
           $ref: '#/components/responses/DependencyUnavailable'
         '403':
           $ref: '#/components/responses/Forbidden'
-
   /api/v1/equipments/import/template:
     get:
-      tags: [ImportExport]
+      tags:
+      - ImportExport
       summary: 下载导入模板 zip（equipments.xlsx + images/）
       responses:
         '200':
           description: 模板 zip
           headers:
             Content-Disposition:
-              schema: { type: string }
+              schema:
+                type: string
           content:
             application/zip:
-              schema: { type: string, format: binary }
+              schema:
+                type: string
+                format: binary
         '401':
           $ref: '#/components/responses/Unauthorized'
         '503':
           $ref: '#/components/responses/DependencyUnavailable'
         '403':
           $ref: '#/components/responses/Forbidden'
-
   /api/v1/equipments/import/validate:
     post:
-      tags: [ImportExport]
+      tags:
+      - ImportExport
       summary: 第一阶段：上传 zip 并逐行校验，不写业务表
       requestBody:
         required: true
@@ -383,7 +420,8 @@ paths:
           multipart/form-data:
             schema:
               type: object
-              required: [file]
+              required:
+              - file
               properties:
                 file:
                   type: string
@@ -408,23 +446,28 @@ paths:
                     code: IMPORT_HEADER_MISSING
                     message: 缺少必需列「设备编号」
                     requestId: 7f3c2a1b9d8e4f60
-                    details: { sheet: equipments, rowNo: 1, field: 设备编号 }
+                    details:
+                      sheet: equipments
+                      rowNo: 1
+                      field: 设备编号
                 limitExceeded:
                   value:
                     code: IMPORT_LIMIT_EXCEEDED
                     message: 文件超过 50MB 或数据行超过 10000
                     requestId: 7f3c2a1b9d8e4f60
-                    details: { maxBytes: 52428800, maxRows: 10000 }
+                    details:
+                      maxBytes: 52428800
+                      maxRows: 10000
         '401':
           $ref: '#/components/responses/Unauthorized'
         '503':
           $ref: '#/components/responses/DependencyUnavailable'
         '403':
           $ref: '#/components/responses/Forbidden'
-
   /api/v1/equipments/import/commit:
     post:
-      tags: [ImportExport]
+      tags:
+      - ImportExport
       summary: 第二阶段：提交已校验批次（幂等）
       requestBody:
         required: true
@@ -449,7 +492,8 @@ paths:
                 code: IMPORT_HAS_ERRORS
                 message: 批次存在 3 行错误，禁止提交
                 requestId: 7f3c2a1b9d8e4f60
-                details: { invalidRows: 3 }
+                details:
+                  invalidRows: 3
         '401':
           $ref: '#/components/responses/Unauthorized'
         '503':
@@ -458,13 +502,13 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-
   /api/v1/equipments/import/{batchNo}:
     get:
-      tags: [ImportExport]
+      tags:
+      - ImportExport
       summary: 查询导入批次报告/状态
       parameters:
-        - $ref: '#/components/parameters/BatchNo'
+      - $ref: '#/components/parameters/BatchNo'
       responses:
         '200':
           description: 批次报告
@@ -480,12 +524,12 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-
   /api/v1/equipments/{id}:
     parameters:
-      - $ref: '#/components/parameters/EquipmentId'
+    - $ref: '#/components/parameters/EquipmentId'
     get:
-      tags: [Equipment]
+      tags:
+      - Equipment
       summary: 设备详情（跨组织返回 403）
       responses:
         '200':
@@ -503,7 +547,8 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
     put:
-      tags: [Equipment]
+      tags:
+      - Equipment
       summary: 编辑设备（code 禁改，version 乐观锁）
       requestBody:
         required: true
@@ -530,13 +575,15 @@ paths:
                     code: CODE_IMMUTABLE
                     message: 设备编号创建后不可修改
                     requestId: 7f3c2a1b9d8e4f60
-                    details: { field: code }
+                    details:
+                      field: code
                 readOnlyField:
                   value:
                     code: READ_ONLY_FIELD
                     message: healthStatus 为只读字段
                     requestId: 7f3c2a1b9d8e4f60
-                    details: { field: healthStatus }
+                    details:
+                      field: healthStatus
         '401':
           $ref: '#/components/responses/Unauthorized'
         '503':
@@ -548,7 +595,8 @@ paths:
         '409':
           $ref: '#/components/responses/VersionConflict'
     delete:
-      tags: [Equipment]
+      tags:
+      - Equipment
       summary: 软删除设备（被引用返回 409）
       responses:
         '204':
@@ -573,14 +621,16 @@ paths:
                 requestId: 7f3c2a1b9d8e4f60
                 details:
                   references:
-                    - { type: point, id: '1001', code: 'PT-001' }
-
+                  - type: point
+                    id: '1001'
+                    code: PT-001
   /api/v1/equipments/{id}/restore:
     post:
-      tags: [Equipment]
+      tags:
+      - Equipment
       summary: 恢复 180 天内软删设备
       parameters:
-        - $ref: '#/components/parameters/EquipmentId'
+      - $ref: '#/components/parameters/EquipmentId'
       requestBody:
         required: true
         content:
@@ -618,15 +668,15 @@ paths:
                 requestId: 7f3c2a1b9d8e4f60
         '409':
           $ref: '#/components/responses/VersionConflict'
-
   /api/v1/parameters:
     get:
-      tags: [Parameter]
+      tags:
+      - Parameter
       summary: 参数库分页列表
       parameters:
-        - $ref: '#/components/parameters/Keyword'
-        - $ref: '#/components/parameters/Page'
-        - $ref: '#/components/parameters/Size'
+      - $ref: '#/components/parameters/Keyword'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Size'
       responses:
         '200':
           description: 参数分页
@@ -639,7 +689,8 @@ paths:
         '503':
           $ref: '#/components/responses/DependencyUnavailable'
     post:
-      tags: [Parameter]
+      tags:
+      - Parameter
       summary: 新增参数
       requestBody:
         required: true
@@ -664,12 +715,12 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Duplicated'
-
   /api/v1/parameters/{id}:
     parameters:
-      - $ref: '#/components/parameters/ParameterId'
+    - $ref: '#/components/parameters/ParameterId'
     get:
-      tags: [Parameter]
+      tags:
+      - Parameter
       summary: 参数详情（含引用数/关联模型）
       responses:
         '200':
@@ -685,7 +736,8 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
     put:
-      tags: [Parameter]
+      tags:
+      - Parameter
       summary: 编辑参数
       requestBody:
         required: true
@@ -713,7 +765,8 @@ paths:
         '409':
           $ref: '#/components/responses/VersionConflict'
     delete:
-      tags: [Parameter]
+      tags:
+      - Parameter
       summary: 删除参数（被引用返回 409）
       responses:
         '204':
@@ -738,14 +791,16 @@ paths:
                 requestId: 7f3c2a1b9d8e4f60
                 details:
                   references:
-                    - { type: point, id: '1001', code: 'PT-001' }
-
+                  - type: point
+                    id: '1001'
+                    code: PT-001
   /api/v1/parameters/{id}/references:
     get:
-      tags: [Parameter]
+      tags:
+      - Parameter
       summary: 参数引用明细
       parameters:
-        - $ref: '#/components/parameters/ParameterId'
+      - $ref: '#/components/parameters/ParameterId'
       responses:
         '200':
           description: 引用明细
@@ -759,21 +814,24 @@ paths:
           $ref: '#/components/responses/DependencyUnavailable'
         '404':
           $ref: '#/components/responses/NotFound'
-
   /api/v1/sensors:
     get:
-      tags: [Sensor]
+      tags:
+      - Sensor
       summary: 传感器分页列表
       parameters:
-        - name: equipmentId
-          in: query
-          schema: { type: string, pattern: '^[0-9]+$' }
-        - name: type
-          in: query
-          schema: { type: string }
-        - $ref: '#/components/parameters/Keyword'
-        - $ref: '#/components/parameters/Page'
-        - $ref: '#/components/parameters/Size'
+      - name: equipmentId
+        in: query
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: type
+        in: query
+        schema:
+          type: string
+      - $ref: '#/components/parameters/Keyword'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Size'
       responses:
         '200':
           description: 传感器分页
@@ -786,7 +844,8 @@ paths:
         '503':
           $ref: '#/components/responses/DependencyUnavailable'
     post:
-      tags: [Sensor]
+      tags:
+      - Sensor
       summary: 新增传感器
       requestBody:
         required: true
@@ -811,12 +870,12 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Duplicated'
-
   /api/v1/sensors/{id}:
     parameters:
-      - $ref: '#/components/parameters/SensorId'
+    - $ref: '#/components/parameters/SensorId'
     get:
-      tags: [Sensor]
+      tags:
+      - Sensor
       summary: 传感器详情
       responses:
         '200':
@@ -834,7 +893,8 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
     put:
-      tags: [Sensor]
+      tags:
+      - Sensor
       summary: 编辑传感器（参数多选）
       requestBody:
         required: true
@@ -862,7 +922,8 @@ paths:
         '409':
           $ref: '#/components/responses/VersionConflict'
     delete:
-      tags: [Sensor]
+      tags:
+      - Sensor
       summary: 删除传感器（被测点引用返回 409）
       responses:
         '204':
@@ -887,21 +948,26 @@ paths:
                 requestId: 7f3c2a1b9d8e4f60
                 details:
                   references:
-                    - { type: point, id: '1001', code: 'PT-001' }
-
+                  - type: point
+                    id: '1001'
+                    code: PT-001
   /api/v1/points:
     get:
-      tags: [Point]
+      tags:
+      - Point
       summary: 测点分页列表
       parameters:
-        - name: equipmentId
-          in: query
-          schema: { type: string, pattern: '^[0-9]+$' }
-        - name: paramCode
-          in: query
-          schema: { type: string }
-        - $ref: '#/components/parameters/Page'
-        - $ref: '#/components/parameters/Size'
+      - name: equipmentId
+        in: query
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: paramCode
+        in: query
+        schema:
+          type: string
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Size'
       responses:
         '200':
           description: 测点分页
@@ -914,7 +980,8 @@ paths:
         '503':
           $ref: '#/components/responses/DependencyUnavailable'
     post:
-      tags: [Point]
+      tags:
+      - Point
       summary: 新增测点
       requestBody:
         required: true
@@ -939,12 +1006,12 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Duplicated'
-
   /api/v1/points/{id}:
     parameters:
-      - $ref: '#/components/parameters/PointId'
+    - $ref: '#/components/parameters/PointId'
     get:
-      tags: [Point]
+      tags:
+      - Point
       summary: 测点详情
       responses:
         '200':
@@ -962,7 +1029,8 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
     put:
-      tags: [Point]
+      tags:
+      - Point
       summary: 编辑测点（传感器唯一绑定/频率校验）
       requestBody:
         required: true
@@ -990,7 +1058,8 @@ paths:
         '409':
           $ref: '#/components/responses/VersionConflict'
     delete:
-      tags: [Point]
+      tags:
+      - Point
       summary: 删除测点（级联软删其阈值）
       responses:
         '204':
@@ -1003,12 +1072,12 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-
   /api/v1/points/{pointId}/thresholds:
     parameters:
-      - $ref: '#/components/parameters/ThresholdPointId'
+    - $ref: '#/components/parameters/ThresholdPointId'
     get:
-      tags: [Threshold]
+      tags:
+      - Threshold
       summary: 查询四级阈值
       responses:
         '200':
@@ -1026,7 +1095,8 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
     put:
-      tags: [Threshold]
+      tags:
+      - Threshold
       summary: 覆盖四级阈值（顺序校验 + 乐观锁）
       requestBody:
         required: true
@@ -1064,33 +1134,61 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/VersionConflict'
-
   /api/v1/audits:
     get:
-      tags: [Audit]
+      tags:
+      - Audit
       summary: 审计分页查询（仅 ADMIN/DEVICE_MANAGER）
       parameters:
-        - name: actor
-          in: query
-          schema: { type: string }
-        - name: action
-          in: query
-          schema: { type: string, example: EQUIPMENT_DELETE }
-        - name: targetType
-          in: query
-          schema: { type: string, enum: [equipment, parameter, sensor, point, threshold, import] }
-        - name: targetId
-          in: query
-          description: 资源 ID；导入批次为 32 位 hex
-          schema: { type: string }
-        - name: from
-          in: query
-          schema: { type: string, format: date-time }
-        - name: to
-          in: query
-          schema: { type: string, format: date-time }
-        - $ref: '#/components/parameters/Page'
-        - $ref: '#/components/parameters/Size'
+      - name: actor
+        in: query
+        schema:
+          type: string
+      - name: action
+        in: query
+        schema:
+          type: string
+          example: EQUIPMENT_DELETE
+      - name: targetType
+        in: query
+        description: P0 六类 + P1 fault/hazard/workorder/ai_diagnosis/ai_advice/qa_session/qa_message/knowledge_base/knowledge_document/alarm/device_token，共 17 类
+        schema:
+          type: string
+          enum:
+          - equipment
+          - parameter
+          - sensor
+          - point
+          - threshold
+          - import
+          - fault
+          - hazard
+          - workorder
+          - ai_diagnosis
+          - ai_advice
+          - qa_session
+          - qa_message
+          - knowledge_base
+          - knowledge_document
+          - alarm
+          - device_token
+      - name: targetId
+        in: query
+        description: 资源 ID；导入批次为 32 位 hex
+        schema:
+          type: string
+      - name: from
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Size'
       responses:
         '200':
           description: 审计分页
@@ -1104,13 +1202,13 @@ paths:
           $ref: '#/components/responses/DependencyUnavailable'
         '403':
           $ref: '#/components/responses/Forbidden'
-
   /api/v1/audits/{id}:
     get:
-      tags: [Audit]
+      tags:
+      - Audit
       summary: 审计详情（前后值完整 JSON）
       parameters:
-        - $ref: '#/components/parameters/AuditId'
+      - $ref: '#/components/parameters/AuditId'
       responses:
         '200':
           description: 审计记录
@@ -1126,10 +1224,10 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-
   /api/v1/stats/overview:
     get:
-      tags: [Stats]
+      tags:
+      - Stats
       summary: 已配置传感器/参数总数/型号数
       responses:
         '200':
@@ -1142,64 +1240,1511 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '503':
           $ref: '#/components/responses/DependencyUnavailable'
-
+  /api/v1/equipments/{id}/health:
+    get:
+      tags:
+      - Health
+      summary: 设备健康度快照
+      x-permission: health:read
+      parameters:
+      - $ref: '#/components/parameters/P1EquipmentId'
+      responses:
+        '200':
+          description: 健康度快照
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthSnapshot'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/equipments/{id}/health-history:
+    get:
+      tags:
+      - Health
+      summary: 健康分变化历史（分页）
+      x-permission: health:read
+      parameters:
+      - $ref: '#/components/parameters/P1EquipmentId'
+      - $ref: '#/components/parameters/P1Page'
+      - $ref: '#/components/parameters/P1Size'
+      responses:
+        '200':
+          description: 健康分变化分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthChangePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/equipments/{id}/health-report:
+    get:
+      tags:
+      - Health
+      summary: 健康诊断报告（4.5.1）
+      x-permission: health:read
+      parameters:
+      - $ref: '#/components/parameters/P1EquipmentId'
+      - name: windowDays
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 90
+          default: 30
+      responses:
+        '200':
+          description: 健康诊断报告
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthReport'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/faults:
+    get:
+      tags:
+      - Fault
+      summary: 故障清单（分页，按组织闭包过滤）
+      x-permission: fault:read
+      parameters:
+      - name: equipmentId
+        in: query
+        schema:
+          type: string
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/FaultStatus'
+      - name: source
+        in: query
+        schema:
+          type: string
+          enum:
+          - ALARM
+          - MECHANISM
+          - MANUAL
+      - name: confidenceLabel
+        in: query
+        schema:
+          $ref: '#/components/schemas/ConfidenceLabel'
+      - name: from
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - $ref: '#/components/parameters/P1Page'
+      - $ref: '#/components/parameters/P1Size'
+      responses:
+        '200':
+          description: 故障分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FaultPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+    post:
+      tags:
+      - Fault
+      summary: 人工上报故障
+      x-permission: fault:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FaultCreateRequest'
+      responses:
+        '201':
+          description: 故障已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FaultEvent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/faults/{id}:
+    get:
+      tags:
+      - Fault
+      summary: 故障详情
+      x-permission: fault:read
+      parameters:
+      - $ref: '#/components/parameters/P1FaultId'
+      responses:
+        '200':
+          description: 故障详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FaultEvent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+    put:
+      tags:
+      - Fault
+      summary: 故障处理/状态更新（带 version）
+      x-permission: fault:write
+      parameters:
+      - $ref: '#/components/parameters/P1FaultId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FaultUpdateRequest'
+      responses:
+        '200':
+          description: 故障已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FaultEvent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/faults/{id}/close:
+    post:
+      tags:
+      - Fault
+      summary: 关闭故障（幂等，回补健康分）
+      x-permission: fault:write
+      parameters:
+      - $ref: '#/components/parameters/P1FaultId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FaultCloseRequest'
+      responses:
+        '200':
+          description: 故障已关闭
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FaultEvent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/alarms/{id}/fault:
+    post:
+      tags:
+      - Fault
+      summary: 告警转故障（按 alarm_id 幂等）
+      x-permission: fault:write
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlarmToFaultRequest'
+      responses:
+        '201':
+          description: 故障已生成
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FaultEvent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/hazards:
+    get:
+      tags:
+      - Hazard
+      summary: 隐患清单（分页）
+      x-permission: hazard:read
+      parameters:
+      - name: equipmentId
+        in: query
+        schema:
+          type: string
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/HazardStatus'
+      - name: from
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - $ref: '#/components/parameters/P1Page'
+      - $ref: '#/components/parameters/P1Size'
+      responses:
+        '200':
+          description: 隐患分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HazardPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+    post:
+      tags:
+      - Hazard
+      summary: 上报隐患
+      x-permission: hazard:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HazardCreateRequest'
+      responses:
+        '201':
+          description: 隐患已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hazard'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/hazards/{id}:
+    get:
+      tags:
+      - Hazard
+      summary: 隐患详情
+      x-permission: hazard:read
+      parameters:
+      - $ref: '#/components/parameters/P1HazardId'
+      responses:
+        '200':
+          description: 隐患详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hazard'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+    put:
+      tags:
+      - Hazard
+      summary: 隐患处理/更新（带 version）
+      x-permission: hazard:write
+      parameters:
+      - $ref: '#/components/parameters/P1HazardId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HazardUpdateRequest'
+      responses:
+        '200':
+          description: 隐患已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hazard'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/hazards/{id}/close:
+    post:
+      tags:
+      - Hazard
+      summary: 关闭隐患（幂等，回补健康分）
+      x-permission: hazard:write
+      parameters:
+      - $ref: '#/components/parameters/P1HazardId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HazardCloseRequest'
+      responses:
+        '200':
+          description: 隐患已关闭
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hazard'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/workorders:
+    get:
+      tags:
+      - WorkOrder
+      summary: 工单清单（分页）
+      x-permission: workorder:read
+      parameters:
+      - name: equipmentId
+        in: query
+        schema:
+          type: string
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/WorkOrderStatus'
+      - name: assigneeId
+        in: query
+        schema:
+          type: string
+      - name: from
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - $ref: '#/components/parameters/P1Page'
+      - $ref: '#/components/parameters/P1Size'
+      responses:
+        '200':
+          description: 工单分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkOrderPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+    post:
+      tags:
+      - WorkOrder
+      summary: 从故障/隐患创建工单
+      x-permission: workorder:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkOrderCreateRequest'
+      responses:
+        '201':
+          description: 工单已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkOrder'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/workorders/{id}:
+    get:
+      tags:
+      - WorkOrder
+      summary: 工单详情
+      x-permission: workorder:read
+      parameters:
+      - $ref: '#/components/parameters/P1WorkOrderId'
+      responses:
+        '200':
+          description: 工单详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkOrder'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+    put:
+      tags:
+      - WorkOrder
+      summary: 编辑工单（带 version）
+      x-permission: workorder:write
+      parameters:
+      - $ref: '#/components/parameters/P1WorkOrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkOrderUpdateRequest'
+      responses:
+        '200':
+          description: 工单已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkOrder'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/workorders/{id}/transitions:
+    post:
+      tags:
+      - WorkOrder
+      summary: 工单状态迁移（派工/开始/完成/关闭/取消）
+      x-permission: workorder:handle
+      x-permission-rules: 'ASSIGN 额外要求 workorder:write；START/COMPLETE/CLOSE 要求 workorder:handle 且 assigneeId=当前用户（持有 workorder:write 者不受 assignee 限制）；MAINTAINER 调用 ASSIGN 一律 403'
+      x-scope-policy: '事务内 FOR UPDATE 锁工单后校验工单 org、设备 org、关联 fault_id/hazard_id 的 org 均在调用者数据范围；任一越界 403 且不写状态/健康分/档案/审计'
+      parameters:
+      - $ref: '#/components/parameters/P1WorkOrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkOrderTransitionRequest'
+      responses:
+        '200':
+          description: 工单状态已迁移
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkOrder'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/equipments/{id}/archive:
+    get:
+      tags:
+      - Archive
+      summary: 设备运行档案（告警/故障/隐患/工单/健康，分页）
+      x-permission: archive:read
+      parameters:
+      - $ref: '#/components/parameters/P1EquipmentId'
+      - name: eventTypes
+        in: query
+        schema:
+          type: string
+          description: 逗号分隔：ALARM,FAULT,HAZARD,WORKORDER,HEALTH,ADVICE
+      - name: from
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - $ref: '#/components/parameters/P1Page'
+      - $ref: '#/components/parameters/P1Size'
+      responses:
+        '200':
+          description: 运行档案分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArchiveEventPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/ai/diagnoses:
+    post:
+      tags:
+      - AI
+      summary: AI-02 诊断：机理 adapter + 置信度落点 + 生成故障事件
+      x-permission: ai:diagnose
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DiagnosisRequest'
+      responses:
+        '200':
+          description: 诊断结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiagnosisDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/ai/diagnoses/{id}:
+    get:
+      tags:
+      - AI
+      summary: 诊断详情
+      x-permission: ai:diagnose
+      parameters:
+      - $ref: '#/components/parameters/P1DiagnosisId'
+      responses:
+        '200':
+          description: 诊断详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiagnosisDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/ai/advices:
+    get:
+      tags:
+      - AI
+      summary: AI 建议列表（可按告警/故障/诊断过滤）
+      x-permission: ai:diagnose
+      parameters:
+      - name: equipmentId
+        in: query
+        schema:
+          type: string
+      - name: alarmId
+        in: query
+        schema:
+          type: string
+      - name: faultId
+        in: query
+        schema:
+          type: string
+      - name: diagnosisId
+        in: query
+        schema:
+          type: string
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/AiStatus'
+      - $ref: '#/components/parameters/P1Page'
+      - $ref: '#/components/parameters/P1Size'
+      responses:
+        '200':
+          description: 建议分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdvicePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+    post:
+      tags:
+      - AI
+      summary: 生成 AI 建议（无机理结论 409 MECHANISM_REQUIRED）
+      description: 先按 diagnosisId/faultId/alarmId 解析设备并校验数据范围（跨组织 403 且零审计/零副作用），再判断机理；本组织无候选返回 409 MECHANISM_REQUIRED 并写 llmCalled=false 审计。
+      x-permission: ai:diagnose
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdviceGenerateRequest'
+      responses:
+        '200':
+          description: 建议结果（可能 DEGRADED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Advice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/ai/advices/{id}:
+    get:
+      tags:
+      - AI
+      summary: AI 建议详情
+      x-permission: ai:diagnose
+      parameters:
+      - $ref: '#/components/parameters/P1AdviceId'
+      responses:
+        '200':
+          description: 建议详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Advice'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/ai/advices/{id}/retry:
+    post:
+      tags:
+      - AI
+      summary: 重试 AI 建议生成（保留旧版本）
+      x-permission: ai:diagnose
+      parameters:
+      - $ref: '#/components/parameters/P1AdviceId'
+      responses:
+        '200':
+          description: 重试结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Advice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/ai/qa:
+    post:
+      tags:
+      - QA
+      summary: AI-03 知识库问答（多库选择、引用白名单、联网关闭）
+      x-permission: ai:ask
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QaAskRequest'
+      responses:
+        '200':
+          description: 问答结果（可能 DEGRADED/NO_HIT/BLOCKED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QaAnswer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/ai/qa/sessions:
+    get:
+      tags:
+      - QA
+      summary: 会话列表（owner 私有，分页）
+      x-permission: ai:ask
+      parameters:
+      - $ref: '#/components/parameters/P1Page'
+      - $ref: '#/components/parameters/P1Size'
+      responses:
+        '200':
+          description: 会话分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QaSessionPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+    post:
+      tags:
+      - QA
+      summary: 新建会话（200）
+      x-permission: ai:ask
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QaSessionCreateRequest'
+      responses:
+        '200':
+          description: 会话已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QaSession'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/ai/qa/sessions/{id}:
+    get:
+      tags:
+      - QA
+      summary: 会话详情（仅 owner）
+      x-permission: ai:ask
+      parameters:
+      - $ref: '#/components/parameters/P1SessionId'
+      responses:
+        '200':
+          description: 会话详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QaSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+    delete:
+      tags:
+      - QA
+      summary: 删除会话（204，软删）
+      x-permission: ai:ask
+      parameters:
+      - $ref: '#/components/parameters/P1SessionId'
+      responses:
+        '204':
+          description: 已删除
+  /api/v1/ai/qa/sessions/{id}/messages:
+    get:
+      tags:
+      - QA
+      summary: 消息历史（分页；page=1 为最新 N 条）
+      x-permission: ai:ask
+      parameters:
+      - $ref: '#/components/parameters/P1SessionId'
+      - $ref: '#/components/parameters/P1Page'
+      - $ref: '#/components/parameters/P1MessageSize'
+      responses:
+        '200':
+          description: 消息分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QaMessagePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/ai/qa/messages/{id}/feedback:
+    post:
+      tags:
+      - QA
+      summary: 消息反馈（仅 owner）
+      x-permission: ai:ask
+      parameters:
+      - $ref: '#/components/parameters/P1MessageId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FeedbackRequest'
+      responses:
+        '200':
+          description: 反馈已记录
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/ai/qa/messages/{id}/regenerate:
+    post:
+      tags:
+      - QA
+      summary: 重新生成答案（保留原消息版本链）
+      description: 复用原消息/会话的 knowledgeBaseIds 重新检索，不得退化为全部可见库；生成新消息并保留 regeneratedFrom 链。
+      x-permission: ai:ask
+      parameters:
+      - $ref: '#/components/parameters/P1MessageId'
+      responses:
+        '200':
+          description: 重新生成结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QaAnswer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/knowledge-bases:
+    get:
+      tags:
+      - Knowledge
+      summary: 知识库列表（分页）
+      x-permission: knowledge:read
+      parameters:
+      - $ref: '#/components/parameters/P1Page'
+      - $ref: '#/components/parameters/P1Size'
+      responses:
+        '200':
+          description: 知识库分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeBasePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+    post:
+      tags:
+      - Knowledge
+      summary: 新建知识库（仅 ADMIN）
+      x-permission: knowledge:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KnowledgeBaseCreateRequest'
+      responses:
+        '201':
+          description: 知识库已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeBase'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/knowledge-bases/{id}:
+    get:
+      tags:
+      - Knowledge
+      summary: 知识库详情
+      x-permission: knowledge:read
+      parameters:
+      - $ref: '#/components/parameters/P1KbId'
+      responses:
+        '200':
+          description: 知识库详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeBase'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+    put:
+      tags:
+      - Knowledge
+      summary: 更新知识库（仅 ADMIN，带 version）
+      x-permission: knowledge:write
+      parameters:
+      - $ref: '#/components/parameters/P1KbId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KnowledgeBaseUpdateRequest'
+      responses:
+        '200':
+          description: 知识库已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeBase'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+    delete:
+      tags:
+      - Knowledge
+      summary: 删除知识库（204，软删级联）
+      x-permission: knowledge:write
+      parameters:
+      - $ref: '#/components/parameters/P1KbId'
+      responses:
+        '204':
+          description: 已删除
+  /api/v1/knowledge-bases/{id}/documents:
+    get:
+      tags:
+      - Knowledge
+      summary: 知识库文档列表（分页，不含正文）
+      x-permission: knowledge:read
+      parameters:
+      - $ref: '#/components/parameters/P1KbId'
+      - $ref: '#/components/parameters/P1Page'
+      - $ref: '#/components/parameters/P1Size'
+      responses:
+        '200':
+          description: 文档分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeDocumentPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+    post:
+      tags:
+      - Knowledge
+      summary: 新增文档（仅 ADMIN，事务切片）
+      x-permission: knowledge:write
+      parameters:
+      - $ref: '#/components/parameters/P1KbId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KnowledgeDocumentCreateRequest'
+      responses:
+        '201':
+          description: 文档已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeDocument'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/knowledge-bases/{id}/documents/{docId}:
+    get:
+      tags:
+      - Knowledge
+      summary: 文档详情（含正文）
+      x-permission: knowledge:read
+      parameters:
+      - $ref: '#/components/parameters/P1KbId'
+      - $ref: '#/components/parameters/P1DocId'
+      responses:
+        '200':
+          description: 文档详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeDocument'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+    put:
+      tags:
+      - Knowledge
+      summary: 更新文档（仅 ADMIN，重建切片）
+      x-permission: knowledge:write
+      parameters:
+      - $ref: '#/components/parameters/P1KbId'
+      - $ref: '#/components/parameters/P1DocId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KnowledgeDocumentUpdateRequest'
+      responses:
+        '200':
+          description: 文档已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeDocument'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+    delete:
+      tags:
+      - Knowledge
+      summary: 删除文档（204，软删后不可检索）
+      x-permission: knowledge:write
+      parameters:
+      - $ref: '#/components/parameters/P1KbId'
+      - $ref: '#/components/parameters/P1DocId'
+      responses:
+        '204':
+          description: 已删除
+  /api/v1/knowledge/search:
+    post:
+      tags:
+      - Knowledge
+      summary: 知识库检索 Top5（只选中的库，联网关闭）
+      x-permission: knowledge:read
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KnowledgeSearchRequest'
+      responses:
+        '200':
+          description: 检索结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeSearchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/knowledge/documents/{docId}:
+    get:
+      tags:
+      - Knowledge
+      summary: 引用回原文（按文档 ID，可带 chunkId 定位）
+      x-permission: knowledge:read
+      parameters:
+      - $ref: '#/components/parameters/P1DocId'
+      - name: chunkId
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 文档原文
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeDocument'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
-
   parameters:
     Page:
       name: page
       in: query
-      schema: { type: integer, minimum: 1, default: 1 }
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
     Size:
       name: size
       in: query
-      schema: { type: integer, minimum: 1, maximum: 200, default: 20 }
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 20
     Keyword:
       name: keyword
       in: query
       description: 按编号/名称模糊匹配
-      schema: { type: string, maxLength: 64 }
+      schema:
+        type: string
+        maxLength: 64
     EquipmentId:
       name: id
       in: path
       required: true
-      schema: { type: string, pattern: '^[0-9]+$' }
+      schema:
+        type: string
+        pattern: ^[0-9]+$
     ParameterId:
       name: id
       in: path
       required: true
-      schema: { type: string, pattern: '^[0-9]+$' }
+      schema:
+        type: string
+        pattern: ^[0-9]+$
     SensorId:
       name: id
       in: path
       required: true
-      schema: { type: string, pattern: '^[0-9]+$' }
+      schema:
+        type: string
+        pattern: ^[0-9]+$
     PointId:
       name: id
       in: path
       required: true
-      schema: { type: string, pattern: '^[0-9]+$' }
+      schema:
+        type: string
+        pattern: ^[0-9]+$
     ThresholdPointId:
       name: pointId
       in: path
       required: true
-      schema: { type: string, pattern: '^[0-9]+$' }
+      schema:
+        type: string
+        pattern: ^[0-9]+$
     BatchNo:
       name: batchNo
       in: path
       required: true
-      schema: { type: string, pattern: '^[A-Za-z0-9-]{8,64}$' }
+      schema:
+        type: string
+        pattern: ^[A-Za-z0-9-]{8,64}$
     AuditId:
       name: id
       in: path
       required: true
-      schema: { type: string, pattern: '^[0-9]+$' }
-
+      schema:
+        type: string
+        pattern: ^[0-9]+$
+    P1EquipmentId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^[0-9]+$
+    P1FaultId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^[0-9]+$
+    P1HazardId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^[0-9]+$
+    P1WorkOrderId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^[0-9]+$
+    P1DiagnosisId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^[0-9]+$
+    P1AdviceId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^[0-9]+$
+    P1SessionId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^[0-9]+$
+    P1MessageId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^[0-9]+$
+    P1KbId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^[0-9]+$
+    P1DocId:
+      name: docId
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^[0-9]+$
+    P1Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    P1Size:
+      name: size
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 20
+    P1MessageSize:
+      name: size
+      in: query
+      description: 消息分页大小，上限 100；page=1 为最新 N 条
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
   responses:
     BadRequest:
       description: 参数校验失败
@@ -1211,7 +2756,9 @@ components:
             code: VALIDATION_FAILED
             message: 请求参数不合法
             requestId: 7f3c2a1b9d8e4f60
-            details: { field: name, rule: REQUIRED }
+            details:
+              field: name
+              rule: REQUIRED
     Unauthorized:
       description: 未认证/token 失效
       content:
@@ -1252,7 +2799,8 @@ components:
             code: DUPLICATED
             message: 编号已存在
             requestId: 7f3c2a1b9d8e4f60
-            details: { field: code }
+            details:
+              field: code
     DependencyUnavailable:
       description: 依赖不可用（Redis 拒绝名单无法判定时 fail-closed）
       content:
@@ -1273,12 +2821,34 @@ components:
             code: VERSION_CONFLICT
             message: 数据已被他人修改，请刷新后重试
             requestId: 7f3c2a1b9d8e4f60
-            details: { currentVersion: 3, submittedVersion: 1 }
-
+            details:
+              currentVersion: 3
+              submittedVersion: 1
+    P1Conflict:
+      description: 状态迁移、版本或前置条件冲突
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    P1MechanismRequired:
+      description: 无明确机理结论，拒绝调用 LLM；请先完成诊断
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    P1WebDisabled:
+      description: 联网检索未配置，禁止 webEnabled=true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
   schemas:
     ErrorResponse:
       type: object
-      required: [code, message, requestId]
+      required:
+      - code
+      - message
+      - requestId
       properties:
         code:
           type: string
@@ -1290,18 +2860,19 @@ components:
           type: object
           nullable: true
           additionalProperties: true
-        details:
-          type: object
-          nullable: true
-          additionalProperties: true
-
     HealthResponse:
       type: object
-      required: [status, service, time, components]
+      required:
+      - status
+      - service
+      - time
+      - components
       properties:
         status:
           type: string
-          enum: [UP, DOWN]
+          enum:
+          - UP
+          - DOWN
         service:
           type: string
         phase:
@@ -1311,18 +2882,25 @@ components:
           format: date-time
         components:
           type: object
-          required: [db, redis]
+          required:
+          - db
+          - redis
           properties:
             db:
               type: string
-              enum: [UP, DOWN]
+              enum:
+              - UP
+              - DOWN
             redis:
               type: string
-              enum: [UP, DOWN]
-
+              enum:
+              - UP
+              - DOWN
     LoginRequest:
       type: object
-      required: [username, password]
+      required:
+      - username
+      - password
       additionalProperties: false
       properties:
         username:
@@ -1335,252 +2913,459 @@ components:
           maxLength: 128
         orgId:
           type: string
-          pattern: '^[0-9]+$'
-
+          pattern: ^[0-9]+$
     RoleCode:
       type: string
-      enum: [ADMIN, DEVICE_MANAGER, OPERATOR, MAINTAINER, VIEWER]
-
+      enum:
+      - ADMIN
+      - DEVICE_MANAGER
+      - OPERATOR
+      - MAINTAINER
+      - VIEWER
     User:
       type: object
-      required: [id, username, displayName, orgId, roles]
+      required:
+      - id
+      - username
+      - displayName
+      - orgId
+      - roles
       properties:
-        id: { type: string, pattern: '^[0-9]+$' }
-        username: { type: string }
-        displayName: { type: string }
-        orgId: { type: string, pattern: '^[0-9]+$' }
-        orgName: { type: string }
+        id:
+          type: string
+          pattern: ^[0-9]+$
+        username:
+          type: string
+        displayName:
+          type: string
+        orgId:
+          type: string
+          pattern: ^[0-9]+$
+        orgName:
+          type: string
         roles:
           type: array
           items:
             $ref: '#/components/schemas/RoleCode'
-
     MenuItem:
       type: object
-      required: [id, title, permission]
+      required:
+      - id
+      - title
+      - permission
       properties:
-        id: { type: string }
-        title: { type: string }
-        path: { type: string }
-        icon: { type: string }
-        permission: { type: string }
+        id:
+          type: string
+        title:
+          type: string
+        path:
+          type: string
+        icon:
+          type: string
+        permission:
+          type: string
         children:
           type: array
           items:
             $ref: '#/components/schemas/MenuItem'
-
     Session:
       type: object
-      required: [token, expiresAt, user, permissions, menus]
+      required:
+      - token
+      - expiresAt
+      - user
+      - permissions
+      - menus
       properties:
-        token: { type: string }
-        expiresAt: { type: string, format: date-time }
+        token:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
         user:
           $ref: '#/components/schemas/User'
         permissions:
           type: array
-          items: { type: string }
+          items:
+            type: string
         menus:
           type: array
           items:
             $ref: '#/components/schemas/MenuItem'
-
     MeResponse:
       type: object
-      required: [user, permissions, menus]
+      required:
+      - user
+      - permissions
+      - menus
       properties:
         user:
           $ref: '#/components/schemas/User'
         permissions:
           type: array
-          items: { type: string }
+          items:
+            type: string
         menus:
           type: array
           items:
             $ref: '#/components/schemas/MenuItem'
-
     SsoAuthorizeResponse:
       type: object
-      required: [mode, authorizeUrl]
+      required:
+      - mode
+      - authorizeUrl
       properties:
         mode:
           type: string
-          enum: [mock]
+          enum:
+          - mock
         authorizeUrl:
           type: string
           format: uri
         state:
           type: string
-
     OrgNode:
       type: object
-      required: [id, name, code, level]
+      required:
+      - id
+      - name
+      - code
+      - level
       properties:
-        id: { type: string, pattern: '^[0-9]+$' }
-        parentId: { type: string, nullable: true, pattern: '^[0-9]+$' }
-        name: { type: string }
-        code: { type: string }
-        path: { type: string }
-        level: { type: integer }
+        id:
+          type: string
+          pattern: ^[0-9]+$
+        parentId:
+          type: string
+          nullable: true
+          pattern: ^[0-9]+$
+        name:
+          type: string
+        code:
+          type: string
+        path:
+          type: string
+        level:
+          type: integer
         children:
           type: array
           items:
             $ref: '#/components/schemas/OrgNode'
-
     OrgTreeResponse:
       type: object
-      required: [items]
+      required:
+      - items
       properties:
         items:
           type: array
           items:
             $ref: '#/components/schemas/OrgNode'
-
     MenuResponse:
       type: object
-      required: [items]
+      required:
+      - items
       properties:
         items:
           type: array
           items:
             $ref: '#/components/schemas/MenuItem'
-
     EquipmentType:
       type: string
-      enum: [PUMP, MOTOR, COMPRESSOR, FAN, OTHER]
+      enum:
+      - PUMP
+      - MOTOR
+      - COMPRESSOR
+      - FAN
+      - OTHER
     EquipmentStatus:
       type: string
-      enum: [RUNNING, STOPPED, MAINTENANCE, RETIRED]
+      enum:
+      - RUNNING
+      - STOPPED
+      - MAINTENANCE
+      - RETIRED
     HealthStatus:
       type: string
-      enum: [HEALTHY, SUB_HEALTHY, FAULT, SEVERE_FAULT]
+      enum:
+      - HEALTHY
+      - SUB_HEALTHY
+      - FAULT
+      - SEVERE_FAULT
     PointStatus:
       type: string
-      enum: [ENABLED, DISABLED]
+      enum:
+      - ENABLED
+      - DISABLED
     SensorStatus:
       type: string
-      enum: [ENABLED, DISABLED]
+      enum:
+      - ENABLED
+      - DISABLED
     ValueType:
       type: string
-      enum: [FLOAT, INT, BOOL]
+      enum:
+      - FLOAT
+      - INT
+      - BOOL
     ThresholdLevel:
       type: string
-      enum: [WARNING, ALARM, CRITICAL, STOP]
+      enum:
+      - WARNING
+      - ALARM
+      - CRITICAL
+      - STOP
     ThresholdDirection:
       type: string
-      enum: [HIGH, LOW, BOTH]
+      enum:
+      - HIGH
+      - LOW
+      - BOTH
     ThresholdOp:
       type: string
-      enum: [GT, GE, LT, LE, OUTSIDE, INSIDE]
-
+      enum:
+      - GT
+      - GE
+      - LT
+      - LE
+      - OUTSIDE
+      - INSIDE
     Equipment:
       type: object
-      required: [id, orgId, code, name, type, status, healthStatus, version]
+      required:
+      - id
+      - orgId
+      - code
+      - name
+      - type
+      - status
+      - healthStatus
+      - version
       properties:
-        id: { type: string, pattern: '^[0-9]+$' }
-        orgId: { type: string, pattern: '^[0-9]+$' }
-        orgName: { type: string }
-        code: { type: string, pattern: '^[A-Z0-9][A-Z0-9-]{2,63}$' }
-        name: { type: string }
-        type: { $ref: '#/components/schemas/EquipmentType' }
-        model: { type: string }
-        manufacturer: { type: string }
-        commissionDate: { type: string, format: date, nullable: true }
-        location: { type: string }
-        line: { type: string }
-        ratedPowerKw: { type: number, format: double, nullable: true }
-        ratedSpeedRpm: { type: integer, nullable: true }
-        ratedVoltageV: { type: number, format: double, nullable: true }
-        ratedCurrentA: { type: number, format: double, nullable: true }
-        status: { $ref: '#/components/schemas/EquipmentStatus' }
-        healthStatus: { $ref: '#/components/schemas/HealthStatus' }
+        id:
+          type: string
+          pattern: ^[0-9]+$
+        orgId:
+          type: string
+          pattern: ^[0-9]+$
+        orgName:
+          type: string
+        code:
+          type: string
+          pattern: ^[A-Z0-9][A-Z0-9-]{2,63}$
+        name:
+          type: string
+        type:
+          $ref: '#/components/schemas/EquipmentType'
+        model:
+          type: string
+        manufacturer:
+          type: string
+        commissionDate:
+          type: string
+          format: date
+          nullable: true
+        location:
+          type: string
+        line:
+          type: string
+        ratedPowerKw:
+          type: number
+          format: double
+          nullable: true
+        ratedSpeedRpm:
+          type: integer
+          nullable: true
+        ratedVoltageV:
+          type: number
+          format: double
+          nullable: true
+        ratedCurrentA:
+          type: number
+          format: double
+          nullable: true
+        status:
+          $ref: '#/components/schemas/EquipmentStatus'
+        healthStatus:
+          $ref: '#/components/schemas/HealthStatus'
         tags:
           type: array
-          items: { type: string }
-        remark: { type: string }
-        version: { type: integer, minimum: 1 }
-        deletedAt: { type: string, format: date-time, nullable: true }
-        createdAt: { type: string, format: date-time }
-        updatedAt: { type: string, format: date-time }
-
+          items:
+            type: string
+        remark:
+          type: string
+        version:
+          type: integer
+          minimum: 1
+        deletedAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
     EquipmentCreate:
       type: object
-      required: [code, name, type, orgId]
+      required:
+      - code
+      - name
+      - type
+      - orgId
       additionalProperties: false
       properties:
-        orgId: { type: string, pattern: '^[0-9]+$' }
-        code: { type: string, pattern: '^[A-Z0-9][A-Z0-9-]{2,63}$' }
-        name: { type: string, minLength: 1, maxLength: 128 }
-        type: { $ref: '#/components/schemas/EquipmentType' }
-        model: { type: string, maxLength: 64 }
-        manufacturer: { type: string, maxLength: 128 }
-        commissionDate: { type: string, format: date }
-        location: { type: string, maxLength: 255 }
-        line: { type: string, maxLength: 128 }
-        ratedPowerKw: { type: number, minimum: 0 }
-        ratedSpeedRpm: { type: integer, minimum: 0 }
-        ratedVoltageV: { type: number, minimum: 0 }
-        ratedCurrentA: { type: number, minimum: 0 }
-        status: { $ref: '#/components/schemas/EquipmentStatus' }
+        orgId:
+          type: string
+          pattern: ^[0-9]+$
+        code:
+          type: string
+          pattern: ^[A-Z0-9][A-Z0-9-]{2,63}$
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        type:
+          $ref: '#/components/schemas/EquipmentType'
+        model:
+          type: string
+          maxLength: 64
+        manufacturer:
+          type: string
+          maxLength: 128
+        commissionDate:
+          type: string
+          format: date
+        location:
+          type: string
+          maxLength: 255
+        line:
+          type: string
+          maxLength: 128
+        ratedPowerKw:
+          type: number
+          minimum: 0
+        ratedSpeedRpm:
+          type: integer
+          minimum: 0
+        ratedVoltageV:
+          type: number
+          minimum: 0
+        ratedCurrentA:
+          type: number
+          minimum: 0
+        status:
+          $ref: '#/components/schemas/EquipmentStatus'
         healthStatus:
           type: string
-          enum: [HEALTHY, SUB_HEALTHY, FAULT, SEVERE_FAULT]
+          enum:
+          - HEALTHY
+          - SUB_HEALTHY
+          - FAULT
+          - SEVERE_FAULT
           readOnly: true
           description: 只读；请求体出现即返回 400 READ_ONLY_FIELD
         tags:
           type: array
           maxItems: 20
-          items: { type: string, maxLength: 32 }
-        remark: { type: string, maxLength: 512 }
-
+          items:
+            type: string
+            maxLength: 32
+        remark:
+          type: string
+          maxLength: 512
     EquipmentUpdate:
       type: object
-      required: [version]
+      required:
+      - version
       additionalProperties: false
       properties:
-        version: { type: integer, minimum: 1 }
+        version:
+          type: integer
+          minimum: 1
         code:
           type: string
           description: 若提交且与现有 code 不同，返回 CODE_IMMUTABLE
-          pattern: '^[A-Z0-9][A-Z0-9-]{2,63}$'
-        name: { type: string, minLength: 1, maxLength: 128 }
-        type: { $ref: '#/components/schemas/EquipmentType' }
-        model: { type: string, maxLength: 64 }
-        manufacturer: { type: string, maxLength: 128 }
-        commissionDate: { type: string, format: date }
-        location: { type: string, maxLength: 255 }
-        line: { type: string, maxLength: 128 }
-        ratedPowerKw: { type: number, minimum: 0 }
-        ratedSpeedRpm: { type: integer, minimum: 0 }
-        ratedVoltageV: { type: number, minimum: 0 }
-        ratedCurrentA: { type: number, minimum: 0 }
-        status: { $ref: '#/components/schemas/EquipmentStatus' }
+          pattern: ^[A-Z0-9][A-Z0-9-]{2,63}$
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        type:
+          $ref: '#/components/schemas/EquipmentType'
+        model:
+          type: string
+          maxLength: 64
+        manufacturer:
+          type: string
+          maxLength: 128
+        commissionDate:
+          type: string
+          format: date
+        location:
+          type: string
+          maxLength: 255
+        line:
+          type: string
+          maxLength: 128
+        ratedPowerKw:
+          type: number
+          minimum: 0
+        ratedSpeedRpm:
+          type: integer
+          minimum: 0
+        ratedVoltageV:
+          type: number
+          minimum: 0
+        ratedCurrentA:
+          type: number
+          minimum: 0
+        status:
+          $ref: '#/components/schemas/EquipmentStatus'
         healthStatus:
           type: string
-          enum: [HEALTHY, SUB_HEALTHY, FAULT, SEVERE_FAULT]
+          enum:
+          - HEALTHY
+          - SUB_HEALTHY
+          - FAULT
+          - SEVERE_FAULT
           readOnly: true
           description: 只读；请求体出现即返回 400 READ_ONLY_FIELD
         tags:
           type: array
           maxItems: 20
-          items: { type: string, maxLength: 32 }
-        remark: { type: string, maxLength: 512 }
-
+          items:
+            type: string
+            maxLength: 32
+        remark:
+          type: string
+          maxLength: 512
     EquipmentPage:
       type: object
-      required: [items, total, page, size]
+      required:
+      - items
+      - total
+      - page
+      - size
       properties:
         items:
           type: array
           items:
             $ref: '#/components/schemas/Equipment'
-        total: { type: integer, minimum: 0 }
-        page: { type: integer, minimum: 1 }
-        size: { type: integer, minimum: 1, maximum: 200 }
-
+        total:
+          type: integer
+          minimum: 0
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 200
     EquipmentBatchCreate:
       type: object
-      required: [items]
+      required:
+      - items
       additionalProperties: false
       properties:
         items:
@@ -1589,317 +3374,654 @@ components:
           maxItems: 200
           items:
             $ref: '#/components/schemas/EquipmentCreate'
-
     EquipmentBatchResult:
       type: object
-      required: [created, items]
+      required:
+      - created
+      - items
       properties:
-        created: { type: integer, minimum: 0, maximum: 200 }
+        created:
+          type: integer
+          minimum: 0
+          maximum: 200
         items:
           type: array
           items:
             $ref: '#/components/schemas/Equipment'
-
     VersionRequest:
       type: object
-      required: [version]
+      required:
+      - version
       additionalProperties: false
       properties:
-        version: { type: integer, minimum: 1 }
-
+        version:
+          type: integer
+          minimum: 1
     Parameter:
       type: object
-      required: [id, paramCode, name, unit, valueType, referenceCount, relatedModels, version]
+      required:
+      - id
+      - paramCode
+      - name
+      - unit
+      - valueType
+      - referenceCount
+      - relatedModels
+      - version
       properties:
-        id: { type: string, pattern: '^[0-9]+$' }
-        paramCode: { type: string, pattern: '^[A-Za-z0-9_]{2,64}$' }
-        name: { type: string }
-        unit: { type: string }
-        valueType: { $ref: '#/components/schemas/ValueType' }
-        rangeMin: { type: number, format: double, nullable: true }
-        rangeMax: { type: number, format: double, nullable: true }
-        precision: { type: integer, minimum: 0, maximum: 6, nullable: true }
-        description: { type: string }
-        referenceCount: { type: integer, minimum: 0 }
+        id:
+          type: string
+          pattern: ^[0-9]+$
+        paramCode:
+          type: string
+          pattern: ^[A-Za-z0-9_]{2,64}$
+        name:
+          type: string
+        unit:
+          type: string
+        valueType:
+          $ref: '#/components/schemas/ValueType'
+        rangeMin:
+          type: number
+          format: double
+          nullable: true
+        rangeMax:
+          type: number
+          format: double
+          nullable: true
+        precision:
+          type: integer
+          minimum: 0
+          maximum: 6
+          nullable: true
+        description:
+          type: string
+        referenceCount:
+          type: integer
+          minimum: 0
         relatedModels:
           type: array
           items:
             $ref: '#/components/schemas/ModelRef'
-        version: { type: integer, minimum: 1 }
-        deletedAt: { type: string, format: date-time, nullable: true }
-        createdAt: { type: string, format: date-time }
-        updatedAt: { type: string, format: date-time }
-
+        version:
+          type: integer
+          minimum: 1
+        deletedAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
     ModelRef:
       type: object
-      required: [modelCode]
+      required:
+      - modelCode
       properties:
-        modelCode: { type: string }
-        modelName: { type: string }
-
+        modelCode:
+          type: string
+        modelName:
+          type: string
     ParameterCreate:
       type: object
-      required: [paramCode, name, unit, valueType]
+      required:
+      - paramCode
+      - name
+      - unit
+      - valueType
       additionalProperties: false
       properties:
-        paramCode: { type: string, pattern: '^[A-Za-z0-9_]{2,64}$' }
-        name: { type: string, minLength: 1, maxLength: 128 }
-        unit: { type: string, maxLength: 32 }
-        valueType: { $ref: '#/components/schemas/ValueType' }
-        rangeMin: { type: number, format: double }
-        rangeMax: { type: number, format: double }
-        precision: { type: integer, minimum: 0, maximum: 6 }
-        description: { type: string, maxLength: 512 }
+        paramCode:
+          type: string
+          pattern: ^[A-Za-z0-9_]{2,64}$
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        unit:
+          type: string
+          maxLength: 32
+        valueType:
+          $ref: '#/components/schemas/ValueType'
+        rangeMin:
+          type: number
+          format: double
+        rangeMax:
+          type: number
+          format: double
+        precision:
+          type: integer
+          minimum: 0
+          maximum: 6
+        description:
+          type: string
+          maxLength: 512
         relatedModels:
           type: array
           maxItems: 50
-          items: { $ref: '#/components/schemas/ModelRef' }
-
+          items:
+            $ref: '#/components/schemas/ModelRef'
     ParameterUpdate:
       type: object
-      required: [version]
+      required:
+      - version
       additionalProperties: false
       properties:
-        version: { type: integer, minimum: 1 }
-        name: { type: string, minLength: 1, maxLength: 128 }
-        unit: { type: string, maxLength: 32 }
-        valueType: { $ref: '#/components/schemas/ValueType' }
-        rangeMin: { type: number, format: double, nullable: true }
-        rangeMax: { type: number, format: double, nullable: true }
-        precision: { type: integer, minimum: 0, maximum: 6 }
-        description: { type: string, maxLength: 512 }
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        unit:
+          type: string
+          maxLength: 32
+        valueType:
+          $ref: '#/components/schemas/ValueType'
+        rangeMin:
+          type: number
+          format: double
+          nullable: true
+        rangeMax:
+          type: number
+          format: double
+          nullable: true
+        precision:
+          type: integer
+          minimum: 0
+          maximum: 6
+        description:
+          type: string
+          maxLength: 512
         relatedModels:
           type: array
           maxItems: 50
-          items: { $ref: '#/components/schemas/ModelRef' }
-
+          items:
+            $ref: '#/components/schemas/ModelRef'
     ParameterPage:
       type: object
-      required: [items, total, page, size]
+      required:
+      - items
+      - total
+      - page
+      - size
       properties:
         items:
           type: array
           items:
             $ref: '#/components/schemas/Parameter'
-        total: { type: integer, minimum: 0 }
-        page: { type: integer, minimum: 1 }
-        size: { type: integer, minimum: 1, maximum: 200 }
-
+        total:
+          type: integer
+          minimum: 0
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 200
     ParameterReferences:
       type: object
-      required: [referenceCount, points, sensors, models]
+      required:
+      - referenceCount
+      - points
+      - sensors
+      - models
       properties:
-        referenceCount: { type: integer, minimum: 0 }
+        referenceCount:
+          type: integer
+          minimum: 0
         points:
           type: array
           items:
             type: object
-            required: [id, pointCode, equipmentId]
+            required:
+            - id
+            - pointCode
+            - equipmentId
             properties:
-              id: { type: string, pattern: '^[0-9]+$' }
-              pointCode: { type: string }
-              equipmentId: { type: string, pattern: '^[0-9]+$' }
+              id:
+                type: string
+                pattern: ^[0-9]+$
+              pointCode:
+                type: string
+              equipmentId:
+                type: string
+                pattern: ^[0-9]+$
         sensors:
           type: array
           items:
             type: object
-            required: [id, sensorSn]
+            required:
+            - id
+            - sensorSn
             properties:
-              id: { type: string, pattern: '^[0-9]+$' }
-              sensorSn: { type: string }
+              id:
+                type: string
+                pattern: ^[0-9]+$
+              sensorSn:
+                type: string
         models:
           type: array
           items:
             $ref: '#/components/schemas/ModelRef'
-
     Sensor:
       type: object
-      required: [id, sensorSn, type, paramCodes, equipmentCount, status, version]
+      required:
+      - id
+      - sensorSn
+      - type
+      - paramCodes
+      - equipmentCount
+      - status
+      - version
       properties:
-        id: { type: string, pattern: '^[0-9]+$' }
-        sensorSn: { type: string }
-        type: { type: string }
-        manufacturer: { type: string }
-        model: { type: string }
-        equipmentId: { type: string, nullable: true, pattern: '^[0-9]+$' }
-        equipmentName: { type: string, nullable: true }
+        id:
+          type: string
+          pattern: ^[0-9]+$
+        sensorSn:
+          type: string
+        type:
+          type: string
+        manufacturer:
+          type: string
+        model:
+          type: string
+        equipmentId:
+          type: string
+          nullable: true
+          pattern: ^[0-9]+$
+        equipmentName:
+          type: string
+          nullable: true
         paramCodes:
           type: array
-          items: { type: string }
-        installPosition: { type: string }
-        status: { $ref: '#/components/schemas/SensorStatus' }
-        equipmentCount: { type: integer, minimum: 0, maximum: 1 }
-        version: { type: integer, minimum: 1 }
-        deletedAt: { type: string, format: date-time, nullable: true }
-        createdAt: { type: string, format: date-time }
-        updatedAt: { type: string, format: date-time }
-
+          items:
+            type: string
+        installPosition:
+          type: string
+        status:
+          $ref: '#/components/schemas/SensorStatus'
+        equipmentCount:
+          type: integer
+          minimum: 0
+          maximum: 1
+        version:
+          type: integer
+          minimum: 1
+        deletedAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
     SensorCreate:
       type: object
-      required: [sensorSn, type, paramCodes]
+      required:
+      - sensorSn
+      - type
+      - paramCodes
       additionalProperties: false
       properties:
-        sensorSn: { type: string, minLength: 1, maxLength: 64 }
-        type: { type: string, minLength: 1, maxLength: 32 }
-        manufacturer: { type: string, maxLength: 128 }
-        model: { type: string, maxLength: 64 }
-        equipmentId: { type: string, pattern: '^[0-9]+$' }
+        sensorSn:
+          type: string
+          minLength: 1
+          maxLength: 64
+        type:
+          type: string
+          minLength: 1
+          maxLength: 32
+        manufacturer:
+          type: string
+          maxLength: 128
+        model:
+          type: string
+          maxLength: 64
+        equipmentId:
+          type: string
+          pattern: ^[0-9]+$
         paramCodes:
           type: array
           minItems: 1
           maxItems: 20
-          items: { type: string }
-        installPosition: { type: string, maxLength: 128 }
-        status: { $ref: '#/components/schemas/SensorStatus' }
-
+          items:
+            type: string
+        installPosition:
+          type: string
+          maxLength: 128
+        status:
+          $ref: '#/components/schemas/SensorStatus'
     SensorUpdate:
       type: object
-      required: [version]
+      required:
+      - version
       additionalProperties: false
       properties:
-        version: { type: integer, minimum: 1 }
-        type: { type: string, minLength: 1, maxLength: 32 }
-        manufacturer: { type: string, maxLength: 128 }
-        model: { type: string, maxLength: 64 }
-        equipmentId: { type: string, nullable: true, pattern: '^[0-9]+$' }
+        version:
+          type: integer
+          minimum: 1
+        type:
+          type: string
+          minLength: 1
+          maxLength: 32
+        manufacturer:
+          type: string
+          maxLength: 128
+        model:
+          type: string
+          maxLength: 64
+        equipmentId:
+          type: string
+          nullable: true
+          pattern: ^[0-9]+$
         paramCodes:
           type: array
           minItems: 1
           maxItems: 20
-          items: { type: string }
-        installPosition: { type: string, maxLength: 128 }
-        status: { $ref: '#/components/schemas/SensorStatus' }
-
+          items:
+            type: string
+        installPosition:
+          type: string
+          maxLength: 128
+        status:
+          $ref: '#/components/schemas/SensorStatus'
     SensorPage:
       type: object
-      required: [items, total, page, size]
+      required:
+      - items
+      - total
+      - page
+      - size
       properties:
         items:
           type: array
           items:
             $ref: '#/components/schemas/Sensor'
-        total: { type: integer, minimum: 0 }
-        page: { type: integer, minimum: 1 }
-        size: { type: integer, minimum: 1, maximum: 200 }
-
+        total:
+          type: integer
+          minimum: 0
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 200
     Point:
       type: object
-      required: [id, equipmentId, pointCode, name, sensorId, paramCode, diagnosisEligible, status, version]
+      required:
+      - id
+      - equipmentId
+      - pointCode
+      - name
+      - sensorId
+      - paramCode
+      - diagnosisEligible
+      - status
+      - version
       properties:
-        id: { type: string, pattern: '^[0-9]+$' }
-        equipmentId: { type: string, pattern: '^[0-9]+$' }
-        equipmentCode: { type: string }
-        pointCode: { type: string }
-        name: { type: string }
-        sensorId: { type: string, pattern: '^[0-9]+$' }
-        sensorSn: { type: string }
-        paramCode: { type: string }
-        unit: { type: string }
-        speedHz: { type: number, format: double, nullable: true, minimum: 0.1, maximum: 1000 }
+        id:
+          type: string
+          pattern: ^[0-9]+$
+        equipmentId:
+          type: string
+          pattern: ^[0-9]+$
+        equipmentCode:
+          type: string
+        pointCode:
+          type: string
+        name:
+          type: string
+        sensorId:
+          type: string
+          pattern: ^[0-9]+$
+        sensorSn:
+          type: string
+        paramCode:
+          type: string
+        unit:
+          type: string
+        speedHz:
+          type: number
+          format: double
+          nullable: true
+          minimum: 0.1
+          maximum: 1000
         diagnosisEligible:
           type: boolean
           description: speedHz 缺失时为 false，P1 诊断剔除
-        status: { $ref: '#/components/schemas/PointStatus' }
-        version: { type: integer, minimum: 1 }
-        deletedAt: { type: string, format: date-time, nullable: true }
-        createdAt: { type: string, format: date-time }
-        updatedAt: { type: string, format: date-time }
-
+        status:
+          $ref: '#/components/schemas/PointStatus'
+        version:
+          type: integer
+          minimum: 1
+        deletedAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
     PointCreate:
       type: object
-      required: [equipmentId, pointCode, name, sensorId, paramCode]
+      required:
+      - equipmentId
+      - pointCode
+      - name
+      - sensorId
+      - paramCode
       additionalProperties: false
       properties:
-        equipmentId: { type: string, pattern: '^[0-9]+$' }
-        pointCode: { type: string, minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_.-]{1,64}$' }
-        name: { type: string, minLength: 1, maxLength: 128 }
-        sensorId: { type: string, pattern: '^[0-9]+$' }
-        paramCode: { type: string }
-        unit: { type: string, maxLength: 32 }
-        speedHz: { type: number, format: double, minimum: 0.1, maximum: 1000 }
-        status: { $ref: '#/components/schemas/PointStatus' }
-
+        equipmentId:
+          type: string
+          pattern: ^[0-9]+$
+        pointCode:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: ^[A-Za-z0-9_.-]{1,64}$
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        sensorId:
+          type: string
+          pattern: ^[0-9]+$
+        paramCode:
+          type: string
+        unit:
+          type: string
+          maxLength: 32
+        speedHz:
+          type: number
+          format: double
+          minimum: 0.1
+          maximum: 1000
+        status:
+          $ref: '#/components/schemas/PointStatus'
     PointUpdate:
       type: object
-      required: [version]
+      required:
+      - version
       additionalProperties: false
       properties:
-        version: { type: integer, minimum: 1 }
-        equipmentId: { type: string, pattern: '^[0-9]+$' }
-        pointCode: { type: string, minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_.-]{1,64}$' }
-        name: { type: string, minLength: 1, maxLength: 128 }
-        sensorId: { type: string, pattern: '^[0-9]+$' }
-        paramCode: { type: string }
-        unit: { type: string, maxLength: 32 }
-        speedHz: { type: number, format: double, nullable: true, minimum: 0.1, maximum: 1000 }
-        status: { $ref: '#/components/schemas/PointStatus' }
-
+        version:
+          type: integer
+          minimum: 1
+        equipmentId:
+          type: string
+          pattern: ^[0-9]+$
+        pointCode:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: ^[A-Za-z0-9_.-]{1,64}$
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        sensorId:
+          type: string
+          pattern: ^[0-9]+$
+        paramCode:
+          type: string
+        unit:
+          type: string
+          maxLength: 32
+        speedHz:
+          type: number
+          format: double
+          nullable: true
+          minimum: 0.1
+          maximum: 1000
+        status:
+          $ref: '#/components/schemas/PointStatus'
     PointPage:
       type: object
-      required: [items, total, page, size]
+      required:
+      - items
+      - total
+      - page
+      - size
       properties:
         items:
           type: array
           items:
             $ref: '#/components/schemas/Point'
-        total: { type: integer, minimum: 0 }
-        page: { type: integer, minimum: 1 }
-        size: { type: integer, minimum: 1, maximum: 200 }
-
+        total:
+          type: integer
+          minimum: 0
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 200
     Threshold:
       type: object
-      required: [level, direction, op, value, durationPoints]
+      required:
+      - level
+      - direction
+      - op
+      - value
+      - durationPoints
       properties:
-        level: { $ref: '#/components/schemas/ThresholdLevel' }
-        direction: { $ref: '#/components/schemas/ThresholdDirection' }
-        op: { $ref: '#/components/schemas/ThresholdOp' }
-        value: { type: number, format: double }
+        level:
+          $ref: '#/components/schemas/ThresholdLevel'
+        direction:
+          $ref: '#/components/schemas/ThresholdDirection'
+        op:
+          $ref: '#/components/schemas/ThresholdOp'
+        value:
+          type: number
+          format: double
         valueHigh:
           type: number
           format: double
           nullable: true
           description: direction=BOTH 时必填，且 value < valueHigh
-        durationPoints: { type: integer, minimum: 1, maximum: 60 }
-        enabled: { type: boolean, default: true }
-
+        durationPoints:
+          type: integer
+          minimum: 1
+          maximum: 60
+        enabled:
+          type: boolean
+          default: true
     ThresholdSet:
       type: object
-      required: [pointId, version, levels]
+      required:
+      - pointId
+      - version
+      - levels
       properties:
-        pointId: { type: string, pattern: '^[0-9]+$' }
-        version: { type: integer, minimum: 1 }
+        pointId:
+          type: string
+          pattern: ^[0-9]+$
+        version:
+          type: integer
+          minimum: 1
         levels:
           type: array
           maxItems: 4
           items:
             $ref: '#/components/schemas/Threshold'
-        updatedAt: { type: string, format: date-time }
-
+        updatedAt:
+          type: string
+          format: date-time
     ThresholdUpdateRequest:
       type: object
-      required: [version, levels]
+      required:
+      - version
+      - levels
       additionalProperties: false
       properties:
-        version: { type: integer, minimum: 1 }
+        version:
+          type: integer
+          minimum: 1
         levels:
           type: array
           minItems: 4
           maxItems: 4
           items:
             $ref: '#/components/schemas/Threshold'
-
     AuditLog:
       type: object
-      required: [id, actorId, actorName, action, targetType, targetId, ip, requestId, createdAt]
+      required:
+      - id
+      - actorId
+      - actorName
+      - action
+      - targetType
+      - targetId
+      - ip
+      - requestId
+      - createdAt
       properties:
-        id: { type: string, pattern: '^[0-9]+$' }
-        actorId: { type: string, pattern: '^[0-9]+$' }
-        actorName: { type: string }
-        action: { type: string, example: EQUIPMENT_DELETE }
+        id:
+          type: string
+          pattern: ^[0-9]+$
+        actorId:
+          type: string
+          pattern: ^[0-9]+$
+        actorName:
+          type: string
+        action:
+          type: string
+          example: EQUIPMENT_DELETE
         targetType:
           type: string
-          enum: [equipment, parameter, sensor, point, threshold, import]
-        targetId: { type: string }
+          enum:
+          - equipment
+          - parameter
+          - sensor
+          - point
+          - threshold
+          - import
+          - fault
+          - hazard
+          - workorder
+          - ai_diagnosis
+          - ai_advice
+          - qa_session
+          - qa_message
+          - knowledge_base
+          - knowledge_document
+          - alarm
+          - device_token
+        targetId:
+          type: string
         before:
           type: object
           nullable: true
@@ -1908,77 +4030,142 @@ components:
           type: object
           nullable: true
           additionalProperties: true
-        ip: { type: string }
-        requestId: { type: string }
-        userAgent: { type: string }
-        createdAt: { type: string, format: date-time }
-
+          description: AI_ASK/AI_REGENERATE/AI_ADVICE/KB_* 仅允许元数据白名单（长度/引用 ID/模型/耗时/降级标记等）；正文、问题、知识片段、prompt、模型原文不得写入。
+        ip:
+          type: string
+        requestId:
+          type: string
+        userAgent:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
     AuditPage:
       type: object
-      required: [items, total, page, size]
+      required:
+      - items
+      - total
+      - page
+      - size
       properties:
         items:
           type: array
           items:
             $ref: '#/components/schemas/AuditLog'
-        total: { type: integer, minimum: 0 }
-        page: { type: integer, minimum: 1 }
-        size: { type: integer, minimum: 1, maximum: 200 }
-
+        total:
+          type: integer
+          minimum: 0
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 200
     ImportRowError:
       type: object
-      required: [rowNo, sheet, field, errorCode, message]
+      required:
+      - rowNo
+      - sheet
+      - field
+      - errorCode
+      - message
       properties:
-        rowNo: { type: integer, minimum: 1 }
-        sheet: { type: string }
-        field: { type: string }
-        value: { type: string, nullable: true }
+        rowNo:
+          type: integer
+          minimum: 1
+        sheet:
+          type: string
+        field:
+          type: string
+        value:
+          type: string
+          nullable: true
         errorCode:
           type: string
           example: DUPLICATED
-        message: { type: string }
-
+        message:
+          type: string
     ImportReport:
       type: object
-      required: [batchNo, status, fileName, totalRows, validRows, invalidRows, rows, createdAt]
+      required:
+      - batchNo
+      - status
+      - fileName
+      - totalRows
+      - validRows
+      - invalidRows
+      - rows
+      - createdAt
       properties:
-        batchNo: { type: string }
+        batchNo:
+          type: string
         status:
           type: string
-          enum: [VALIDATED, COMMITTED, FAILED]
-        fileName: { type: string }
-        totalRows: { type: integer, minimum: 0 }
-        validRows: { type: integer, minimum: 0 }
-        invalidRows: { type: integer, minimum: 0 }
+          enum:
+          - VALIDATED
+          - COMMITTED
+          - FAILED
+        fileName:
+          type: string
+        totalRows:
+          type: integer
+          minimum: 0
+        validRows:
+          type: integer
+          minimum: 0
+        invalidRows:
+          type: integer
+          minimum: 0
         rows:
           type: array
           items:
             $ref: '#/components/schemas/ImportRowError'
-        createdAt: { type: string, format: date-time }
-
+        createdAt:
+          type: string
+          format: date-time
     ImportCommitRequest:
       type: object
-      required: [batchNo]
+      required:
+      - batchNo
       additionalProperties: false
       properties:
-        batchNo: { type: string, pattern: '^[A-Za-z0-9-]{8,64}$' }
-
+        batchNo:
+          type: string
+          pattern: ^[A-Za-z0-9-]{8,64}$
     ImportCommitResult:
       type: object
-      required: [batchNo, status, inserted, skipped, idempotent]
+      required:
+      - batchNo
+      - status
+      - inserted
+      - skipped
+      - idempotent
       properties:
-        batchNo: { type: string }
+        batchNo:
+          type: string
         status:
           type: string
-          enum: [COMMITTED, FAILED]
-        inserted: { type: integer, minimum: 0 }
-        skipped: { type: integer, minimum: 0 }
-        idempotent: { type: boolean }
-        committedAt: { type: string, format: date-time }
-
+          enum:
+          - COMMITTED
+          - FAILED
+        inserted:
+          type: integer
+          minimum: 0
+        skipped:
+          type: integer
+          minimum: 0
+        idempotent:
+          type: boolean
+        committedAt:
+          type: string
+          format: date-time
     StatsOverview:
       type: object
-      required: [configuredSensors, parameterTotal, modelTotal]
+      required:
+      - configuredSensors
+      - parameterTotal
+      - modelTotal
       properties:
         configuredSensors:
           type: integer
@@ -1993,3 +4180,1538 @@ components:
         equipmentTotal:
           type: integer
           minimum: 0
+    ConfidenceLabel:
+      type: string
+      enum:
+      - CONFIRMED
+      - SUSPECTED
+      - RECORDED
+    FaultStatus:
+      type: string
+      enum:
+      - RECORDED
+      - OBSERVING
+      - CONFIRMED
+      - HANDLING
+      - CLOSED
+      - IGNORED
+    HazardStatus:
+      type: string
+      enum:
+      - OPEN
+      - HANDLING
+      - CLOSED
+      - IGNORED
+    WorkOrderStatus:
+      type: string
+      enum:
+      - PENDING
+      - ASSIGNED
+      - IN_PROGRESS
+      - DONE
+      - CLOSED
+      - CANCELLED
+    WorkOrderAction:
+      type: string
+      enum:
+      - ASSIGN
+      - START
+      - COMPLETE
+      - CLOSE
+      - CANCEL
+    Severity:
+      type: string
+      enum:
+      - CRITICAL
+      - MAJOR
+      - MINOR
+      - INFO
+    AiStatus:
+      type: string
+      enum:
+      - OK
+      - DEGRADED
+      - FAILED
+      - BLOCKED
+      - NO_HIT
+      - NO_MECHANISM
+    AiSource:
+      type: string
+      enum:
+      - MODEL
+      - RULES
+      - RAG
+      - GENERAL
+    CitationMode:
+      type: string
+      enum:
+      - KB
+      - GENERAL
+    FeedbackRating:
+      type: string
+      enum:
+      - HELPFUL
+      - NOT_HELPFUL
+    ArchiveEventType:
+      type: string
+      enum:
+      - ALARM
+      - FAULT
+      - HAZARD
+      - WORKORDER
+      - HEALTH
+      - ADVICE
+    Citation:
+      type: object
+      required:
+      - sourceId
+      - chunkId
+      properties:
+        sourceId:
+          type: string
+          description: 稳定文档 ID，例如 KB-ROT-001
+        title:
+          type: string
+        snippet:
+          type: string
+          maxLength: 180
+        score:
+          type: number
+          format: double
+        knowledgeBaseId:
+          type: string
+        chunkId:
+          type: string
+          description: 检索命中切片 ID，引用白名单键
+        documentId:
+          type: string
+        documentUrl:
+          type: string
+          description: 引用回原文地址，指向 /api/v1/knowledge/documents/{docId}
+    SuggestionAction:
+      type: object
+      required:
+      - index
+      - action
+      - object
+      - frequency
+      - deadline
+      - text
+      properties:
+        index:
+          type: integer
+          minimum: 1
+        action:
+          type: string
+        object:
+          type: string
+        frequency:
+          type: string
+        deadline:
+          type: string
+        text:
+          type: string
+    MechanismCandidate:
+      type: object
+      required:
+      - faultCode
+      - probability
+      - confidenceLabel
+      properties:
+        faultCode:
+          type: string
+        name:
+          type: string
+        probability:
+          type: number
+          minimum: 0
+          maximum: 1
+        confidenceLabel:
+          $ref: '#/components/schemas/ConfidenceLabel'
+        evidence:
+          type: array
+          items:
+            type: string
+        severity:
+          $ref: '#/components/schemas/Severity'
+    MechanismResult:
+      type: object
+      required:
+      - mode
+      - mock
+      - diagnosisEligible
+      - faults
+      properties:
+        mode:
+          type: string
+          enum:
+          - MODEL
+          - STUB
+          - STUB_FALLBACK
+        mock:
+          type: boolean
+          description: STUB/STUB_FALLBACK 时必须为 true，禁止写成训练模型
+        modelVersion:
+          type: string
+        condition:
+          type: string
+        diagnosisEligible:
+          type: boolean
+        faults:
+          type: array
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/MechanismCandidate'
+        notes:
+          type: array
+          items:
+            type: string
+        source:
+          type: string
+          enum:
+          - MODEL
+          - RULE_STUB
+        fallbackReason:
+          type: string
+          nullable: true
+    FaultEvent:
+      type: object
+      required:
+      - id
+      - faultNo
+      - equipmentId
+      - source
+      - faultCode
+      - confidenceLabel
+      - status
+      - occurredAt
+      properties:
+        id:
+          type: string
+        faultNo:
+          type: string
+        orgId:
+          type: string
+        equipmentId:
+          type: string
+        equipmentCode:
+          type: string
+        source:
+          type: string
+          enum:
+          - ALARM
+          - MECHANISM
+          - MANUAL
+        sourceId:
+          type: string
+        alarmId:
+          type: string
+          nullable: true
+        faultCode:
+          type: string
+        faultName:
+          type: string
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        confidenceLabel:
+          $ref: '#/components/schemas/ConfidenceLabel'
+        severity:
+          $ref: '#/components/schemas/Severity'
+        status:
+          $ref: '#/components/schemas/FaultStatus'
+        description:
+          type: string
+        evidence:
+          type: array
+          items:
+            type: string
+        mechanismMode:
+          type: string
+          enum:
+          - MODEL
+          - STUB
+          - STUB_FALLBACK
+          - MANUAL
+        modelVersion:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
+        closedAt:
+          type: string
+          format: date-time
+          nullable: true
+        version:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    FaultCreateRequest:
+      type: object
+      required:
+      - equipmentId
+      - faultCode
+      properties:
+        equipmentId:
+          type: string
+          pattern: ^[0-9]+$
+        faultCode:
+          type: string
+        faultName:
+          type: string
+        severity:
+          $ref: '#/components/schemas/Severity'
+        description:
+          type: string
+          maxLength: 1024
+        evidence:
+          type: array
+          items:
+            type: string
+        clientRequestId:
+          type: string
+          description: 人工上报幂等键，同一组织内唯一
+    FaultUpdateRequest:
+      type: object
+      required:
+      - version
+      properties:
+        status:
+          type: string
+          enum:
+          - CONFIRMED
+          - HANDLING
+          - IGNORED
+        severity:
+          $ref: '#/components/schemas/Severity'
+        description:
+          type: string
+          maxLength: 1024
+        handlerId:
+          type: string
+        note:
+          type: string
+          maxLength: 512
+        version:
+          type: integer
+          minimum: 1
+    FaultCloseRequest:
+      type: object
+      description: 仅当故障处于 HANDLING 可关闭；已 CLOSED 重复关闭幂等 200；其他状态 409 INVALID_TRANSITION，审计 before.status 为实际状态。
+      required:
+      - version
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        closeNote:
+          type: string
+          maxLength: 512
+    AlarmToFaultRequest:
+      type: object
+      properties:
+        faultCode:
+          type: string
+        faultName:
+          type: string
+        severity:
+          $ref: '#/components/schemas/Severity'
+        note:
+          type: string
+          maxLength: 512
+    FaultPage:
+      type: object
+      required:
+      - items
+      - total
+      - page
+      - size
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FaultEvent'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 200
+    Hazard:
+      type: object
+      required:
+      - id
+      - hazardNo
+      - equipmentId
+      - title
+      - status
+      - discoveredAt
+      properties:
+        id:
+          type: string
+        hazardNo:
+          type: string
+        orgId:
+          type: string
+        equipmentId:
+          type: string
+        sourceType:
+          type: string
+          enum:
+          - FAULT
+          - INSPECTION
+          - MANUAL
+        sourceId:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        severity:
+          $ref: '#/components/schemas/Severity'
+        status:
+          $ref: '#/components/schemas/HazardStatus'
+        discoveredAt:
+          type: string
+          format: date-time
+        dueAt:
+          type: string
+          format: date-time
+          nullable: true
+        closedAt:
+          type: string
+          format: date-time
+          nullable: true
+        closeNote:
+          type: string
+        version:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    HazardCreateRequest:
+      type: object
+      required:
+      - equipmentId
+      - title
+      properties:
+        equipmentId:
+          type: string
+          pattern: ^[0-9]+$
+        title:
+          type: string
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 1024
+        severity:
+          $ref: '#/components/schemas/Severity'
+        sourceType:
+          type: string
+          enum:
+          - FAULT
+          - INSPECTION
+          - MANUAL
+        sourceId:
+          type: string
+        dueAt:
+          type: string
+          format: date-time
+        clientRequestId:
+          type: string
+    HazardUpdateRequest:
+      type: object
+      required:
+      - version
+      properties:
+        title:
+          type: string
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 1024
+        severity:
+          $ref: '#/components/schemas/Severity'
+        status:
+          type: string
+          enum:
+          - HANDLING
+          - IGNORED
+        dueAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          minimum: 1
+    HazardCloseRequest:
+      type: object
+      description: 仅当隐患处于 HANDLING 可关闭；已 CLOSED 重复关闭幂等 200；OPEN/IGNORED 等 409 INVALID_TRANSITION，审计 before.status 为实际状态。
+      required:
+      - version
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        closeNote:
+          type: string
+          maxLength: 512
+    HazardPage:
+      type: object
+      required:
+      - items
+      - total
+      - page
+      - size
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Hazard'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 200
+    WorkOrder:
+      type: object
+      required:
+      - id
+      - orderNo
+      - equipmentId
+      - title
+      - status
+      - version
+      properties:
+        id:
+          type: string
+        orderNo:
+          type: string
+        orgId:
+          type: string
+        equipmentId:
+          type: string
+        faultId:
+          type: string
+          nullable: true
+        hazardId:
+          type: string
+          nullable: true
+        type:
+          type: string
+          enum:
+          - REPAIR
+          - INSPECTION
+          - PREVENTIVE
+        priority:
+          type: string
+          enum:
+          - URGENT
+          - HIGH
+          - NORMAL
+          - LOW
+        title:
+          type: string
+        description:
+          type: string
+        status:
+          $ref: '#/components/schemas/WorkOrderStatus'
+        assigneeId:
+          type: string
+          nullable: true
+        assigneeName:
+          type: string
+        dueAt:
+          type: string
+          format: date-time
+          nullable: true
+        startedAt:
+          type: string
+          format: date-time
+          nullable: true
+        doneAt:
+          type: string
+          format: date-time
+          nullable: true
+        closedAt:
+          type: string
+          format: date-time
+          nullable: true
+        closeNote:
+          type: string
+        version:
+          type: integer
+          minimum: 1
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    WorkOrderCreateRequest:
+      type: object
+      required:
+      - title
+      properties:
+        equipmentId:
+          type: string
+        faultId:
+          type: string
+        hazardId:
+          type: string
+        title:
+          type: string
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 2048
+        type:
+          type: string
+          enum:
+          - REPAIR
+          - INSPECTION
+          - PREVENTIVE
+        priority:
+          type: string
+          enum:
+          - URGENT
+          - HIGH
+          - NORMAL
+          - LOW
+        assigneeId:
+          type: string
+        dueAt:
+          type: string
+          format: date-time
+    WorkOrderUpdateRequest:
+      type: object
+      required:
+      - version
+      properties:
+        title:
+          type: string
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 2048
+        priority:
+          type: string
+          enum:
+          - URGENT
+          - HIGH
+          - NORMAL
+          - LOW
+        assigneeId:
+          type: string
+        dueAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          minimum: 1
+    WorkOrderTransitionRequest:
+      type: object
+      required:
+      - action
+      - version
+      properties:
+        action:
+          $ref: '#/components/schemas/WorkOrderAction'
+        version:
+          type: integer
+          minimum: 1
+        assigneeId:
+          type: string
+          description: ASSIGN 必填
+        note:
+          type: string
+          maxLength: 512
+        closeNote:
+          type: string
+          maxLength: 512
+          description: CLOSE 必填
+    WorkOrderPage:
+      type: object
+      required:
+      - items
+      - total
+      - page
+      - size
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkOrder'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 200
+    ArchiveEvent:
+      type: object
+      required:
+      - seq
+      - eventType
+      - refId
+      - title
+      - occurredAt
+      properties:
+        seq:
+          type: integer
+          format: int64
+        eventType:
+          $ref: '#/components/schemas/ArchiveEventType'
+        refType:
+          type: string
+        refId:
+          type: string
+        title:
+          type: string
+        summary:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
+    ArchiveEventPage:
+      type: object
+      required:
+      - items
+      - total
+      - page
+      - size
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArchiveEvent'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 200
+    HealthDeduction:
+      type: object
+      description: 统一健康台账行；合并 P1 health_changes 与 P0-B health_deductions，Σdelta+100 应等于 score（0～100）。
+      required:
+      - sourceType
+      - kind
+      - ruleCode
+      - delta
+      - occurredAt
+      properties:
+        sourceType:
+          type: string
+          enum:
+          - ALARM
+          - FAULT
+          - HAZARD
+          description: 来源类型；P0-B 告警固定 ALARM，P1 故障/隐患为 FAULT/HAZARD
+        sourceId:
+          type: string
+          description: alarm/fault/hazard ID
+        kind:
+          type: string
+          enum:
+          - DEDUCT
+          - RESTORE
+          description: 扣分或回补；restored=true 的告警行映射为 RESTORE 正 delta
+        restored:
+          type: boolean
+          description: 告警扣分是否已回补
+        ruleCode:
+          type: string
+        delta:
+          type: integer
+          description: 带符号，扣分为负、回补为正
+        reason:
+          type: string
+        reasonId:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
+    HealthSnapshot:
+      type: object
+      description: 健康快照；deductions 同时含 ALARM/FAULT/HAZARD，deductionTotal=Σdelta，score 应等于 clamp(100+deductionTotal,0,100)。
+      required:
+      - equipmentId
+      - score
+      - level
+      - deductionTotal
+      - scoreReconciled
+      - lastCalculatedAt
+      properties:
+        equipmentId:
+          type: string
+        score:
+          type: integer
+          minimum: 0
+          maximum: 100
+        level:
+          $ref: '#/components/schemas/HealthStatus'
+        deductions:
+          type: array
+          items:
+            $ref: '#/components/schemas/HealthDeduction'
+        deductionTotal:
+          type: integer
+          description: Σdelta（含扣分与回补），score 与 clamp(100+deductionTotal,0,100) 对账
+        scoreReconciled:
+          type: boolean
+          description: 明细加总与 score 是否一致；false 表示存在未入明细的调整
+        sameDayDedup:
+          type: boolean
+        lastCalculatedAt:
+          type: string
+          format: date-time
+    HealthChange:
+      type: object
+      required:
+      - id
+      - scoreBefore
+      - scoreAfter
+      - delta
+      - createdAt
+      properties:
+        id:
+          type: string
+        scoreBefore:
+          type: integer
+        scoreAfter:
+          type: integer
+        delta:
+          type: integer
+        reasonType:
+          type: string
+        reasonId:
+          type: string
+        note:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    HealthChangePage:
+      type: object
+      required:
+      - items
+      - total
+      - page
+      - size
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/HealthChange'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 200
+    HealthReport:
+      type: object
+      description: 健康诊断报告；扣分明细合并 health_changes 与 P0-B health_deductions，近 30 日、最多 500 行，不调用 LLM。
+      required:
+      - equipmentId
+      - generatedAt
+      - score
+      - level
+      - windowDays
+      - deductionTotal
+      - scoreReconciled
+      properties:
+        equipmentId:
+          type: string
+        generatedAt:
+          type: string
+          format: date-time
+        score:
+          type: integer
+          minimum: 0
+          maximum: 100
+        level:
+          $ref: '#/components/schemas/HealthStatus'
+        windowDays:
+          type: integer
+          default: 30
+        deductions:
+          type: array
+          items:
+            $ref: '#/components/schemas/HealthDeduction'
+        deductionTotal:
+          type: integer
+          description: Σdelta；与 score 对账
+        scoreReconciled:
+          type: boolean
+        topFaults:
+          type: array
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/FaultEvent'
+        recommendations:
+          type: array
+          items:
+            type: string
+        disclaimer:
+          type: string
+    DiagnosisRequest:
+      type: object
+      required:
+      - equipmentId
+      properties:
+        equipmentId:
+          type: string
+          pattern: ^[0-9]+$
+        alarmId:
+          type: string
+        includeAdvice:
+          type: boolean
+          default: true
+        mockScenario:
+          type: string
+          enum:
+          - GEAR_TOOTH_082
+          - GEAR_TOOTH_065
+          - GEAR_TOOTH_055
+          description: 仅 PDM_MECHANISM_MODE=mock 时生效；remote 模式返回 400 MOCK_SCENARIO_FORBIDDEN
+        knowledgeBaseIds:
+          type: array
+          maxItems: 5
+          items:
+            type: string
+            description: 知识库 code
+          description: 知识库 code（如 rotating-equipment / pump），不是数字 id；只检索选中库；空=全部可见库
+    DiagnosisDetail:
+      type: object
+      required:
+      - diagnosisId
+      - equipmentId
+      - status
+      - confidenceLabel
+      - mechanism
+      - createdAt
+      properties:
+        diagnosisId:
+          type: string
+        diagnosisNo:
+          type: string
+        equipmentId:
+          type: string
+        alarmId:
+          type: string
+          nullable: true
+        status:
+          $ref: '#/components/schemas/AiStatus'
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        confidenceLabel:
+          $ref: '#/components/schemas/ConfidenceLabel'
+        disposition:
+          type: string
+          enum:
+          - CONFIRMED
+          - OBSERVING
+          - RECORDED
+        mechanism:
+          $ref: '#/components/schemas/MechanismResult'
+        faultIds:
+          type: array
+          items:
+            type: string
+        adviceId:
+          type: string
+          nullable: true
+        degraded:
+          type: boolean
+        degradedReason:
+          type: string
+          nullable: true
+        llmCalled:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+    Advice:
+      type: object
+      required:
+      - id
+      - status
+      - analysis
+      - suggestions
+      - actions
+      - createdAt
+      properties:
+        id:
+          type: string
+        adviceNo:
+          type: string
+        equipmentId:
+          type: string
+        diagnosisId:
+          type: string
+          nullable: true
+        faultId:
+          type: string
+          nullable: true
+        alarmId:
+          type: string
+          nullable: true
+        status:
+          $ref: '#/components/schemas/AiStatus'
+        source:
+          $ref: '#/components/schemas/AiSource'
+        modelVersion:
+          type: string
+        analysis:
+          type: string
+          maxLength: 300
+        suggestions:
+          type: array
+          minItems: 0
+          items:
+            type: string
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/SuggestionAction'
+        safetyNotice:
+          type: string
+        citations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Citation'
+        citationMode:
+          $ref: '#/components/schemas/CitationMode'
+        degraded:
+          type: boolean
+        degradedReason:
+          type: string
+          nullable: true
+        retryable:
+          type: boolean
+        safetyRetries:
+          type: integer
+        latencyMs:
+          type: integer
+        generatedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+    AdviceGenerateRequest:
+      type: object
+      anyOf:
+      - required:
+        - diagnosisId
+      - required:
+        - faultId
+      - required:
+        - alarmId
+      properties:
+        diagnosisId:
+          type: string
+        faultId:
+          type: string
+        alarmId:
+          type: string
+        knowledgeBaseIds:
+          type: array
+          maxItems: 5
+          items:
+            type: string
+            description: 知识库 code
+          description: 知识库 code（如 rotating-equipment / pump），不是数字 id；只检索选中库；空=全部可见库
+    AdvicePage:
+      type: object
+      required:
+      - items
+      - total
+      - page
+      - size
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Advice'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 200
+    QaAskRequest:
+      type: object
+      required:
+      - question
+      properties:
+        sessionId:
+          type: string
+          description: 空则新建会话
+        question:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        knowledgeBaseIds:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            description: 知识库 code
+          description: 知识库 code（如 rotating-equipment / pump），不是数字 id；只检索选中库；空=全部可见库
+        webEnabled:
+          type: boolean
+          default: false
+          description: 必须为 false；true 返回 400 WEB_DISABLED
+        topK:
+          type: integer
+          minimum: 1
+          maximum: 5
+          default: 5
+    QaAnswer:
+      type: object
+      required:
+      - messageId
+      - sessionId
+      - status
+      - answer
+      - generatedAt
+      properties:
+        messageId:
+          type: string
+        sessionId:
+          type: string
+        status:
+          $ref: '#/components/schemas/AiStatus'
+        answer:
+          type: string
+        citations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Citation'
+        citationMode:
+          $ref: '#/components/schemas/CitationMode'
+        noHit:
+          type: boolean
+        blocked:
+          type: boolean
+        source:
+          $ref: '#/components/schemas/AiSource'
+        safetyNotice:
+          type: string
+        degraded:
+          type: boolean
+        degradedReason:
+          type: string
+          nullable: true
+        retryable:
+          type: boolean
+        modelVersion:
+          type: string
+        webEnabled:
+          type: boolean
+        webStatus:
+          type: string
+          enum:
+          - DISABLED
+        generatedAt:
+          type: string
+          format: date-time
+    QaSession:
+      type: object
+      required:
+      - id
+      - title
+      - messageCount
+      - createdAt
+      - updatedAt
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        messageCount:
+          type: integer
+        lastMessageAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    QaSessionCreateRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 128
+    QaSessionPage:
+      type: object
+      required:
+      - items
+      - total
+      - page
+      - size
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/QaSession'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 200
+    QaMessage:
+      type: object
+      required:
+      - id
+      - sessionId
+      - role
+      - content
+      - createdAt
+      properties:
+        id:
+          type: string
+        sessionId:
+          type: string
+        role:
+          type: string
+          enum:
+          - USER
+          - ASSISTANT
+        content:
+          type: string
+        citations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Citation'
+        status:
+          $ref: '#/components/schemas/AiStatus'
+        source:
+          $ref: '#/components/schemas/AiSource'
+        modelVersion:
+          type: string
+        degraded:
+          type: boolean
+        degradedReason:
+          type: string
+          nullable: true
+        feedbackRating:
+          $ref: '#/components/schemas/FeedbackRating'
+        feedbackReason:
+          type: string
+        regeneratedFrom:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+    QaMessagePage:
+      type: object
+      required:
+      - items
+      - total
+      - page
+      - size
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/QaMessage'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 200
+    FeedbackRequest:
+      type: object
+      required:
+      - rating
+      properties:
+        rating:
+          $ref: '#/components/schemas/FeedbackRating'
+        reason:
+          type: string
+          maxLength: 500
+    KnowledgeBase:
+      type: object
+      required:
+      - id
+      - code
+      - name
+      - status
+      - version
+      properties:
+        id:
+          type: string
+        code:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        documentCount:
+          type: integer
+        chunkCount:
+          type: integer
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - DELETED
+        version:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    KnowledgeBaseCreateRequest:
+      type: object
+      required:
+      - code
+      - name
+      properties:
+        code:
+          type: string
+          pattern: ^[A-Za-z0-9][A-Za-z0-9_-]{2,63}$
+        name:
+          type: string
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 512
+    KnowledgeBaseUpdateRequest:
+      type: object
+      required:
+      - version
+      properties:
+        name:
+          type: string
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 512
+        version:
+          type: integer
+          minimum: 1
+    KnowledgeBasePage:
+      type: object
+      required:
+      - items
+      - total
+      - page
+      - size
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/KnowledgeBase'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 200
+    KnowledgeDocumentSummary:
+      type: object
+      required:
+      - id
+      - kbId
+      - sourceId
+      - title
+      - version
+      properties:
+        id:
+          type: string
+        kbId:
+          type: string
+        sourceId:
+          type: string
+        title:
+          type: string
+        contentLength:
+          type: integer
+        chunkCount:
+          type: integer
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - DELETED
+        version:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    KnowledgeDocument:
+      allOf:
+      - $ref: '#/components/schemas/KnowledgeDocumentSummary'
+      - type: object
+        required:
+        - content
+        properties:
+          content:
+            type: string
+    KnowledgeDocumentCreateRequest:
+      type: object
+      required:
+      - sourceId
+      - title
+      - content
+      properties:
+        sourceId:
+          type: string
+          pattern: ^KB-[A-Z0-9-]{2,64}$
+        title:
+          type: string
+          maxLength: 128
+        content:
+          type: string
+          minLength: 1
+          maxLength: 200000
+    KnowledgeDocumentUpdateRequest:
+      type: object
+      required:
+      - version
+      properties:
+        title:
+          type: string
+          maxLength: 128
+        content:
+          type: string
+          minLength: 1
+          maxLength: 200000
+        version:
+          type: integer
+          minimum: 1
+    KnowledgeDocumentPage:
+      type: object
+      required:
+      - items
+      - total
+      - page
+      - size
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/KnowledgeDocumentSummary'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 200
+    KnowledgeSearchRequest:
+      type: object
+      required:
+      - query
+      properties:
+        query:
+          type: string
+          minLength: 1
+          maxLength: 512
+        knowledgeBaseIds:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            description: 知识库 code
+          description: 知识库 code（如 rotating-equipment / pump），不是数字 id；只检索选中库；空=全部可见库
+        webEnabled:
+          type: boolean
+          default: false
+        topK:
+          type: integer
+          minimum: 1
+          maximum: 5
+          default: 5
+    KnowledgeSearchResponse:
+      type: object
+      required:
+      - query
+      - items
+      - total
+      properties:
+        query:
+          type: string
+        items:
+          type: array
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/Citation'
+        total:
+          type: integer
+        searchedKnowledgeBaseIds:
+          type: array
+          items:
+            type: string
+        webEnabled:
+          type: boolean
+        webStatus:
+          type: string
+          enum:
+          - DISABLED

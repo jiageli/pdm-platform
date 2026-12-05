@@ -1,0 +1,18 @@
+{
+  "status": "DEGRADED",
+  "source": "RULES",
+  "modelVersion": "rules-stub-v1",
+  "provider": "rules-stub-v1",
+  "degradedReason": "AI 生成失败：模型未配置，已使用规则建议",
+  "retryable": true,
+  "latencyMs": 348,
+  "citationMode": "GENERAL",
+  "citationCount": 0,
+  "analysisLength": 109,
+  "suggestionCount": 1,
+  "actionCount": 1,
+  "actionFieldsComplete": true,
+  "safetyNoticePresent": true,
+  "retryableFlag": true,
+  "responseSha256": "268589a35ea0920b6e743946f00e54b98ca77bbbf34733eb7982af262a1de0b6"
+}

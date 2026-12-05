@@ -1,0 +1,1 @@
+{"equipmentId":"166","score":70,"level":"SUB_HEALTHY","deductions":[{"sourceType":"FAULT","sourceId":"126","kind":"DEDUCT","restored":false,"ruleCode":"FAULT","delta":-30,"reason":"故障扣分","reasonId":"126","occurredAt":"2026-12-05T16:39:30.521Z"}],"deductionTotal":-30,"scoreReconciled":true,"sameDayDedup":true,"lastCalculatedAt":"2026-12-05T16:39:30.521Z"}

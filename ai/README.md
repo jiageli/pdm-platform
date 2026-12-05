@@ -5,10 +5,12 @@ PDM Python AI 服务（FastAPI，容器内 `:8090`，compose 仅回环映射）�
 - **P0-A 兼容**：`GET /health` 字段固定为 `status/service/phase/model_configured`。
 - **P0-B 默认面**：只挂载 `GET /health`；AI-02/AI-03 `/v1/*` 为 P1 能力，默认不挂载
   （`PDM_AI_ENABLE_V1` 未开），因此 P0-B 网络面上不存在未鉴权 AI 接口。
-- **P1-ready 加法能力**：AI-02 诊断建议、AI-03 知识库问答、BM25/可选 embedding RAG、
-  Qwen 主 / DeepSeek 备路由、安全拦截与规则降级。显式开启 `/v1` 时必须同时配置
-  `PDM_AI_API_TOKEN`，否则启动失败（fail-closed）；所有 `/v1` 请求需 Bearer Token，
-  请求体默认上限 1 MiB。
+- **P1 加法能力**：AI-02 诊断建议、AI-03 知识库问答、BM25/可选 embedding RAG、
+  主/备模型路由（10 s 超时 + 2 次快速重试 + 熔断 + 12 s 总预算）、安全拦截与规则降级、
+  `stub/mock/remote` 机理适配、引用白名单。状态如实使用
+  `OK/DEGRADED/FAILED/BLOCKED/NO_HIT/NO_MECHANISM`，规则兜底不标 `OK`。
+  显式开启 `/v1` 时必须同时配置 `PDM_AI_API_TOKEN`，否则启动失败（fail-closed）；
+  所有 `/v1` 请求需 Bearer Token，请求体默认上限 1 MiB。
 - **P0-B 后端不调用 AI**（阶段非目标），因此告警/健康度/监测主流程不受本服务影响。
   完整契约见 [`AI-CONTRACT.md`](AI-CONTRACT.md)。
 
@@ -18,14 +20,14 @@ PDM Python AI 服务（FastAPI，容器内 `:8090`，compose 仅回环映射）�
 |---|---|
 | `app/config.py` | 环境变量配置；LLM/备模型/embedding 密钥 `repr=False`；`PDM_LLM_*` 全空可启动 |
 | `app/main.py` | `/health`、请求 ID/访问日志中间件、422/500 错误体；FastAPI 惰性导入 |
-| `app/router.py` | AI-02/AI-03 编排、规则建议、引用、降级、安全二次校验 |
+| `app/router.py` | AI-02/AI-03 编排、规则建议、引用白名单、真实状态、降级、安全二次校验 |
 | `app/schemas.py` | Pydantic 请求/响应模型（camelCase，含常用输入别名） |
-| `app/llm.py` | Qwen/DeepSeek 路由、10 s 超时、2 次重试、熔断、JSON 解析 |
-| `app/mechanism.py` | `MODEL_SERVICE_URL` 适配器 + 阈值/置信度规则桩（STUB/STUB_FALLBACK） |
+| `app/llm.py` | 主/备路由、完整端点、10 s 超时、2 次快速重试、熔断、12 s 总预算、JSON 解析 |
+| `app/mechanism.py` | `stub/mock/remote` 适配器 + 阈值/置信度规则桩（STUB/STUB_FALLBACK） |
 | `app/rag.py` | 文档切片、BM25 Top-5、来源 ID、可选 OpenAI 兼容 embedding |
 | `app/safety.py` | 违禁/绝对化/超范围拦截、安全提示、日志脱敏 |
 | `knowledge/` | 预置知识库 6 篇（旋转设备/电气/泵/安全/通用） |
-| `tests/` | stdlib unittest + pytest 契约测试；无依赖时第三方测试自动 skip |
+| `tests/` | stdlib unittest + pytest 契约测试；安装 requirements 后 85 项全部执行、0 skip |
 
 ## 运行
 
@@ -53,12 +55,15 @@ curl -sf http://127.0.0.1:8090/health
 | 变量 | 必填 | 默认 | 说明 |
 |---|---|---|---|
 | `PDM_AI_SERVICE_NAME` | 否 | `pdm-ai` | `/health` 服务名 |
-| `PDM_QWEN_BASE_URL/API_KEY/MODEL` | 否 | 空 | Qwen 主；兼容 `PDM_LLM_*` |
-| `PDM_DEEPSEEK_BASE_URL/API_KEY/MODEL` | 否 | 空 | DeepSeek 备；兼容 `PDM_LLM_BACKUP_*` |
-| `PDM_LLM_TIMEOUT_SECONDS` | 否 | `10` | 单次调用超时 |
-| `PDM_LLM_MAX_RETRIES` | 否 | `2` | 重试次数（共 3 次尝试） |
+| `PDM_LLM_BASE_URL/API_KEY/MODEL` | 否 | 空 | 主模型；Base URL 是**完整 chat/completions 端点**，不再拼接 |
+| `PDM_LLM_FALLBACK_BASE_URL/API_KEY/MODEL` | 否 | 空 | 备用模型；兼容 `PDM_DEEPSEEK_*` |
+| `PDM_LLM_TIMEOUT_SECONDS` | 否 | `10` | 单次调用超时；超时不重试 |
+| `PDM_LLM_MAX_RETRIES` | 否 | `2` | 快速错误重试次数（共 3 次尝试） |
+| `PDM_LLM_TOTAL_BUDGET_SECONDS` | 否 | `12` | 同步调用总预算，超预算立即降级 |
 | `PDM_LLM_CIRCUIT_FAILURES/COOLDOWN_SECONDS` | 否 | `3/60` | 熔断阈值/冷却 |
-| `PDM_MODEL_SERVICE_URL`（别名 `MODEL_SERVICE_URL`） | 否 | 空 | 机理模型；空走规则桩 |
+| `PDM_LLM_DISABLE_THINKING` | 否 | `true` | 关闭推理模型隐藏思考（`chat_template_kwargs.enable_thinking=false`），降低 10 s 超时风险；provider 拒绝该扩展时自动回退一次 |
+| `PDM_MECHANISM_MODE` | 否 | `stub` | `stub`/`mock`/`remote`；`mock` 才启用 `mockScenario` |
+| `PDM_MODEL_SERVICE_URL`（别名 `MODEL_SERVICE_URL`） | 否 | 空 | `remote` 模式机理服务；空/失败走 `STUB_FALLBACK` |
 | `PDM_EMBEDDING_BASE_URL/API_KEY/MODEL` | 否 | 空 | 可选 embedding；空走 BM25 |
 | `PDM_KNOWLEDGE_DIR` | 否 | `ai/knowledge` | 知识库目录 |
 | `PDM_WEB_SEARCH_DEFAULT` | 否 | `false` | 联网开关默认值 |
@@ -78,18 +83,18 @@ pytest -q
 PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v
 ```
 
-- 有 FastAPI/httpx/pydantic 的环境运行完整 63 项（模型路径使用 `httpx.MockTransport`）。
-- 干净系统 Python 无第三方依赖时，stdlib 健康/懒导入/RAG/安全/机制测试仍通过，
-  依赖 FastAPI 的测试自动 `skip`，不阻塞 P0-A 门禁；`skip` 数必须在报告中列明，
-  不能写成“全量通过”。
+- 安装 `requirements.txt` 后运行完整 85 项（单元测试的模型路径使用 `httpx.MockTransport`，0 skip）。
+- 干净系统 Python 无第三方依赖时依赖 FastAPI 的测试会自动 `skip`，只用于本地语法检查；
+  **P1 门禁必须在 venv 中运行并要求 0 skip**，报告不得把带 skip 的运行写成全量通过。
+- 真实 LLM 验证不放进 pytest（避免联网测试污染门禁），由独立 C-14 进程级脚本执行并分列证据。
 - `delivery.yaml` 的 AI 门禁命令仍为 `cd ai && PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v`。
 
 ## 降级与安全
 
-1. 无已知工况或机理置信度 <0.60：不调用 LLM，只展示/仅记录。
-2. Qwen 失败切 DeepSeek；两者失败/熔断：规则建议 + `AI 生成失败`，不冒充模型输出。
+1. 无已知工况或机理置信度 <0.60：`status=NO_MECHANISM`，不调用 LLM，只展示/仅记录。
+2. 主模型失败切备用；两者失败/熔断/超预算：规则建议 + `AI 生成失败` + `retryable=true`，不冒充模型输出。
 3. 输出命中违禁/绝对化/超范围：重生成一次；二次命中降级为规则/知识库摘录。
-4. RAG 无命中返回「不知道」，不编造引用；有命中必须带 `sourceId`。
+4. RAG 无命中返回「不知道」，不编造引用；有命中必须带白名单内 `sourceId/chunkId`，越界引用降级为摘录。
 5. 日志白名单字段，不写 question/prompt/answer 原文、API Key、Authorization、token。
 
 ## 明确边界

@@ -22,7 +22,20 @@ export const ALL_PERMISSIONS = [
   'monitor:read',
   'alarm:read',
   'alarm:handle',
-  'device_token:manage'
+  'device_token:manage',
+  'health:read',
+  'archive:read',
+  'fault:read',
+  'fault:write',
+  'hazard:read',
+  'hazard:write',
+  'workorder:read',
+  'workorder:write',
+  'workorder:handle',
+  'ai:diagnose',
+  'ai:ask',
+  'knowledge:read',
+  'knowledge:write'
 ]
 
 const MENUS: MenuItem[] = []

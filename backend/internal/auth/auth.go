@@ -39,6 +39,20 @@ const (
 	PermAlarmHandle       = "alarm:handle"
 	PermDeviceTokenManage = "device_token:manage"
 
+	PermHealthRead      = "health:read"
+	PermArchiveRead     = "archive:read"
+	PermFaultRead       = "fault:read"
+	PermFaultWrite      = "fault:write"
+	PermHazardRead      = "hazard:read"
+	PermHazardWrite     = "hazard:write"
+	PermWorkOrderRead   = "workorder:read"
+	PermWorkOrderWrite  = "workorder:write"
+	PermWorkOrderHandle = "workorder:handle"
+	PermAiDiagnose      = "ai:diagnose"
+	PermAiAsk           = "ai:ask"
+	PermKnowledgeRead   = "knowledge:read"
+	PermKnowledgeWrite  = "knowledge:write"
+
 	KindDevice = "DEVICE"
 )
 
@@ -50,19 +64,32 @@ var allPermissions = []string{
 	PermThresholdRead, PermThresholdWrite,
 	PermAuditRead, PermStatsRead, PermOrgRead,
 	PermTelemetryWrite, PermTelemetryRead, PermMonitorRead, PermAlarmRead, PermAlarmHandle, PermDeviceTokenManage,
+	PermHealthRead, PermArchiveRead,
+	PermFaultRead, PermFaultWrite, PermHazardRead, PermHazardWrite,
+	PermWorkOrderRead, PermWorkOrderWrite, PermWorkOrderHandle,
+	PermAiDiagnose, PermAiAsk, PermKnowledgeRead, PermKnowledgeWrite,
 }
 
 var readonlyPermissions = []string{
 	PermEquipmentRead, PermParameterRead, PermSensorRead, PermPointRead, PermThresholdRead, PermStatsRead, PermOrgRead,
 	PermTelemetryRead, PermMonitorRead, PermAlarmRead,
+	PermHealthRead, PermArchiveRead, PermFaultRead, PermHazardRead, PermWorkOrderRead,
+	PermKnowledgeRead, PermAiAsk,
 }
 
 // P0-B role matrix: OPERATOR/VIEWER read telemetry/alarms only; MAINTAINER may
 // additionally handle alarms; DEVICE_MANAGER manages tokens in its closure.
-var operatorPermissions = readonlyPermissions
+var operatorPermissions = func() []string {
+	out := append([]string{}, readonlyPermissions...)
+	out = append(out, PermFaultWrite, PermHazardWrite, PermAiDiagnose)
+	return out
+}()
+
+// MAINTAINER deliberately has no workorder:write (review #5 / OPEN-P1-03).
+// It may only START/COMPLETE/CLOSE a work order assigned to itself.
 var maintainerPermissions = func() []string {
 	out := append([]string{}, readonlyPermissions...)
-	out = append(out, PermAlarmHandle)
+	out = append(out, PermAlarmHandle, PermFaultWrite, PermHazardWrite, PermAiDiagnose, PermWorkOrderHandle)
 	return out
 }()
 var viewerPermissions = readonlyPermissions
@@ -73,7 +100,7 @@ var viewerPermissions = readonlyPermissions
 var managerPermissions = func() []string {
 	out := make([]string, 0, len(allPermissions))
 	for _, p := range allPermissions {
-		if p != PermParameterWrite {
+		if p != PermParameterWrite && p != PermKnowledgeWrite {
 			out = append(out, p)
 		}
 	}
@@ -319,6 +346,11 @@ func MenuFor(perms []string) []model.MenuItem {
 		{ID: "audits", Title: "审计日志", Path: "/audits", Icon: "audit", Permission: PermAuditRead},
 		{ID: "monitor", Title: "在线监测", Path: "/monitor", Icon: "monitor", Permission: PermMonitorRead},
 		{ID: "alarms", Title: "告警中心", Path: "/alarms", Icon: "alarm", Permission: PermAlarmRead},
+		{ID: "faults", Title: "故障清单", Path: "/faults", Icon: "fault", Permission: PermFaultRead},
+		{ID: "hazards", Title: "隐患清单", Path: "/hazards", Icon: "hazard", Permission: PermHazardRead},
+		{ID: "workorders", Title: "工单", Path: "/workorders", Icon: "workorder", Permission: PermWorkOrderRead},
+		{ID: "qa", Title: "智能问答", Path: "/ai/qa", Icon: "ai", Permission: PermAiAsk},
+		{ID: "knowledge", Title: "知识库", Path: "/knowledge", Icon: "knowledge", Permission: PermKnowledgeRead},
 	}
 	out := make([]model.MenuItem, 0, len(all))
 	for _, m := range all {

@@ -1,0 +1,8 @@
+{
+  "action": "AI_ADVICE",
+  "targetId": "83",
+  "status": "DEGRADED",
+  "llmCalled": false,
+  "degradedReasonCode": "LLM_UNAVAILABLE",
+  "durationMs": 4
+}

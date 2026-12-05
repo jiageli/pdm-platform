@@ -8,7 +8,24 @@ export type ValueType = 'FLOAT' | 'INT' | 'BOOL'
 export type ThresholdLevel = 'WARNING' | 'ALARM' | 'CRITICAL' | 'STOP'
 export type ThresholdDirection = 'HIGH' | 'LOW' | 'BOTH'
 export type ThresholdOp = 'GT' | 'GE' | 'LT' | 'LE' | 'OUTSIDE' | 'INSIDE'
-export type AuditTargetType = 'equipment' | 'parameter' | 'sensor' | 'point' | 'threshold' | 'import' | 'alarm' | 'device_token'
+export type AuditTargetType =
+  | 'equipment'
+  | 'parameter'
+  | 'sensor'
+  | 'point'
+  | 'threshold'
+  | 'import'
+  | 'fault'
+  | 'hazard'
+  | 'workorder'
+  | 'ai_diagnosis'
+  | 'ai_advice'
+  | 'qa_session'
+  | 'qa_message'
+  | 'knowledge_base'
+  | 'knowledge_document'
+  | 'alarm'
+  | 'device_token'
 export type AlarmLevel = 'WARNING' | 'ALARM' | 'CRITICAL' | 'STOP'
 export type AlarmType = 'THRESHOLD' | 'OFFLINE' | 'FLAT_VALUES'
 export type AlarmStatus = 'OPEN' | 'HANDLED'
@@ -618,4 +635,523 @@ export interface CollectorHeartbeatResponse {
   offline: boolean
   traceId: string
   serverTime: string
+}
+
+// ---------------------------------------------------------------------------
+// P1：故障 / 隐患 / 工单 / 健康 / 档案 / AI 诊断建议 / 问答 / 知识库
+// 字段严格对齐 workspace 根 openapi.yaml（0.2.0-p1）。
+// ---------------------------------------------------------------------------
+
+export type ConfidenceLabel = 'CONFIRMED' | 'SUSPECTED' | 'RECORDED'
+export type FaultStatus = 'RECORDED' | 'OBSERVING' | 'CONFIRMED' | 'HANDLING' | 'CLOSED' | 'IGNORED'
+export type HazardStatus = 'OPEN' | 'HANDLING' | 'CLOSED' | 'IGNORED'
+export type WorkOrderStatus = 'PENDING' | 'ASSIGNED' | 'IN_PROGRESS' | 'DONE' | 'CLOSED' | 'CANCELLED'
+export type WorkOrderAction = 'ASSIGN' | 'START' | 'COMPLETE' | 'CLOSE' | 'CANCEL'
+export type WorkOrderType = 'REPAIR' | 'INSPECTION' | 'PREVENTIVE'
+export type WorkOrderPriority = 'URGENT' | 'HIGH' | 'NORMAL' | 'LOW'
+export type Severity = 'CRITICAL' | 'MAJOR' | 'MINOR' | 'INFO'
+export type AiStatus = 'OK' | 'DEGRADED' | 'FAILED' | 'BLOCKED' | 'NO_HIT' | 'NO_MECHANISM'
+export type AiSource = 'MODEL' | 'RULES' | 'RAG' | 'GENERAL'
+export type CitationMode = 'KB' | 'GENERAL'
+export type FeedbackRating = 'HELPFUL' | 'NOT_HELPFUL'
+export type ArchiveEventType = 'ALARM' | 'FAULT' | 'HAZARD' | 'WORKORDER' | 'HEALTH' | 'ADVICE'
+export type FaultSource = 'ALARM' | 'MECHANISM' | 'MANUAL'
+export type HazardSourceType = 'FAULT' | 'INSPECTION' | 'MANUAL'
+
+export interface Citation {
+  sourceId: string
+  chunkId: string
+  title?: string
+  snippet?: string
+  score?: number
+  knowledgeBaseId?: string
+  documentId?: string
+  documentUrl?: string
+}
+
+export interface FaultEvent {
+  id: string
+  faultNo: string
+  orgId?: string
+  equipmentId: string
+  equipmentCode?: string
+  source: FaultSource
+  sourceId?: string
+  alarmId?: string | null
+  faultCode: string
+  faultName?: string
+  confidence?: number
+  confidenceLabel: ConfidenceLabel
+  severity?: Severity
+  status: FaultStatus
+  description?: string
+  evidence?: string[]
+  mechanismMode?: 'MODEL' | 'STUB' | 'STUB_FALLBACK' | 'MANUAL'
+  modelVersion?: string
+  occurredAt: string
+  closedAt?: string | null
+  version?: number
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface FaultListQuery {
+  equipmentId?: string
+  status?: FaultStatus | ''
+  source?: FaultSource | ''
+  confidenceLabel?: ConfidenceLabel | ''
+  from?: string
+  to?: string
+  page?: number
+  size?: number
+}
+
+export interface FaultCreateRequest {
+  equipmentId: string
+  faultCode: string
+  faultName?: string
+  severity?: Severity
+  description?: string
+  evidence?: string[]
+  clientRequestId?: string
+}
+
+export interface FaultUpdateRequest {
+  version: number
+  status?: 'CONFIRMED' | 'HANDLING' | 'IGNORED'
+  severity?: Severity
+  description?: string
+  handlerId?: string
+  note?: string
+}
+
+export interface FaultCloseRequest {
+  version: number
+  closeNote?: string
+}
+
+export interface AlarmToFaultRequest {
+  faultCode?: string
+  faultName?: string
+  severity?: Severity
+  note?: string
+}
+
+export interface Hazard {
+  id: string
+  hazardNo: string
+  orgId?: string
+  equipmentId: string
+  equipmentCode?: string
+  sourceType: HazardSourceType
+  sourceId?: string
+  title: string
+  description?: string
+  severity?: Severity
+  status: HazardStatus
+  discoveredAt: string
+  dueAt?: string | null
+  closedAt?: string | null
+  closeNote?: string
+  version: number
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface HazardListQuery {
+  equipmentId?: string
+  status?: HazardStatus | ''
+  from?: string
+  to?: string
+  page?: number
+  size?: number
+}
+
+export interface HazardCreateRequest {
+  equipmentId: string
+  title: string
+  description?: string
+  severity?: Severity
+  sourceType?: HazardSourceType
+  sourceId?: string
+  dueAt?: string
+  clientRequestId?: string
+}
+
+export interface HazardUpdateRequest {
+  version: number
+  title?: string
+  description?: string
+  severity?: Severity
+  status?: 'HANDLING' | 'IGNORED'
+  dueAt?: string
+}
+
+export interface HazardCloseRequest {
+  version: number
+  closeNote?: string
+}
+
+export interface WorkOrder {
+  id: string
+  orderNo: string
+  orgId?: string
+  equipmentId: string
+  equipmentCode?: string
+  faultId?: string | null
+  hazardId?: string | null
+  type?: WorkOrderType
+  priority?: WorkOrderPriority
+  title: string
+  description?: string
+  status: WorkOrderStatus
+  assigneeId?: string | null
+  assigneeName?: string
+  dueAt?: string | null
+  startedAt?: string | null
+  doneAt?: string | null
+  closedAt?: string | null
+  closeNote?: string
+  version: number
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface WorkOrderListQuery {
+  equipmentId?: string
+  status?: WorkOrderStatus | ''
+  assigneeId?: string
+  from?: string
+  to?: string
+  page?: number
+  size?: number
+}
+
+export interface WorkOrderCreateRequest {
+  title: string
+  equipmentId?: string
+  faultId?: string
+  hazardId?: string
+  description?: string
+  type?: WorkOrderType
+  priority?: WorkOrderPriority
+  assigneeId?: string
+  dueAt?: string
+}
+
+export interface WorkOrderUpdateRequest {
+  version: number
+  title?: string
+  description?: string
+  priority?: WorkOrderPriority
+  assigneeId?: string
+  dueAt?: string
+}
+
+export interface WorkOrderTransitionRequest {
+  action: WorkOrderAction
+  version: number
+  assigneeId?: string
+  note?: string
+  closeNote?: string
+}
+
+export interface ArchiveEvent {
+  seq: number
+  eventType: ArchiveEventType
+  refType?: string
+  refId: string
+  title: string
+  summary?: string
+  occurredAt: string
+}
+
+export interface ArchiveListQuery {
+  eventTypes?: string
+  from?: string
+  to?: string
+  page?: number
+  size?: number
+}
+
+export type HealthSourceType = 'ALARM' | 'FAULT' | 'HAZARD'
+export type HealthDeductionKind = 'DEDUCT' | 'RESTORE'
+
+/** 统一健康台账行：合并 P1 health_changes 与 P0-B health_deductions。 */
+export interface HealthDeduction {
+  sourceType: HealthSourceType
+  sourceId?: string
+  kind: HealthDeductionKind
+  restored?: boolean
+  ruleCode: string
+  /** 带符号：扣分为负、回补为正。 */
+  delta: number
+  reason?: string
+  reasonId?: string
+  occurredAt: string
+}
+
+export interface HealthSnapshot {
+  equipmentId: string
+  score: number
+  level: HealthStatus
+  deductions?: HealthDeduction[]
+  /** Σdelta（含扣分与回补）。 */
+  deductionTotal: number
+  /** 明细加总与 score 是否一致。 */
+  scoreReconciled: boolean
+  sameDayDedup?: boolean
+  lastCalculatedAt: string
+}
+
+export interface HealthChange {
+  id: string
+  scoreBefore: number
+  scoreAfter: number
+  delta: number
+  reasonType?: string
+  reasonId?: string
+  note?: string
+  createdAt: string
+}
+
+export interface HealthReport {
+  equipmentId: string
+  generatedAt: string
+  score: number
+  level: HealthStatus
+  windowDays: number
+  deductions?: HealthDeduction[]
+  deductionTotal: number
+  scoreReconciled: boolean
+  topFaults?: FaultEvent[]
+  recommendations?: string[]
+  disclaimer?: string
+}
+
+export interface MechanismCandidate {
+  faultCode: string
+  name?: string
+  probability: number
+  confidenceLabel: ConfidenceLabel
+  evidence?: string[]
+  severity?: Severity
+}
+
+export interface MechanismResult {
+  mode: 'MODEL' | 'STUB' | 'STUB_FALLBACK'
+  mock: boolean
+  modelVersion?: string
+  condition?: string
+  diagnosisEligible: boolean
+  faults: MechanismCandidate[]
+  notes?: string[]
+  source?: 'MODEL' | 'RULE_STUB'
+  fallbackReason?: string | null
+}
+
+export interface DiagnosisRequest {
+  equipmentId: string
+  alarmId?: string
+  includeAdvice?: boolean
+  mockScenario?: 'GEAR_TOOTH_082' | 'GEAR_TOOTH_065' | 'GEAR_TOOTH_055'
+  knowledgeBaseIds?: string[]
+}
+
+export interface DiagnosisDetail {
+  diagnosisId: string
+  diagnosisNo?: string
+  equipmentId: string
+  alarmId?: string | null
+  status: AiStatus
+  confidence?: number
+  confidenceLabel: ConfidenceLabel
+  disposition?: 'CONFIRMED' | 'OBSERVING' | 'RECORDED'
+  mechanism: MechanismResult
+  faultIds?: string[]
+  adviceId?: string | null
+  degraded?: boolean
+  degradedReason?: string | null
+  llmCalled?: boolean
+  createdAt: string
+}
+
+export interface SuggestionAction {
+  index: number
+  action: string
+  object: string
+  frequency: string
+  deadline: string
+  text: string
+}
+
+export interface Advice {
+  id: string
+  adviceNo?: string
+  equipmentId?: string
+  diagnosisId?: string | null
+  faultId?: string | null
+  alarmId?: string | null
+  status: AiStatus
+  source?: AiSource
+  modelVersion?: string
+  analysis: string
+  suggestions: string[]
+  actions: SuggestionAction[]
+  safetyNotice?: string
+  citations?: Citation[]
+  citationMode?: CitationMode
+  degraded?: boolean
+  degradedReason?: string | null
+  retryable?: boolean
+  safetyRetries?: number
+  latencyMs?: number
+  generatedAt?: string
+  createdAt: string
+}
+
+export interface AdviceListQuery {
+  equipmentId?: string
+  alarmId?: string
+  faultId?: string
+  diagnosisId?: string
+  status?: AiStatus | ''
+  page?: number
+  size?: number
+}
+
+export interface AdviceGenerateRequest {
+  diagnosisId?: string
+  faultId?: string
+  alarmId?: string
+  knowledgeBaseIds?: string[]
+}
+
+export interface QaAskRequest {
+  question: string
+  sessionId?: string
+  knowledgeBaseIds?: string[]
+  webEnabled?: boolean
+  topK?: number
+}
+
+export interface QaAnswer {
+  messageId: string
+  sessionId: string
+  status: AiStatus
+  answer: string
+  citations?: Citation[]
+  citationMode?: CitationMode
+  noHit?: boolean
+  blocked?: boolean
+  source?: AiSource
+  safetyNotice?: string
+  degraded?: boolean
+  degradedReason?: string | null
+  retryable?: boolean
+  modelVersion?: string
+  webEnabled?: boolean
+  webStatus?: 'DISABLED'
+  generatedAt: string
+}
+
+export interface QaSession {
+  id: string
+  title: string
+  messageCount: number
+  lastMessageAt?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface QaMessage {
+  id: string
+  sessionId: string
+  role: 'USER' | 'ASSISTANT'
+  content: string
+  citations?: Citation[]
+  status?: AiStatus
+  source?: AiSource
+  modelVersion?: string
+  degraded?: boolean
+  degradedReason?: string | null
+  feedbackRating?: FeedbackRating | null
+  feedbackReason?: string
+  regeneratedFrom?: string | null
+  createdAt: string
+}
+
+export interface FeedbackRequest {
+  rating: FeedbackRating
+  reason?: string
+}
+
+export interface KnowledgeBase {
+  id: string
+  code: string
+  name: string
+  description?: string
+  documentCount?: number
+  chunkCount?: number
+  status: 'ACTIVE' | 'DELETED'
+  version: number
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface KnowledgeBaseCreateRequest {
+  code: string
+  name: string
+  description?: string
+}
+
+export interface KnowledgeBaseUpdateRequest {
+  version: number
+  name?: string
+  description?: string
+}
+
+export interface KnowledgeDocumentSummary {
+  id: string
+  kbId: string
+  sourceId: string
+  title: string
+  contentLength?: number
+  chunkCount?: number
+  status?: 'ACTIVE' | 'DELETED'
+  version: number
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface KnowledgeDocument extends KnowledgeDocumentSummary {
+  content: string
+}
+
+export interface KnowledgeDocumentCreateRequest {
+  sourceId: string
+  title: string
+  content: string
+}
+
+export interface KnowledgeDocumentUpdateRequest {
+  version: number
+  title?: string
+  content?: string
+}
+
+export interface KnowledgeSearchRequest {
+  query: string
+  knowledgeBaseIds?: string[]
+  webEnabled?: boolean
+  topK?: number
+}
+
+export interface KnowledgeSearchResponse {
+  query: string
+  items: Citation[]
+  total: number
+  searchedKnowledgeBaseIds?: string[]
+  webEnabled?: boolean
+  webStatus?: 'DISABLED'
 }

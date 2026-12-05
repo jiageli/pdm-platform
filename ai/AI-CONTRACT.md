@@ -1,8 +1,11 @@
-# AI-CONTRACT — PDM AI Service（AI-02 / AI-03）
+# AI-CONTRACT — PDM AI Service（AI-02 / AI-03，P1）
 
 > 服务：`pdm-ai`｜容器端口：`8090`（compose 仅映射 `127.0.0.1`）
-> `GET /health` 保持 P0-A 契约不变；AI-02/AI-03 为**P1 加法接口**，P0-B 默认**不挂载**、
-> 后端不调用，供 P1 诊断/知识库问答接入。P0-B 的时序、告警、健康度主流程不依赖本服务。
+> `GET /health` 保持 P0-A 契约不变；AI-02/AI-03 为**P1 加法接口**，默认**不挂载**，
+> 显式 `PDM_AI_ENABLE_V1=true` + `PDM_AI_API_TOKEN` 后由 backend 内网调用。P0-B 的
+> 时序、告警、健康度主流程不依赖本服务。
+> P1 状态：`OK/DEGRADED/FAILED/BLOCKED/NO_HIT/NO_MECHANISM`；规则兜底不得标 `OK`；
+> 引用只允许本次 Top5 命中的 `sourceId/chunkId`；`webEnabled=true` 一律 400。
 
 ## 0. 暴露策略（P0-B）
 
@@ -103,16 +106,19 @@
   "citations": [
     {"sourceId":"KB-ROT-001","title":"旋转设备振动与轴承劣化判断",
      "snippet":"……","score":0.82,"knowledgeBaseId":"rotating-equipment",
-     "chunkId":"KB-ROT-001#000","source":"KB"}
+     "chunkId":"KB-ROT-001#1","source":"KB"}
   ],
   "citationMode": "KB",
   "source": "MODEL",
   "degraded": false,
   "degradedReason": null,
+  "degradedReasonCode": null,
+  "retryable": false,
+  "llmCalled": true,
   "safetyRetries": 0,
   "modelVersion": "qwen:qwen-max",
   "mechanism": {
-    "contract":"AI-02","mode":"STUB","modelVersion":"rules-stub-v1",
+    "contract":"AI-02","mode":"STUB","mock":true,"modelVersion":"rules-stub-v1",
     "condition":"30HZ","diagnosisEligible":true,
     "faults":[{"faultCode":"BEARING_WEAR","name":"轴承磨损/点蚀",
                "probability":0.84,"confidenceLabel":"CONFIRMED",
@@ -136,17 +142,27 @@
 | 调用大模型条件 | 工况已知且有 `probability≥0.60` 的机理候选；否则不调用，返回规则/通用建议 |
 | 安全提示 | 涉停送电/电气、拆解、高空/吊装、受限空间自动追加对应提示；始终附基础能量隔离提示 |
 | 引用 | 有命中 `citationMode=KB` 且每条带 `sourceId`；无命中 `citationMode=GENERAL`，分析标注「通用建议」 |
-| 模型失败 | `source=RULES`、`status=DEGRADED`、`degradedReason` 含「AI 生成失败」，返回规则建议 |
-| 安全二次命中 | 第一次命中后重生成一次；第二次仍命中则降级规则建议，`safetyRetries=2` |
-| 输入安全拦截 | 返回 `status=BLOCKED`、空建议、`source=RULES`，不调用机理/LLM |
+| 模型失败 | `source=RULES`、`status=DEGRADED`、`degradedReason` 含「AI 生成失败」、`retryable=true`，返回规则建议 |
+| 模型未配置 | `status=DEGRADED`、`degradedReasonCode=LLM_UNAVAILABLE`、`llmCalled=false`、`retryable=true` |
+| 熔断 OPEN | 未发出 HTTP 时响应与 `ai_*_model_failed` 日志均为 `llmCalled=false`；`CIRCUIT_OPEN` 不冒充真实调用 |
+| 模型输出不完整 | `analysis>300` 字、建议缺动作/对象/频次/时限、JSON 非法 → `status=DEGRADED`/`OUTPUT_INCOMPLETE`，不截断冒充通过 |
+| 无机理结论 | 无候选、工况 `UNKNOWN`、候选最高 `<0.60` → `status=NO_MECHANISM`、`llmCalled=false`、`retryable=false`，不调用 LLM |
+| 规则也失败 | `status=FAILED`、`retryable=true`，不得标 `OK/DEGRADED` 成功 |
+| 安全二次命中 | 第一次命中后重生成一次；第二次仍命中则降级规则建议，`safetyRetries=2`、`degradedReasonCode=SAFETY_DEGRADED` |
+| 输入安全拦截 | 返回 `status=BLOCKED`、空建议、`source=RULES`、`retryable=false`、`llmCalled=false`，不调用机理/LLM |
 
 ### 3.3 机理适配
 
-- `MODEL_SERVICE_URL` 或 `PDM_MODEL_SERVICE_URL` 可配；POST 观测数据，超时默认 10 s。
-- 未配置：`mode=STUB`、`modelVersion=rules-stub-v1`，按阈值/方向/告警等级/置信度生成 Top3。
-- 配置但调用失败/响应非法：`mode=STUB_FALLBACK`、`fallbackReason=MODEL_SERVICE_UNAVAILABLE`，
-  不泄露上游地址或异常原文。
-- 远程返回的 `mode/modelVersion` 原样保留，不把远程 stub 冒充训练模型。
+- `PDM_MECHANISM_MODE` 三态：`stub`（默认）/`mock`/`remote`；`MODEL_SERVICE_URL` 或
+  `PDM_MODEL_SERVICE_URL` 仅 `remote` 模式使用，超时默认 10 s。
+- `stub`：`mode=STUB`、`mock=true`、`modelVersion=rules-stub-v1`，按阈值/方向/告警等级/置信度生成 Top3；
+  传入 `mockScenario` 会被忽略并写 note，避免夹具污染规则结论。
+- `mock`：仅用于契约测试的确定性夹具，`mockScenario=GEAR_TOOTH_082/065/055` 对应
+  `GEAR_TOOTH_BREAKAGE` 0.82/0.65/0.55，`mode=STUB`、`mock=true`，绝不冒充真实模型。
+- `remote`：调用配置的机理服务；传入 `mockScenario` 返回 400 `MOCK_SCENARIO_FORBIDDEN`；
+  未配置或调用失败/响应非法 → `mode=STUB_FALLBACK`、`mock=true`、
+  `fallbackReason=MODEL_SERVICE_UNAVAILABLE`，不泄露上游地址或异常原文。
+- 远程返回的 `mode/modelVersion/mock` 原样保留，不把远程 stub 冒充训练模型。
 - 工况：`speedHz ∈ 19–21 / 28.5–31.5 / 38–42` → `20HZ/30HZ/40HZ`；
   缺失/带外 → `UNKNOWN`，只展示、不推理。
 
@@ -167,9 +183,10 @@
 }
 ```
 
-- `question/query/q` 均可；`kbIds` 支持多选；`documents` 为可选请求内文档（不落盘）。
-- `webEnabled` 默认 `false`；P0-B 未配置联网检索 provider，开启时
-  `webStatus=NOT_CONFIGURED`，只使用本地知识库，不伪造外部来源。
+- `question/query/q` 均可；`kbIds` 支持多选；`documents` 为可选请求内文档
+  （≤5 段、每段 ≤400 字，不落盘）。
+- `webEnabled` 默认 `false`；P1 不接联网 provider，开启时直接 400 `WEB_DISABLED`，
+  只使用本地知识库，不伪造外部来源。
 
 ### 4.2 响应
 
@@ -181,7 +198,7 @@
   "answer": "根据 KB-ROT-001，……参考来源：KB-ROT-001",
   "citations": [{"sourceId":"KB-ROT-001","title":"……","snippet":"……",
                  "score":0.91,"knowledgeBaseId":"rotating-equipment",
-                 "chunkId":"KB-ROT-001#000","source":"KB"}],
+                 "chunkId":"KB-ROT-001#1","source":"KB"}],
   "citationMode": "KB",
   "noHit": false,
   "blocked": false,
@@ -189,6 +206,9 @@
   "safetyNotice": "……",
   "degraded": false,
   "degradedReason": null,
+  "degradedReasonCode": null,
+  "retryable": false,
+  "llmCalled": true,
   "safetyRetries": 0,
   "modelVersion": "qwen:qwen-max",
   "webEnabled": false,
@@ -200,9 +220,13 @@
 - 无命中：`status=NO_HIT`、`noHit=true`、`citations=[]`、`source=GENERAL`，
   答案明确包含「不知道」；**不调用 LLM**，不编造来源。
 - 有命中但模型不可用/失败：返回知识库摘录（`source=RAG`），仍带真实 `sourceId`，
-  `degradedReason` 含「AI 生成失败」。
-- 模型答案必须带引用 ID；若模型漏写，服务端追加 Top1 `参考来源：<sourceId>`。
-- 安全命中输入直接 `blocked=true`；模型输出连续两次命中则降级为知识库摘录。
+  `status=DEGRADED`、`degradedReason` 含「AI 生成失败」、`retryable=true`。
+- 引用白名单：模型答案只能出现本次检索命中的 `sourceId/chunkId`；出现 `KB-P1-001`
+  之类越界 ID 或模型返回的 citations 含越界项 → 降级为检索摘录，
+  `degradedReasonCode=CITATION_OUT_OF_SCOPE`，虚构 ID 不出现在最终响应。
+- 模型答案漏写引用时，服务端追加 Top1 `参考来源：<sourceId>`。
+- `webEnabled=true` 在 `/v1/qa`、`/v1/rag/search` 均返回 400 `WEB_DISABLED`，
+  不发起任何外网请求；响应恒 `webStatus=DISABLED`。
 
 ## 5. RAG
 
@@ -218,17 +242,22 @@
 
 | 配置 | 变量 |
 |---|---|
-| Qwen 主 | `PDM_QWEN_BASE_URL/API_KEY/MODEL`，兼容 `PDM_LLM_BASE_URL/API_KEY/MODEL` |
-| DeepSeek 备 | `PDM_DEEPSEEK_BASE_URL/API_KEY/MODEL`，兼容 `PDM_LLM_BACKUP_*`/`PDM_LLM_FALLBACK_*` |
+| 主模型 | `PDM_LLM_BASE_URL/API_KEY/MODEL`（完整 chat/completions 端点）；兼容 `PDM_QWEN_*` |
+| 备用模型 | `PDM_LLM_FALLBACK_BASE_URL/API_KEY/MODEL`；兼容 `PDM_LLM_BACKUP_*`/`PDM_DEEPSEEK_*` |
 | 超时 | `PDM_LLM_TIMEOUT_SECONDS`，默认 `10` |
-| 重试 | `PDM_LLM_MAX_RETRIES`，默认 `2`（共 3 次尝试；超时/429/5xx/网络错误重试） |
+| 重试 | `PDM_LLM_MAX_RETRIES`，默认 `2`（共 3 次尝试；429/5xx/网络/空响应重试，**超时不重试**） |
+| 总预算 | `PDM_LLM_TOTAL_BUDGET_SECONDS`，默认 `12`；超预算立即停止并降级 |
 | 熔断 | `PDM_LLM_CIRCUIT_FAILURES=3`，`PDM_LLM_CIRCUIT_COOLDOWN_SECONDS=60` |
-| 机理服务 | `PDM_MODEL_SERVICE_URL` 或 `MODEL_SERVICE_URL` |
+| 思考模式 | `PDM_LLM_DISABLE_THINKING`，默认 `true`；请求体带 `chat_template_kwargs.enable_thinking=false`，provider 返回 400 时自动去掉该扩展重试一次 |
+| 机理服务 | `PDM_MODEL_SERVICE_URL` 或 `MODEL_SERVICE_URL`；`PDM_MECHANISM_MODE=stub|mock|remote` |
 | 嵌入 | `PDM_EMBEDDING_BASE_URL/API_KEY/MODEL`（可选） |
 
-行为：Qwen 失败自动切 DeepSeek；单 provider 连续 3 次失败熔断 60 s，
-冷却后放行一次半开探测。两者均不可用/失败时，AI-02/AI-03 均降级为规则或
-知识库摘录，响应含「AI 生成失败」；**不会**把 mock 或规则结果标成 `source=MODEL`。
+行为：主模型失败自动切备用模型（本环境主 `DeepSeek-V4.1-Flash-1017`、备
+`Qwen/Qwen3.8-27B`；槽位由环境变量注入，不在仓库固化）；单 provider 连续 3 次失败熔断 60 s，
+冷却后放行一次半开探测。`PDM_LLM_BASE_URL` 是**完整 chat/completions 端点**，客户端原样使用、
+不再拼接路径。单次超时不重试；整个同步调用受 12 s 总预算约束，超预算立即降级。
+两者均不可用/失败时，AI-02/AI-03 均降级为规则或知识库摘录，响应含「AI 生成失败」、
+`retryable=true`；**不会**把 mock 或规则结果标成 `source=MODEL`。
 
 ## 7. 安全
 
@@ -261,16 +290,23 @@ pytest -q
 PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v
 ```
 
-`pytest` 覆盖：AI-02/03 输入输出、0.75/0.60 阈值、机制 stub/远程失败、
-Qwen 主/DeepSeek 备/重试/熔断、安全拦截与二次命中降级、BM25/多知识库/引用、
-无命中「不知道」、密钥与用户原文不入响应/日志。模型路径使用
-`httpx.MockTransport`，未配置真实端点时**不声称**完成真实模型调用。
+`pytest` 覆盖：AI-02/03 输入输出、0.75/0.60 阈值、机制 stub/mock/remote 与远程失败、
+主/备模型（provider 标签由注入模型推导）/重试/熔断/总预算、安全拦截与二次命中降级、BM25/多知识库/引用白名单、
+无命中「不知道」、`NO_MECHANISM/FAILED` 真实状态、`webEnabled` 拒绝、密钥与用户原文不入响应/日志。
+单元测试中的模型路径使用 `httpx.MockTransport`；真实端点证据由独立 C-14 脚本在进程级
+HTTP 上执行，并与 mock 分列，不在自动化测试中依赖外网。
+2026-12 本仓库实测：`pytest -q` = 85 passed, 0 skipped；`unittest discover` = 85 tests OK。
 
 ## 10. 已知限制
 
-- P0-B 后端未接入 AI；AI 接口不参与时序/告警主链路（符合阶段非目标）。
-- 机理为规则桩，不是训练模型；真实机理服务需另行提供并保持响应字段。
-- 联网检索无 provider，默认关闭；开启时只标注未配置，不编造外部来源。
+- 本节点只交付 `ai/`；后端 public `/api/v1/*`（故障/隐患/工单/会话/知识库 CRUD/审计）
+  由 backend 节点实现，AI 服务不直接对外暴露。
+- 机理为规则桩或 mock 夹具，不是训练模型；真实机理服务需另行提供并保持响应字段。
+- 联网检索无 provider，`webEnabled=true` 一律 400；不编造外部来源。
 - embedding 路径仅实现 OpenAI 兼容协议，未在真实服务上验收。
 - 单实例内存 BM25；知识库规模大时需换持久化检索/向量库。
-- 未实现鉴权/RBAC；AI 服务仅回环映射，生产接入需由网关补齐 JWT/租户校验。
+- AI 服务仅回环映射；完整 JWT/RBAC/租户校验由 backend 完成，AI 侧用 `PDM_AI_API_TOKEN` 准入。
+- 真实 LLM 已在 2026-12-05 注入环境上执行（主/备/10 s 超时/熔断，见 `ai-report.md` §7）；
+  模型响应原文不落盘；证据只保留状态、长度、引用 ID、模型名、耗时与响应 SHA-256，不写入仓库、报告或日志。
+- 真实模型为推理模型，关闭思考后主模型单次诊断约 5–10 s，仍可能因网关排队触发 10 s 超时并
+  合法降级为 `DEGRADED/LLM_TIMEOUT`；这不是 mock 结果。

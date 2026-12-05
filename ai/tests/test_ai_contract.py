@@ -96,6 +96,7 @@ class ContractTest(unittest.TestCase):
         )
         self.assertEqual(result["contract"], "AI-02")
         self.assertEqual(result["mode"], "STUB")
+        self.assertTrue(result["mock"])
         self.assertEqual(result["modelVersion"], "rules-stub-v1")
         self.assertTrue(result["diagnosisEligible"])
         self.assertEqual(result["faults"][0]["faultCode"], "BEARING_WEAR")
@@ -141,6 +142,7 @@ class ContractTest(unittest.TestCase):
             }
         )
         self.assertEqual(result["mode"], "STUB_FALLBACK")
+        self.assertTrue(result["mock"])
         self.assertEqual(result["fallbackReason"], "MODEL_SERVICE_UNAVAILABLE")
         self.assertTrue(result["faults"])
 
@@ -167,6 +169,8 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(body["requestId"], "ai02-req-1")
         self.assertEqual(body["source"], "RULES")
         self.assertEqual(body["status"], "DEGRADED")
+        self.assertTrue(body["retryable"])
+        self.assertFalse(body["llmCalled"])
         self.assertIn("AI 生成失败", body["degradedReason"])
         self.assertLessEqual(len(body["analysis"]), 300)
         self.assertLessEqual(len(body["suggestionText"]), 300)
@@ -210,8 +214,11 @@ class ContractTest(unittest.TestCase):
         body = response.json()
         self.assertEqual(response.status_code, 200)
         self.assertEqual(body["confidenceLabel"], "RECORDED")
+        self.assertEqual(body["status"], "NO_MECHANISM")
         self.assertEqual(body["source"], "RULES")
         self.assertFalse(body["degraded"])
+        self.assertFalse(body["retryable"])
+        self.assertFalse(body["llmCalled"])
         self.assertIn("仅记录", body["analysis"])
 
     def test_ai02_blocks_unsafe_input(self) -> None:
@@ -229,6 +236,8 @@ class ContractTest(unittest.TestCase):
         self.assertIn("违禁", body["analysis"])
         self.assertEqual(body["suggestions"], [])
         self.assertEqual(body["source"], "RULES")
+        self.assertFalse(body["retryable"])
+        self.assertFalse(body["llmCalled"])
         self.assertIn("安全", body["degradedReason"])
 
     def test_ai03_no_hit_says_unknown_without_fake_citation(self) -> None:

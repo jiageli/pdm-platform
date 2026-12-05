@@ -1,0 +1,15 @@
+{
+  "total": 1,
+  "page": null,
+  "size": null,
+  "items": [
+    {
+      "sourceId": "KB-C11-001",
+      "chunkId": "KB-C11-001@28@1796488742071070525#1",
+      "knowledgeBaseId": "C11-KB-1796488677",
+      "title": "C11",
+      "score": 1
+    }
+  ],
+  "responseSha256": "d0a415e71144811df77c890e1b00abb8b78897395d7f661ce9218180b8ecab83"
+}

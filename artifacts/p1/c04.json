@@ -1,0 +1,18 @@
+{
+  "status": "DEGRADED",
+  "source": "RULES",
+  "modelVersion": "rules-stub-v1",
+  "provider": "rules-stub-v1",
+  "degradedReason": "AI 生成失败：LLM_UNAVAILABLE，已返回规则建议",
+  "retryable": true,
+  "latencyMs": 12,
+  "citationMode": "KB",
+  "citationCount": 2,
+  "analysisLength": 96,
+  "suggestionCount": 2,
+  "actionCount": 2,
+  "actionFieldsComplete": true,
+  "safetyNoticePresent": true,
+  "retryableFlag": true,
+  "responseSha256": "933cb9d15eb77e9e713fe342266c332cea5d8f6b0a693f1ff296f42e94838279"
+}

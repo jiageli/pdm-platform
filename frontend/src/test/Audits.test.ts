@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/svelte'
+import { render, screen, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import Audits from '../views/Audits.svelte'
 import { getAudit, listAudits } from '../api/audits'
@@ -64,5 +64,23 @@ describe('审计日志页面', () => {
     expect(screen.getByTestId('diff-before')).toHaveTextContent('70')
     expect(screen.getByTestId('diff-after')).toHaveTextContent('75')
     expect(vi.mocked(getAudit)).toHaveBeenCalledWith('7')
+  })
+
+  it('targetType 枚举覆盖 requirement 的 17 类（P0 六类 + P1 十一类）', async () => {
+    setTestAuth({ roles: ['ADMIN'], permissions: ['*'] })
+    render(Audits)
+    await screen.findByText('THRESHOLD_UPDATE')
+
+    const select = screen.getByLabelText('Target type')
+    const expected = [
+      'equipment', 'parameter', 'sensor', 'point', 'threshold', 'import',
+      'fault', 'hazard', 'workorder', 'ai_diagnosis', 'ai_advice',
+      'qa_session', 'qa_message', 'knowledge_base', 'knowledge_document',
+      'alarm', 'device_token'
+    ]
+    for (const target of expected) {
+      expect(within(select).getByRole('option', { name: target })).toBeInTheDocument()
+    }
+    expect(within(select).getAllByRole('option')).toHaveLength(expected.length + 1)
   })
 })

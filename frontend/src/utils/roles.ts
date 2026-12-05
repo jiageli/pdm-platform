@@ -24,7 +24,19 @@ export const ROLE_NAV: Record<RoleCode, string[]> = {
     'monitor:read',
     'alarm:read',
     'alarm:handle',
-    'device_token:manage'
+    'device_token:manage',
+    'health:read',
+    'archive:read',
+    'fault:read',
+    'fault:write',
+    'hazard:read',
+    'hazard:write',
+    'workorder:read',
+    'workorder:write',
+    'workorder:handle',
+    'ai:diagnose',
+    'ai:ask',
+    'knowledge:read'
   ],
   OPERATOR: [
     'equipment:read',
@@ -36,7 +48,17 @@ export const ROLE_NAV: Record<RoleCode, string[]> = {
     'org:read',
     'telemetry:read',
     'monitor:read',
-    'alarm:read'
+    'alarm:read',
+    'health:read',
+    'archive:read',
+    'fault:read',
+    'fault:write',
+    'hazard:read',
+    'hazard:write',
+    'workorder:read',
+    'ai:diagnose',
+    'ai:ask',
+    'knowledge:read'
   ],
   MAINTAINER: [
     'equipment:read',
@@ -49,7 +71,18 @@ export const ROLE_NAV: Record<RoleCode, string[]> = {
     'telemetry:read',
     'monitor:read',
     'alarm:read',
-    'alarm:handle'
+    'alarm:handle',
+    'health:read',
+    'archive:read',
+    'fault:read',
+    'fault:write',
+    'hazard:read',
+    'hazard:write',
+    'workorder:read',
+    'workorder:handle',
+    'ai:diagnose',
+    'ai:ask',
+    'knowledge:read'
   ],
   VIEWER: [
     'equipment:read',
@@ -60,7 +93,14 @@ export const ROLE_NAV: Record<RoleCode, string[]> = {
     'stats:read',
     'telemetry:read',
     'monitor:read',
-    'alarm:read'
+    'alarm:read',
+    'health:read',
+    'archive:read',
+    'fault:read',
+    'hazard:read',
+    'workorder:read',
+    'ai:ask',
+    'knowledge:read'
   ]
 }
 

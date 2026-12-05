@@ -27,6 +27,16 @@ export const ROUTES: RouteDef[] = [
   { path: '/sensors', name: 'sensors', permission: 'sensor:read' },
   { path: '/points', name: 'points', permission: 'point:read' },
   { path: '/points/:id/thresholds', name: 'thresholds', permission: 'threshold:read' },
+  { path: '/faults', name: 'faults', permission: 'fault:read' },
+  { path: '/faults/:id', name: 'fault-detail', permission: 'fault:read' },
+  { path: '/hazards', name: 'hazards', permission: 'hazard:read' },
+  { path: '/hazards/:id', name: 'hazard-detail', permission: 'hazard:read' },
+  { path: '/workorders', name: 'workorders', permission: 'workorder:read' },
+  { path: '/workorders/:id', name: 'workorder-detail', permission: 'workorder:read' },
+  { path: '/equipments/:id/health', name: 'equipment-health', permission: 'health:read' },
+  { path: '/equipments/:id/archive', name: 'equipment-archive', permission: 'archive:read' },
+  { path: '/ai/qa', name: 'qa', permission: 'ai:ask' },
+  { path: '/knowledge', name: 'knowledge', permission: 'knowledge:read' },
   { path: '/audits', name: 'audits', permission: 'audit:read' }
 ]
 

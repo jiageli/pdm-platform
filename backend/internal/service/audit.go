@@ -24,12 +24,21 @@ type AuditFilter struct {
 	Size       int
 }
 
+// AuditTargetTypes is the exhaustive targetType dictionary (P0 six + P1
+// eleven = 17). It mirrors openapi.yaml and is deliberately a fixed list so
+// arbitrary client strings cannot become a de-facto audit schema.
+var AuditTargetTypes = []string{
+	"equipment", "parameter", "sensor", "point", "threshold", "import",
+	"fault", "hazard", "workorder", "ai_diagnosis", "ai_advice", "qa_session",
+	"qa_message", "knowledge_base", "knowledge_document", "alarm", "device_token",
+}
+
 func (s *Service) ListAudits(ctx context.Context, p *auth.Principal, f AuditFilter) (model.Page[model.AuditLog], *model.AppError) {
 	page, size, aerr := pagination(f.Page, f.Size)
 	if aerr != nil {
 		return model.Page[model.AuditLog]{}, aerr
 	}
-	if f.TargetType != "" && !validEnum(f.TargetType, []string{"equipment", "parameter", "sensor", "point", "threshold", "import"}) {
+	if f.TargetType != "" && !validEnum(f.TargetType, AuditTargetTypes) {
 		return model.Page[model.AuditLog]{}, model.FieldError("targetType", "ENUM", "targetType 不合法")
 	}
 	sc, err := s.scopeFor(ctx, p)

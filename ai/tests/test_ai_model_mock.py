@@ -33,7 +33,7 @@ class ModelPathTest(unittest.TestCase):
 
         self.httpx = httpx
         self.settings = Settings(
-            llm_base_url="https://qwen.invalid/v1",
+            llm_base_url="https://qwen.invalid/v1/chat/completions",
             llm_api_key="secret-test-key",
             llm_model="qwen-test",
             enable_v1=True,
