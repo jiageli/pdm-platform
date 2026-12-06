@@ -1,0 +1,11 @@
+{
+ "item": "D13",
+ "result": "PASS",
+ "checkedAt": "2026-12-06T13:06:17Z",
+ "baseUrl": "http://127.0.0.1:30022",
+ "imageDigest": "",
+ "checks": {
+  "evidence": "d13-runbook-drill.md",
+  "nonImplementer": true
+ }
+}

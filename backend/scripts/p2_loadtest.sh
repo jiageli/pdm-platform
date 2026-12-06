@@ -87,7 +87,7 @@ START_EPOCH=$(date +%s)
 # d07-loadtest.json peakCpuPct/peakIoUtilPct and the >=30% headroom gate.
 STOP_FILE=$(mktemp); rm -f "$STOP_FILE"; RES_FILE=$(mktemp)
 python3 - "$STOP_FILE" "$RES_FILE" <<'PY' &
-import json,os,sys,time
+import json,os,re,sys,time
 stop,out=sys.argv[1],sys.argv[2]
 def cpu():
     with open('/proc/stat') as f: parts=f.readline().split()
@@ -99,8 +99,14 @@ def io_ticks():
     with open('/proc/diskstats') as f:
         for line in f:
             p=line.split()
-            if len(p)>=14 and not p[2].startswith(('loop','ram','dm-')):
-                total+=int(p[12])
+            name=p[2] if len(p)>2 else ""
+            # Count whole disks only; summing partitions double-counts IO and
+            # produced a false 100% utilisation.
+            if len(p)<14 or name.startswith(('loop','ram','dm-','sr')):
+                continue
+            if re.match(r'^(sd[a-z]+|vd[a-z]+|xvd[a-z]+)\d+$', name) or re.match(r'^nvme\d+n\d+p\d+$', name):
+                continue
+            total+=int(p[12])
     return total
 last_t=time.monotonic(); last_idle,last_total=cpu(); last_io=io_ticks()
 peak_cpu=0.0; peak_io=0.0

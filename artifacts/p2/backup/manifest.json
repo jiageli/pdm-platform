@@ -1,22 +1,22 @@
 {
- "file": "pdm-20261206T094619Z.sql.gz",
- "sha256": "65a53f90748c0ed0d0661b049e315238d37e68e478f2fd5c3bb539bb1ed1795d",
- "createdAt": "20261206T094619Z",
+ "file": "pdm-20261206T125946Z.sql.gz",
+ "sha256": "be944dafe036767c32f8a9d0c11356670548d5e1c6659acaedc9e3e1cf3ef547",
+ "createdAt": "20261206T125946Z",
  "database": "pdm",
  "version": "0.3.0-p2",
- "imageDigest": "sha256:f784f9615bfb1e09b06970889772f432a23cd383f611efe5d0231b3f750afaf3",
+ "imageDigest": "sha256:380ef6b65c55ccb63287b9b039b40fab659b3438a75a6e24b8dbbac294f946cc",
  "format": "mysqldump+gzip",
  "tableRows": {
-  "org_nodes": 4,
-  "users": 6,
-  "equipments": 2000,
-  "points": 2000,
-  "telemetry_raw": 3600000,
-  "alarms": 2000,
-  "audit_logs": 1,
-  "integration_sync_batches": 0,
-  "alarm_outbox": 0,
+  "org_nodes": 50,
+  "users": 1000,
+  "equipments": 3,
+  "points": 0,
+  "telemetry_raw": 0,
+  "alarms": 2,
+  "audit_logs": 16,
+  "integration_sync_batches": 1,
+  "alarm_outbox": 1,
   "advice_compensations": 0,
-  "device_credentials": 0
+  "device_credentials": 1
  }
 }
