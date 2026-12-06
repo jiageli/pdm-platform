@@ -50,7 +50,9 @@ commands:
   deploy: "PDM_FRONTEND_PORT=30022 bash scripts/deploy.sh --tag p2-local"
   securityScan: "bash scripts/security-scan.sh"
   securityScanNegative: "PDM_SCAN_NEGATIVE=1 bash scripts/security-scan.sh"
+  # test-report 只从 artifacts 生成 D-01～D-15 矩阵；D-14 结论归 SOP 门禁 rev 43，脚本不得自评或写 d14.exit
   testReport: "bash scripts/test-report.sh"
+  evidenceIndex: "PDM_EVIDENCE_EXECUTOR=test-agent bash scripts/evidence-index.sh"
 
 # 端口唯一口径：改端口先改这里，脚本/文档/镜像都从本段对齐
 ports:

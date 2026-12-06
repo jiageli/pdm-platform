@@ -2,7 +2,7 @@
 > 阶段：P2｜标签：`pdm`、`p2`｜平台工作项：issue-1796189617909504079｜来源：本地（无外部 ID）
 > 阶段匹配依据：任务标题前缀 `P2` 命中 `delivery.yaml` 的 `phases.P2`（title=平台集成与上线，doc=`docs/requirement/phases/P2-integration-release.md`）；无更长前缀冲突。
 > 依据：阶段文档、`docs/requirement/overview.md`、`docs/architecture.md`、`docs/runbook.md`、现有实现/契约、第 4～5 轮独立评审（3×P0 + 8×P1）。
-> 本版为第 5 轮 REJECT 后的返工基线：§7 把 P0-A/B/C/D 与 P1 逐条固化为 MUST，下游实现与验收不得回退；未执行项只写 UNVERIFIED，不写成通过。
+> 本版为第 5 轮 REJECT 后的返工基线（第 6 轮 spec 复核定稿）：§7 把 P0-A/B/C/D 与 P1 逐条固化为 MUST；§9.1 固定证据生命周期与 D-14 门禁口径，下游实现与验收不得回退；未执行项只写 UNVERIFIED，不写成通过。
 ## 1. 目标与成功标准
 1. 能源平台导航进入 PDM 无需二次登录：mock OIDC 授权码 → 登录成功，`externalId` 映射到本地用户/组织/角色；错误 state/nonce/code 一律 401 且不建会话。
 2. 组织/用户/角色单向同步：1000 用户/50 组织闭包正确，禁用即时生效，同批次重放幂等。
@@ -136,6 +136,14 @@ docker compose -f deploy/docker-compose.yml up -d --build && docker compose -f d
 bash scripts/healthcheck.sh "$PDM_BASE_URL/api/v1/health"
 ```
 > `PDM_MOCK_ALLOW=true` 仅限一次性验收栈；生产上线栈必须 `false`（prod 缺 ACK 启动失败）。每条结论只认退出码 + 证据文件；缺证据记 UNVERIFIED 并阻断。
+
+### 9.1 证据生命周期与 D-14 矩阵（门禁契约，MUST）
+- `test-report.md` 必含 D-01～D-15 逐项矩阵，列固定为「项号 / 命令 / 退出码 / 证据文件 / 结论」；只由 `scripts/test-report.sh` 从 `artifacts/p2` 生成，**D-14 行由 SOP 门禁 rev 43 判定**，脚本不得硬编码 PASS、不得写 `d14.exit`。
+- 每条 PASS 须同时满足：`.exit` 存在且为 0、证据文件非空、证据内标记匹配、镜像 digest 与 `deploy-state.json` 及运行中 `/version` 一致。缺一即 UNVERIFIED 并阻断，不得降级为通过。
+- `EVIDENCE-INDEX.md` 必须按当前 HEAD+digest 重生成或删除；旧 FAIL 证据移入 `superseded/` 且首行 `VOID`，禁止与当前 PASS 并存；矩阵存在任一 UNVERIFIED/FAIL 时不得交付。
+- 业务改动先独立提交；证据提交为 strict 模式，只含 `test-report.md`、`test-evidence.json`、`artifacts/**`；存在未提交业务文件即 FAIL。
+- **落盘时证据缺口（下游修复前 D-11/D-14 记 UNVERIFIED）**：`artifacts/p2/d11-rollback.log` 缺失（现有仅 `d11-deploy.txt`）；`test-report.md` 仍是旧提交 3833315 且不含 D 矩阵；`artifacts/p2/EVIDENCE-INDEX.md` 过期（fbabac8）并把 FAIL 的 d14 标 PASS。三者均为阻断项，修复后需重跑并以新退出码为准。
+
 | ID | 命令或请求 | 预期 | 证据 |
 |---|---|---|---|
 | D-01 | `bash backend/scripts/p2_acceptance.sh d01` | exit 0；`d01.json.result=PASS`：mock 授权码登录成功，user=admin/org=1/roles=ADMIN/menusRoot=pdm | `d01.json`、`d01.exit` |
@@ -148,10 +156,10 @@ bash scripts/healthcheck.sh "$PDM_BASE_URL/api/v1/health"
 | D-08 | `PDM_DB_ROOT_PASSWORD=$PDM_DB_ROOT_PASSWORD PDM_BASE_URL=$PDM_BASE_URL bash scripts/backup.sh --out artifacts/p2/backup && gzip -t artifacts/p2/backup/pdm-*.sql.gz && (cd artifacts/p2/backup && sha256sum -c SHA256SUMS)` | exit 0；`d08-backup.txt` 含唯一标记 `backup: checksum=OK`；manifest 含 version/digest/tableRows | `d08-backup.txt`、`backup/manifest.json`、`backup/SHA256SUMS`、`d08.exit` |
 | D-09 | `F=(artifacts/p2/backup/pdm-*.sql.gz); bash scripts/restore.sh --dump "${F[-1]}" --target "pdm_restore_$(date +%s)"` | exit 0；11 表行数一致、`health=UP`、临时库删除、日志 `rowcounts_match=yes` | `d09-restore.txt`、`d09.exit` |
 | D-10 | `PDM_FRONTEND_PORT=30022 bash scripts/deploy.sh --tag "p2-$(date -u +%Y%m%d%H%M%S)" && docker compose -f deploy/docker-compose.yml ps > artifacts/p2/d10-compose-ps.txt && test "$(curl -s -o /dev/null -w '%{http_code}' "$PDM_BASE_URL/api/v1/health")" = 200 && python3 -c "import json,re;d=json.load(open('artifacts/p2/deploy-state.json'));assert re.fullmatch('sha256:[0-9a-f]{64}',d['imageDigest']) and d['imageDigest']!='sha256:'+'0'*64" && ! (PDM_JWT_SECRET= docker compose -f deploy/docker-compose.yml config >/dev/null 2>&1)` | exit 0；全服务 healthy；外网 200；digest 非全 0 且与容器一致；缺 JWT 的 compose config 非 0 | `d10-deploy.txt`、`d10-compose-ps.txt`、`deploy-state.json`、`image-digest.txt`、`d10.exit` |
-| D-11 | `bash scripts/deploy.sh --inject-health-fail` | 部署失败但 `d11.exit=0`（回滚成功）；`d11-rollback.log` 含 from/to tag+digest、时间、原因；回滚后 health 200；state 回到上一 tag | `d11-rollback.log`、`deploy-state.json`、`d11.exit` |
+| D-11 | `bash scripts/deploy.sh --inject-health-fail` | 部署失败但 `d11.exit=0`（回滚成功）；`d11-rollback.log` 必须存在且含 from/to tag+digest、时间、原因；回滚后 health 200；state 回到上一 tag；缺该日志即 UNVERIFIED | `d11-rollback.log`、`d11-deploy.txt`、`deploy-state.json`、`d11.exit` |
 | D-12 | `bash scripts/security-scan.sh; echo scan=$?; PDM_SCAN_NEGATIVE=1 bash scripts/security-scan.sh` | 两次 exit 0；首轮 `d12.exit=0`、`scanFailed=false`、`scanComplete=true`、`highFindings=0`，tools 含 govulncheck/npm/pip/image 各自 exit+summary；负向证明 `GOVULNCHECK_BIN=/bin/false` 非 0 | `d12-security-scan.json`、`d12-negative.txt`、`d12.exit` |
 | D-13 | 非实现者按 `docs/runbook.md` §8 执行后 `bash backend/scripts/p2_acceptance.sh d13` | exit 0；`d13-runbook-drill.md` 含 `executor:`（非 backend-implementer）、起止时间、每步 exit、digest=deploy-state、PASS | `d13-runbook-drill.md`、`d13.exit` |
-| D-14 | `bash scripts/test-report.sh` | exit 0；`test-report.md` 含 D-01～D-15 逐项矩阵（项号/命令/退出码/证据/结论），提交=HEAD、digest=deploy-state；无硬编码 D-14 PASS、无旧 FAIL 并存、`git status` 干净 | `test-report.md`、`d14-test-report.txt`、`d14.exit` |
+| D-14 | `bash scripts/test-report.sh` | exit 0；`test-report.md` 含 D-01～D-15 逐项矩阵（项号/命令/退出码/证据/结论），提交=HEAD、digest=deploy-state；D-14 结论=GATE（SOP rev 43），脚本不写 `d14.exit`；无旧 FAIL 并存、EVIDENCE-INDEX 已按当前 digest 重生成或删除、`git status` 干净 | `test-report.md`、`d14-test-report.txt`、`d14.exit`（仅门禁写） |
 | D-15 | `bash backend/scripts/p2_acceptance.sh d15` | exit 0；token 仅签发响应一次；DB 存 64hex sha256+≤12 前缀；明文等值 0 行、dump 0 命中 | `d15.json`、`d15.exit` |
 补充负向（同样阻断交付，不进 D-14 矩阵）：
 | ID | 命令 | 预期 | 证据 |
