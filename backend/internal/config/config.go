@@ -238,7 +238,14 @@ func Load() (*Config, error) {
 	if c.JWTTTL <= 0 || c.JWTTTL > 24*time.Hour {
 		return nil, fmt.Errorf("PDM_JWT_TTL must be between 1s and 24h")
 	}
-	if c.SeedEnabled {
+	// Production must always carry a real seed password, even when seeding is
+	// disabled: PDM_SEED_PASSWORD is a mandatory prod secret (requirement F6)
+	// and PDM_SEED_ENABLED=false must not be a way to bypass that check.
+	if c.Env == "prod" {
+		if err := checkSecret("PDM_SEED_PASSWORD", c.SeedPassword, 12); err != nil {
+			return nil, err
+		}
+	} else if c.SeedEnabled {
 		if err := checkSecret("PDM_SEED_PASSWORD", c.SeedPassword, 12); err != nil {
 			return nil, err
 		}

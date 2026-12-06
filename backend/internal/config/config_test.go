@@ -147,3 +147,23 @@ func TestLoadRejectsWeakOrPlaceholderDBPassword(t *testing.T) {
 		t.Fatalf("valid db password rejected: %v", err)
 	}
 }
+
+func TestLoadProdRequiresSeedPasswordEvenWhenSeedingDisabled(t *testing.T) {
+	baseEnv(t)
+	t.Setenv("PDM_ENV", "prod")
+	t.Setenv("PDM_DB_DRIVER", "mysql")
+	t.Setenv("PDM_DB_PASSWORD", "longpassword")
+	t.Setenv("PDM_DB_DSN", "pdm:longpassword@tcp(127.0.0.1:3306)/pdm?parseTime=true")
+	t.Setenv("PDM_REDIS_ADDR", "redis:6379")
+	t.Setenv("PDM_REDIS_PASSWORD", "long-redis-password")
+	setProdPlatformSecrets(t)
+	t.Setenv("PDM_SEED_ENABLED", "false")
+	t.Setenv("PDM_SEED_PASSWORD", "")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PDM_SEED_PASSWORD") {
+		t.Fatalf("prod with seeding disabled accepted an empty seed password: %v", err)
+	}
+	t.Setenv("PDM_SEED_PASSWORD", "seed-password-123")
+	if _, err := Load(); err != nil {
+		t.Fatalf("prod with a valid seed password rejected: %v", err)
+	}
+}

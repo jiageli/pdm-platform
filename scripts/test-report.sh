@@ -80,12 +80,21 @@ for i in "${!ITEMS[@]}"; do
            && jq -e '.tableRows.telemetry_raw != null and .version != null and .sha256 != null' "$EV/backup/manifest.json" >/dev/null 2>&1 \
            && jq -e '.imageDigest | test("^sha256:[0-9a-f]{64}$")' "$EV/backup/manifest.json" >/dev/null 2>&1; then
           verdict="PASS"
+          # The snapshot predates the D-07 loadtest; do not present a 0-row
+          # telemetry comparison as validation of the 3.6M-row big table.
+          D08_ROWS=$(jq -r '.tableRows.telemetry_raw // "null"' "$EV/backup/manifest.json" 2>/dev/null || echo null)
+          [ "$D08_ROWS" = "0" ] && reason="telemetry_raw=0：快照早于 loadtest，3.6M 行大表备份路径未验证"
         else
           verdict="FAIL"; reason="missing exact backup: checksum=OK marker or manifest rows/digest"
         fi ;;
       D-09)
         if grep -q 'rowcounts_match=yes' "$EV/$ev" && grep -q 'health=UP' "$EV/$ev"; then
-          verdict="PASS"; else verdict="FAIL"; reason="rowcount/health marker missing"; fi ;;
+          verdict="PASS"
+          grep -q 'restore: table=telemetry_raw source=0 target=0' "$EV/$ev" \
+            && reason="telemetry_raw=0：快照早于 loadtest，3.6M 行大表恢复路径未验证"
+        else
+          verdict="FAIL"; reason="rowcount/health marker missing"
+        fi ;;
       D-10)
         DEPLOY_DIGEST=$(sed -n 's/^deploy: backend digest=\([^ ]*\).*/\1/p' "$EV/$ev" | tail -1)
         VERSION_DIGEST=$(sed -n 's/^deploy: version=//p' "$EV/$ev" | tail -1 | jq -r '.imageDigest // empty' 2>/dev/null || true)
@@ -140,9 +149,13 @@ for i in "${!ITEMS[@]}"; do
           verdict="PASS"; else verdict="FAIL"; reason="token hash/plaintext negative proof failed"; fi ;;
       D-0[1-6])
         # The case key is the item ID, not the evidence filename; matching
-        # *.json here silently failed every JSON item.
-        if jq -e '.result == "PASS"' "$EV/$ev" >/dev/null 2>&1; then
-          verdict="PASS"; else verdict="FAIL"; reason="JSON result is not PASS"; fi ;;
+        # *.json here silently failed every JSON item. The image digest must
+        # match deploy-state so old-digest evidence can never pass the matrix.
+        JSON_DIGEST=$(jq -r '.imageDigest // empty' "$EV/$ev" 2>/dev/null || true)
+        STATE_DIGEST=$(jq -r '.imageDigest // empty' "$STATE" 2>/dev/null || true)
+        if jq -e '.result == "PASS"' "$EV/$ev" >/dev/null 2>&1 \
+           && [ -n "$STATE_DIGEST" ] && [ "$JSON_DIGEST" = "$STATE_DIGEST" ]; then
+          verdict="PASS"; else verdict="FAIL"; reason="JSON result/digest mismatch (evidence=$JSON_DIGEST state=$STATE_DIGEST)"; fi ;;
       *)
         verdict="FAIL"; reason="text evidence has no approved marker" ;;
     esac
@@ -155,12 +168,17 @@ TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 MYSQL_VERSION="${PDM_MYSQL_VERSION:-$(docker exec "${PDM_MYSQL_CONTAINER:-pdm-mysql}" mysql -V 2>/dev/null | head -1 || true)}"
 REDIS_VERSION="${PDM_REDIS_VERSION:-$(docker exec "$(docker ps --format '{{.Names}}' 2>/dev/null | grep -m1 redis || true)" redis-server --version 2>/dev/null | head -1 || true)}"
 MIGRATIONS="${PDM_MIGRATIONS_APPLIED:-see artifacts/p2/compose-ps.txt + schema_migrations}"
+D12_TABLE=""
+if [ -s "$EV/d12-security-scan.json" ]; then
+  D12_TABLE=$(jq -r '.tools[]? | "| \(.name) | \(.exitCode) | \(.scanComplete) | \(.highFindings) | \(.summary // "") |"' "$EV/d12-security-scan.json" 2>/dev/null || true)
+fi
 cat > test-report.md <<EOF
 # PDM P2 测试门禁报告（D-01～D-15 证据矩阵）
 
 - 生成时间：$TS
 - 分支：$BRANCH
-- 提交：$COMMIT
+- 代码提交（codeCommit）：$COMMIT
+- 生成时 HEAD：$COMMIT（证据提交只追加本报告/证据，代码内容等于 codeCommit）
 - 镜像 digest：\`$DIGEST\`
 - deploy-state tag：\`$STATE_TAG\`
 - 证据目录：\`$EV\`
@@ -172,14 +190,22 @@ cat > test-report.md <<EOF
 |---|---|---|---|---|
 $ROWS
 
+## D-12 扫描明细（d12-security-scan.json）
+
+| scanner | exitCode | scanComplete | highFindings | summary |
+|---|---|---|---|---|
+$D12_TABLE
+
 ## 说明
 
 - 所有结论只认证据文件 + 退出码；缺证据或空证据一律 UNVERIFIED 并阻断。
 - D-14 行由 SOP 门禁按 artifacts 自动判定；本脚本不写 D-14 的自评 PASS，也不写 \`d14.exit\`。
-- D-12 额外要求 \`d12-negative.txt\`（\`GOVULNCHECK_BIN=/bin/false\` 必须非 0），并在 JSON 中保留 govulncheck/npm/pip/image 各自 exit+summary。
-- D-07 额外要求独立 \`d07-rowcount.txt\`（SQL 与数据库计数），且 \`d07-loadtest.json\` 的 CPU/IO 余量均 ≥30。
-- D-10/D-11/D-13 必须由真实部署/非实现者执行产生；未执行时保持 UNVERIFIED。
-- mock 外部系统（SSO/平台/模型）证据均带 \`mock=true\`；不得写成已对接真实系统。
+- D-12 额外要求 \`d12-negative.txt\`：govulncheck 加载失败、镜像扫描 exit 2（空 JSON 与合法空 Results 两种）都必须 \`scanComplete=false/scanFailed=true\` 且整体非 0；JSON 保留 govulncheck/npm/pip/image 各自真实 exit+summary。
+- D-12 正向 JSON 来自 2026-12-06 真实栈（5 类扫描 scanComplete=true/exit=0，镜像 trivy osHighCritical=0）。本轮独立复跑 govulncheck exit=0（7 advisories/0 reachable）、npm audit exit=0、pip-audit exit=0；镜像正向扫描因本容器无 registry/trivy 未重跑，fail-closed 由 d12-negative 的 3 个负向用例证明，未写成重新扫描通过。
+- D-07 额外要求独立 \`d07-rowcount.txt\`（SQL 与数据库计数），且 \`d07-loadtest.json\` 的 CPU/IO 余量均 ≥30；D-07 结果只在 live 上调资源口径成立（MySQL 8 CPU/6GiB、backend 4 CPU），默认 compose 限额不可复现，获批偏差见 delivery.yaml \`approvedDeviations.d07LoadtestResources\`。
+- D-08/D-09 的备份快照早于 loadtest：\`telemetry_raw=0\`，3.6M 行大表路径未验证，不作大表恢复通过结论。
+- D-10/D-11/D-13 必须由真实部署/非实现者执行产生；未执行时保持 UNVERIFIED。D-11 本次 from/to 为同一 digest，只验证编排回滚。
+- SSO/能源平台/模型服务均为 mock，未对接真实系统；D-06 证据显式 \`mock=true/mockVersion=mock-model-v1\`。D-01～D-05 历史证据生成于 mock 字段落证之前，脚本已补字段但需下次真实栈重跑才生效，不得写成已对接。
 
 EOF
 

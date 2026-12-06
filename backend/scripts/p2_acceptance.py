@@ -145,7 +145,7 @@ def sso_flow(uid="platform-uid-0001"):
     check(ticket, "callback produced no ticket")
     code, _, raw = http("POST", "/api/v1/auth/sso/exchange", {"ticket": ticket})
     session = json_body(raw)
-    return state, nonce, ticket, code, session
+    return state, nonce, ticket, code, session, body
 
 
 def write(item, result, checks, extra=None):
@@ -162,7 +162,7 @@ def write(item, result, checks, extra=None):
 
 
 def d01():
-    state, nonce, ticket, code, session = sso_flow()
+    state, nonce, ticket, code, session, auth = sso_flow()
     checks = {
         "authorizeMock": True, "stateLen": len(state), "nonceLen": len(nonce),
         "exchangeStatus": code, "user": session.get("user", {}).get("username"),
@@ -174,7 +174,9 @@ def d01():
     check(session.get("user", {}).get("orgId") == "1", "org mapping is not HQ (1)")
     check(session.get("user", {}).get("roles") == ["ADMIN"], "role mapping is not ADMIN")
     check(checks["menusRoot"] == "pdm", "session menus are not mounted under pdm")
-    write("d01", "PASS", checks)
+    check(auth.get("mock") is True, "SSO authorize is not explicitly mock")
+    write("d01", "PASS", checks, {"mock": auth.get("mock"), "mockVersion": auth.get("mockVersion"),
+                                  "source": "mock" if auth.get("mock") else "real"})
 
 
 def d02():
@@ -196,7 +198,9 @@ def d02():
     after = success_count()
     check(before == after, "LOGIN_SUCCESS counter changed on failure: %s -> %s" % (before, after))
     write("d02", "PASS", {"badState": code, "badNonce": code3, "forgedCode": code4,
-                           "setCookie": False, "loginSuccessBefore": before, "loginSuccessAfter": after})
+                           "setCookie": False, "loginSuccessBefore": before, "loginSuccessAfter": after},
+          {"mock": b2.get("mock"), "mockVersion": b2.get("mockVersion"),
+           "source": "mock" if b2.get("mock") else "real"})
 
 
 def d03():
@@ -229,7 +233,9 @@ def d03():
     check(code6 == 422 and body6.get("code") == "UNKNOWN_ROLE", "unknown role: %s %s" % (code6, body6))
     check(sql_int("SELECT COUNT(*) FROM org_nodes WHERE external_id='acc-bad-org'") == 0, "rejected batch wrote org")
     write("d03", "PASS", {"orgs": orgs, "users": users, "closureRows": closure,
-                           "duplicate": True, "disabledUserStatus": code5, "unknownRoleStatus": code6})
+                           "duplicate": True, "disabledUserStatus": code5, "unknownRoleStatus": code6},
+          {"mock": body.get("mock"), "mockVersion": body.get("mockVersion"),
+           "source": "mock" if body.get("mock") else "real"})
 
 
 def d04():
@@ -269,7 +275,9 @@ def d04():
         check(forbidden not in raw_text, "viewer menu leaked %s" % forbidden)
     write("d04", "PASS", {"synced": first.get("synced"), "createdFirst": first.get("created"),
                            "createdSecond": second.get("created"), "nodes": len(seen),
-                           "root": "pdm", "viewerFiltered": True})
+                           "root": "pdm", "viewerFiltered": True},
+          {"mock": first.get("mock"), "mockVersion": first.get("mockVersion"),
+           "source": first.get("source")})
 
 
 def insert_alarm(level="CRITICAL", tag="d05"):
@@ -317,7 +325,9 @@ def d05():
     check(sql_int("SELECT COUNT(*) FROM alarm_outbox WHERE batch_key='%s'" % batch) == 1, "outbox rows != 1")
     write("d05", "PASS", {"batchKey": batch, "accepted": first.get("accepted"), "duplicate": True,
                            "outboxStatus": status.get("items", [{}])[0].get("status"),
-                           "sinkTotal": inbox.get("total"), "eventIdsUnique": True})
+                           "sinkTotal": inbox.get("total"), "eventIdsUnique": True},
+          {"mock": first.get("mock"), "mockVersion": first.get("mockVersion"),
+           "source": "mock" if first.get("mock") else "real"})
 
 
 def d06():

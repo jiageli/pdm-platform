@@ -11,7 +11,9 @@ EV="artifacts/p2"
 BASE="${PDM_BASE_URL:-http://127.0.0.1:30030}"
 DIGEST=$(jq -r '.imageDigest // empty' "$EV/deploy-state.json" 2>/dev/null || true)
 [ -n "$DIGEST" ] || DIGEST=$(cat "$EV/image-digest.txt" 2>/dev/null || echo "UNVERIFIED")
-EXECUTOR="${PDM_EVIDENCE_EXECUTOR:-backend-implementer}"
+# Never default the executor to the implementer: D-13 requires a
+# non-implementer record and a stale default would silently mislabel it.
+EXECUTOR="${PDM_EVIDENCE_EXECUTOR:-unassigned}"
 TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 mkdir -p "$EV/superseded"
 # Never leave a stale index if generation fails halfway.
@@ -85,7 +87,8 @@ verdict_for() {
   echo "- 镜像 digest：\`$DIGEST\`"
   echo "- 执行人：$EXECUTOR（D-13 必须由非实现者另填）"
   echo "- 分支：$(env -u GIT_CONFIG_COUNT -u GIT_CONFIG_KEY_0 -u GIT_CONFIG_VALUE_0 -u GIT_CONFIG_KEY_1 -u GIT_CONFIG_VALUE_1 git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
-  echo "- 提交：$(env -u GIT_CONFIG_COUNT -u GIT_CONFIG_KEY_0 -u GIT_CONFIG_VALUE_0 -u GIT_CONFIG_KEY_1 -u GIT_CONFIG_VALUE_1 git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+  echo "- codeCommit（test-evidence.json）：$(jq -r '.codeCommit // "unknown"' test-evidence.json 2>/dev/null || echo unknown)"
+  echo "- 生成时 HEAD：$(env -u GIT_CONFIG_COUNT -u GIT_CONFIG_KEY_0 -u GIT_CONFIG_VALUE_0 -u GIT_CONFIG_KEY_1 -u GIT_CONFIG_VALUE_1 git rev-parse HEAD 2>/dev/null || echo unknown)"
   echo
   echo "## 当前有效证据"
   echo
