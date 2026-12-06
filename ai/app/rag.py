@@ -21,6 +21,13 @@ DEFAULT_CHUNK_SIZE = 320
 DEFAULT_OVERLAP = 64
 MAX_TOP_K = 5
 MIN_QUERY_COVERAGE = 0.20
+# Seeded knowledge is deliberately small, but the loader is bounded so a
+# misconfigured directory (or an operator dropping a huge corpus into the
+# 256 MB AI container) cannot be read into memory without limit.  Documents
+# are still processed one file at a time; the limits cap the aggregate.
+MAX_KNOWLEDGE_DOCUMENTS = 2_000
+MAX_KNOWLEDGE_TOTAL_BYTES = 16_000_000
+MAX_KNOWLEDGE_DOCUMENT_BYTES = 2_000_000
 
 _ASCII_WORD = re.compile(r"[a-z0-9_]+")
 _CJK_RUN = re.compile(r"[\u4e00-\u9fff]+")
@@ -188,19 +195,53 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
     return metadata, "\n".join(lines[end + 1 :]).strip()
 
 
-def load_directory(path: str | Path) -> list[dict[str, Any]]:
-    """Load ``.md`` / ``.txt`` documents with optional frontmatter."""
+def load_directory(
+    path: str | Path,
+    *,
+    max_documents: int = MAX_KNOWLEDGE_DOCUMENTS,
+    max_total_bytes: int = MAX_KNOWLEDGE_TOTAL_BYTES,
+    max_document_bytes: int = MAX_KNOWLEDGE_DOCUMENT_BYTES,
+) -> list[dict[str, Any]]:
+    """Load ``.md`` / ``.txt`` documents with optional frontmatter.
+
+    Files are read one at a time and the aggregate is bounded by
+    ``max_documents`` / ``max_total_bytes``; a single oversized document is
+    skipped by ``max_document_bytes``.  This keeps the in-memory BM25 index
+    compatible with the P2 AI container limit while preserving the seeded
+    knowledge corpus.
+    """
     root = Path(path)
     if not root.exists() or not root.is_dir():
         return []
     documents: list[dict[str, Any]] = []
+    total_bytes = 0
+    document_limit = max(0, int(max_documents))
+    total_limit = max(0, int(max_total_bytes))
+    single_limit = max(0, int(max_document_bytes))
     for file_path in sorted(root.rglob("*")):
+        if len(documents) >= document_limit:
+            break
         if not file_path.is_file() or file_path.suffix.lower() not in {".md", ".txt"}:
             continue
+        try:
+            size = file_path.stat().st_size
+        except OSError:
+            continue
+        if size > single_limit:
+            continue
+        if total_bytes + size > total_limit:
+            break
         try:
             raw = file_path.read_text(encoding="utf-8")
         except (OSError, UnicodeError):
             continue
+        # Re-check after reading: a file may have grown between stat/read.
+        encoded_size = len(raw.encode("utf-8"))
+        if encoded_size > single_limit:
+            continue
+        if total_bytes + encoded_size > total_limit:
+            break
+        total_bytes += encoded_size
         metadata, body = parse_frontmatter(raw)
         if not body.strip():
             continue
@@ -550,9 +591,20 @@ class KnowledgeBase:
 def default_knowledge_base(
     knowledge_dir: str | Path | None = None,
     embedding_client: OpenAIEmbeddingClient | None = None,
+    *,
+    max_documents: int = MAX_KNOWLEDGE_DOCUMENTS,
+    max_total_bytes: int = MAX_KNOWLEDGE_TOTAL_BYTES,
+    max_document_bytes: int = MAX_KNOWLEDGE_DOCUMENT_BYTES,
 ) -> KnowledgeBase:
     """Load the seeded knowledge directory (empty base when absent)."""
     base = KnowledgeBase(embedding_client)
     root = Path(knowledge_dir) if knowledge_dir else DEFAULT_KNOWLEDGE_DIR
-    base.add_documents(load_directory(root))
+    base.add_documents(
+        load_directory(
+            root,
+            max_documents=max_documents,
+            max_total_bytes=max_total_bytes,
+            max_document_bytes=max_document_bytes,
+        )
+    )
     return base

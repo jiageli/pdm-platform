@@ -434,7 +434,13 @@ class AIService:
             self.kb = knowledge_base
         else:
             directory = self.settings.knowledge_dir or str(DEFAULT_KNOWLEDGE_DIR)
-            self.kb = default_knowledge_base(directory, embedding)
+            self.kb = default_knowledge_base(
+                directory,
+                embedding,
+                max_documents=self.settings.knowledge_max_documents,
+                max_total_bytes=self.settings.knowledge_max_total_bytes,
+                max_document_bytes=self.settings.knowledge_max_document_bytes,
+            )
         self.mechanism = mechanism_adapter or MechanismAdapter(
             self.settings.mechanism_service_url,
             self.settings.mechanism_timeout_seconds,
