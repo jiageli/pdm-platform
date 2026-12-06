@@ -16,13 +16,14 @@ type seedUser struct {
 	DisplayName string
 	OrgID       model.ID
 	Role        string
+	ExternalID  string
 }
 
 var seedOrgs = []model.OrgNode{
-	{ID: 1, Name: "集团总部", Code: "HQ", Path: "/1", Level: 1, Sort: 1},
-	{ID: 2, ParentID: idPtr(1), Name: "华东工厂", Code: "EAST", Path: "/1/2", Level: 2, Sort: 1},
-	{ID: 3, ParentID: idPtr(1), Name: "华南工厂", Code: "SOUTH", Path: "/1/3", Level: 2, Sort: 2},
-	{ID: 4, ParentID: idPtr(2), Name: "华东一号车间", Code: "EAST-WS1", Path: "/1/2/4", Level: 3, Sort: 1},
+	{ID: 1, Name: "集团总部", Code: "HQ", ExternalID: idStrPtr("platform-org-0001"), Path: "/1", Level: 1, Sort: 1},
+	{ID: 2, ParentID: idPtr(1), Name: "华东工厂", Code: "EAST", ExternalID: idStrPtr("platform-org-0002"), Path: "/1/2", Level: 2, Sort: 1},
+	{ID: 3, ParentID: idPtr(1), Name: "华南工厂", Code: "SOUTH", ExternalID: idStrPtr("platform-org-0003"), Path: "/1/3", Level: 2, Sort: 2},
+	{ID: 4, ParentID: idPtr(2), Name: "华东一号车间", Code: "EAST-WS1", ExternalID: idStrPtr("platform-org-0004"), Path: "/1/2/4", Level: 3, Sort: 1},
 }
 
 var seedRoles = []model.Role{
@@ -34,12 +35,12 @@ var seedRoles = []model.Role{
 }
 
 var seedUsers = []seedUser{
-	{Username: "admin", DisplayName: "系统管理员", OrgID: 1, Role: model.RoleAdmin},
-	{Username: "mgr-a", DisplayName: "华东设备管理员", OrgID: 2, Role: model.RoleDeviceManager},
-	{Username: "mgr-b", DisplayName: "华南设备管理员", OrgID: 3, Role: model.RoleDeviceManager},
-	{Username: "operator", DisplayName: "运行人员", OrgID: 2, Role: model.RoleOperator},
-	{Username: "maint", DisplayName: "检修人员", OrgID: 2, Role: model.RoleMaintainer},
-	{Username: "viewer", DisplayName: "访客", OrgID: 2, Role: model.RoleViewer},
+	{Username: "admin", DisplayName: "系统管理员", OrgID: 1, Role: model.RoleAdmin, ExternalID: "platform-uid-0001"},
+	{Username: "mgr-a", DisplayName: "华东设备管理员", OrgID: 2, Role: model.RoleDeviceManager, ExternalID: "platform-uid-0002"},
+	{Username: "mgr-b", DisplayName: "华南设备管理员", OrgID: 3, Role: model.RoleDeviceManager, ExternalID: "platform-uid-0003"},
+	{Username: "operator", DisplayName: "运行人员", OrgID: 2, Role: model.RoleOperator, ExternalID: "platform-uid-0004"},
+	{Username: "maint", DisplayName: "检修人员", OrgID: 2, Role: model.RoleMaintainer, ExternalID: "platform-uid-0005"},
+	{Username: "viewer", DisplayName: "访客", OrgID: 2, Role: model.RoleViewer, ExternalID: "platform-uid-0006"},
 }
 
 // Seed is idempotent. It creates the mock organization closure, the five
@@ -53,6 +54,17 @@ func (s *Store) Seed(ctx context.Context, password string) error {
 	if orgCount == 0 {
 		if err := db.Create(&seedOrgs).Error; err != nil {
 			return fmt.Errorf("seed orgs: %w", err)
+		}
+	}
+	// Backfill platform external ids on an existing dev database (MySQL does
+	// this in 000022; SQLite is AutoMigrate-only).
+	for _, o := range seedOrgs {
+		if o.ExternalID == nil {
+			continue
+		}
+		if err := db.Model(&model.OrgNode{}).Where("code = ? AND external_id IS NULL", o.Code).
+			Update("external_id", *o.ExternalID).Error; err != nil {
+			return fmt.Errorf("backfill org external id %s: %w", o.Code, err)
 		}
 	}
 	if err := s.rebuildClosure(ctx); err != nil {
@@ -79,12 +91,18 @@ func (s *Store) Seed(ctx context.Context, password string) error {
 		var user model.User
 		err := db.Where("username = ?", su.Username).First(&user).Error
 		if err != nil {
+			ext := su.ExternalID
 			user = model.User{
 				Username: su.Username, DisplayName: su.DisplayName,
-				PasswordHash: hash, Status: "ACTIVE", OrgID: su.OrgID, Version: 1,
+				PasswordHash: hash, Status: "ACTIVE", OrgID: su.OrgID, Version: 1, ExternalID: &ext,
 			}
 			if err := db.Create(&user).Error; err != nil {
 				return fmt.Errorf("seed user %s: %w", su.Username, err)
+			}
+		} else if user.ExternalID == nil && su.ExternalID != "" {
+			ext := su.ExternalID
+			if err := db.Model(&model.User{}).Where("id = ?", user.ID).Update("external_id", ext).Error; err != nil {
+				return fmt.Errorf("backfill user external id %s: %w", su.Username, err)
 			}
 		}
 		var role model.Role
@@ -138,3 +156,5 @@ func (s *Store) rebuildClosure(ctx context.Context) error {
 }
 
 func idPtr(v model.ID) *model.ID { return &v }
+
+func idStrPtr(v string) *string { return &v }

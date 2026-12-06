@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/jiageli/pdm-platform/backend/internal/ai"
 	"github.com/jiageli/pdm-platform/backend/internal/auth"
 	"github.com/jiageli/pdm-platform/backend/internal/config"
+	"github.com/jiageli/pdm-platform/backend/internal/integration"
 	"github.com/jiageli/pdm-platform/backend/internal/model"
 	"github.com/jiageli/pdm-platform/backend/internal/observability"
 	"github.com/jiageli/pdm-platform/backend/internal/store"
@@ -34,6 +37,17 @@ type Service struct {
 	Metrics   *observability.Metrics
 	AI        *ai.Client
 	Mechanism ai.MechanismAdapter
+
+	// P2 adapters. Every one exposes Mode/Mock so responses can label a mock
+	// integration instead of presenting it as a real system.
+	SSO      integration.SSOProvider
+	Platform integration.PlatformClient
+	Model    integration.ModelClient
+
+	modelMu    sync.Mutex
+	modelState modelState
+	streamN    atomic.Int64
+	auditFails atomic.Int64
 }
 
 func New(st *store.Store, cfg *config.Config, am *auth.Manager, log *slog.Logger) *Service {
@@ -46,6 +60,9 @@ func New(st *store.Store, cfg *config.Config, am *auth.Manager, log *slog.Logger
 			Mode: cfg.MechanismMode, RemoteURL: cfg.ModelServiceURL,
 			Timeout: cfg.MechanismTimeout,
 		},
+		SSO:      integration.NewSSOProvider(cfg),
+		Platform: integration.NewPlatformClient(cfg),
+		Model:    integration.NewModelClient(cfg),
 	}
 }
 

@@ -2,6 +2,7 @@
   import type { Snippet } from 'svelte'
   import { auth, hasPermissionFrom, roleLabel } from '../stores/auth'
   import { navigate } from '../router'
+  import { mountMenuGroups } from '../utils/menus'
 
   let {
     activePath,
@@ -22,6 +23,7 @@
     label: string
     icon: string
     permission: string
+    platformCode?: string
   }
 
   interface NavGroup {
@@ -29,7 +31,7 @@
     items: NavItem[]
   }
 
-  const groups: NavGroup[] = [
+  const staticGroups: NavGroup[] = [
     {
       label: '概览',
       items: [
@@ -69,13 +71,16 @@
       label: '治理',
       items: [
         { path: '/equipments/import', label: '批量导入', icon: '⇪', permission: 'equipment:import' },
-        { path: '/audits', label: '审计日志', icon: '☰', permission: 'audit:read' }
+        { path: '/audits', label: '审计日志', icon: '☰', permission: 'audit:read' },
+        { path: '/integration', label: '集成状态', icon: '⇄', permission: 'integration:read' }
       ]
     }
   ]
 
-  const visibleGroups = $derived(
-    groups
+  // P2 菜单挂载：服务端 /api/v1/menus（含 platformCode/sort）优先；
+  // 菜单为空时回退到本地静态导航，二者都走同一份权限过滤。
+  const visibleGroups = $derived.by(() =>
+    mountMenuGroups($auth.menus, staticGroups)
       .map((group) => ({
         ...group,
         items: group.items.filter((item) => hasPermissionFrom($auth, item.permission))
@@ -91,6 +96,7 @@
     if (path === '/hazards') return activePath === '/hazards' || activePath.startsWith('/hazards/')
     if (path === '/workorders') return activePath === '/workorders' || activePath.startsWith('/workorders/')
     if (path === '/ai/qa') return activePath === '/ai/qa'
+    if (path === '/integration') return activePath === '/integration' || activePath === '/platform/integration'
     return activePath === path
   }
 
@@ -107,7 +113,7 @@
       <div class="brand-mark">P</div>
       <div>
         <div class="brand-title">PDM 预测性维护</div>
-        <div class="brand-sub">P1 · Closed Loop &amp; AI</div>
+        <div class="brand-sub">P2 · Integration &amp; Release</div>
       </div>
     </div>
 
@@ -121,6 +127,8 @@
               class="nav-link"
               class:active={isActive(item.path)}
               aria-current={isActive(item.path) ? 'page' : undefined}
+              title={item.platformCode ? `平台菜单：${item.platformCode}` : undefined}
+              data-platform-code={item.platformCode || undefined}
               onclick={(event) => {
                 event.preventDefault()
                 go(item.path)
@@ -135,8 +143,8 @@
     {/each}
 
     <div class="sidebar-foot">
-      <div><strong>阶段</strong> P1 业务闭环与 AI</div>
-      <div>故障/隐患/工单 · AI 建议可降级 · 问答引用白名单 · 组织闭包由服务端过滤</div>
+      <div><strong>阶段</strong> P2 平台集成与上线</div>
+      <div>SSO · 组织/用户同步 · 菜单挂载 · 告警出站 · 模型熔断 · 构建证据对齐</div>
     </div>
   </aside>
 

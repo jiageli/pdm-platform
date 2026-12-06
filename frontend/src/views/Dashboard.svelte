@@ -76,7 +76,8 @@
       { path: '/equipments', icon: '⚙', title: '设备台账', desc: '按组织范围查看与维护设备', permission: 'equipment:read' },
       { path: '/parameters', icon: '≡', title: '参数库', desc: '参数、单位与关联型号', permission: 'parameter:read' },
       { path: '/sensors', icon: '◎', title: '传感器', desc: '唯一绑定测点与参数多选', permission: 'sensor:read' },
-      { path: '/audits', icon: '☰', title: '审计日志', desc: '写操作前后值与 requestId', permission: 'audit:read' }
+      { path: '/audits', icon: '☰', title: '审计日志', desc: '写操作前后值与 requestId', permission: 'audit:read' },
+      { path: '/integration', icon: '⇄', title: '集成状态', desc: 'SSO/同步/出站/模型熔断与 imageDigest', permission: 'integration:read' }
     ].filter((item) => can(item.permission))
   )
 
@@ -270,14 +271,13 @@
           <div class="timeline-note">
             <span aria-hidden="true">ⓘ</span>
             <span>
-              P0-B 交付 1 Hz 接入、趋势、在线监测与四级告警；OFFLINE/FLAT_VALUES 只记质量事件，不扣健康分。
-              故障/隐患完整闭环、健康快照与 AI 问答在 P1 实现，本页面不伪造结论。
+              P0-B 交付 1 Hz 接入、趋势、在线监测与四级告警；P1 交付故障/隐患/工单闭环与 AI；P2 增加 SSO、同步、菜单挂载、告警出站与模型熔断状态。mock 模式在本页与集成状态页显式标注。
             </span>
           </div>
           <div style="margin-top:12px">
             <div class="health-row"><span class="health-label">P0-A 基座</span><span class="badge badge-green">已交付</span></div>
             <div class="health-row"><span class="health-label">P0-B 时序/告警</span><span class="badge badge-green">已接入</span></div>
-            <div class="health-row"><span class="health-label">P1 健康度/AI</span><span class="badge badge-gray">待接入</span></div>
+            <div class="health-row"><span class="health-label">P1 健康度/AI</span><span class="badge badge-green">已交付</span></div>
           </div>
         </div>
       </section>

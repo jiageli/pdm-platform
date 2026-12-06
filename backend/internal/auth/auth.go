@@ -53,6 +53,11 @@ const (
 	PermKnowledgeRead   = "knowledge:read"
 	PermKnowledgeWrite  = "knowledge:write"
 
+	// P2 integration permissions are ADMIN-only. A platform service token
+	// can never satisfy a human permission check.
+	PermIntegrationRead  = "integration:read"
+	PermIntegrationWrite = "integration:write"
+
 	KindDevice = "DEVICE"
 )
 
@@ -107,8 +112,13 @@ var managerPermissions = func() []string {
 	return out
 }()
 
+var adminPermissions = func() []string {
+	out := append([]string{}, allPermissions...)
+	return append(out, PermIntegrationRead, PermIntegrationWrite)
+}()
+
 var rolePermissions = map[string][]string{
-	model.RoleAdmin:         allPermissions,
+	model.RoleAdmin:         adminPermissions,
 	model.RoleDeviceManager: managerPermissions,
 	model.RoleOperator:      operatorPermissions,
 	model.RoleMaintainer:    maintainerPermissions,
@@ -325,10 +335,56 @@ func FromContext(ctx context.Context) (*Principal, bool) {
 	return p, ok
 }
 
-// MenuFor returns the static P0-A menu filtered by permission codes. The
-// frontend uses permission to hide unavailable actions.
-func MenuFor(perms []string) []model.MenuItem {
+// MenuDef is the backend-owned menu catalog. P2 platform menus are mapped
+// onto these stable codes; unknown platform codes are stored but never
+// rendered, so an external system cannot invent an authorization surface.
+type MenuDef struct {
+	Code         string
+	ParentCode   string
+	Title        string
+	Path         string
+	Icon         string
+	Sort         int
+	Permission   string
+	PlatformCode string
+	Visible      bool
+}
+
+// MenuCatalog is ordered by (sort, code) and includes the platform root and
+// the four functional groups required by the P2 menu contract.
+func MenuCatalog() []MenuDef {
+	return []MenuDef{
+		{Code: "pdm", Title: "预测性维护", Icon: "pdm", Sort: 0, Permission: "", PlatformCode: "pdm", Visible: true},
+		{Code: "group-monitor", ParentCode: "pdm", Title: "运行监控", Icon: "monitor", Sort: 10, Permission: "", PlatformCode: "pdm.monitor-group", Visible: true},
+		{Code: "dashboard", ParentCode: "group-monitor", Title: "总览", Path: "/dashboard", Icon: "dashboard", Sort: 11, Permission: PermStatsRead, PlatformCode: "pdm.dashboard", Visible: true},
+		{Code: "monitor", ParentCode: "group-monitor", Title: "在线监测", Path: "/monitor", Icon: "monitor", Sort: 12, Permission: PermMonitorRead, PlatformCode: "pdm.monitor", Visible: true},
+		{Code: "alarms", ParentCode: "group-monitor", Title: "告警中心", Path: "/alarms", Icon: "alarm", Sort: 13, Permission: PermAlarmRead, PlatformCode: "pdm.alarms", Visible: true},
+		{Code: "group-master", ParentCode: "pdm", Title: "主数据", Icon: "equipment", Sort: 20, Permission: "", PlatformCode: "pdm.master-group", Visible: true},
+		{Code: "equipments", ParentCode: "group-master", Title: "设备管理", Path: "/equipments", Icon: "equipment", Sort: 21, Permission: PermEquipmentRead, PlatformCode: "pdm.equipments", Visible: true},
+		{Code: "parameters", ParentCode: "group-master", Title: "参数库", Path: "/parameters", Icon: "parameter", Sort: 22, Permission: PermParameterRead, PlatformCode: "pdm.parameters", Visible: true},
+		{Code: "sensors", ParentCode: "group-master", Title: "传感器", Path: "/sensors", Icon: "sensor", Sort: 23, Permission: PermSensorRead, PlatformCode: "pdm.sensors", Visible: true},
+		{Code: "points", ParentCode: "group-master", Title: "测点", Path: "/points", Icon: "point", Sort: 24, Permission: PermPointRead, PlatformCode: "pdm.points", Visible: true},
+		{Code: "import", ParentCode: "group-master", Title: "导入导出", Path: "/import", Icon: "import", Sort: 25, Permission: PermEquipmentImport, PlatformCode: "pdm.import", Visible: true},
+		{Code: "group-maintenance", ParentCode: "pdm", Title: "运维闭环", Icon: "workorder", Sort: 30, Permission: "", PlatformCode: "pdm.maintenance-group", Visible: true},
+		{Code: "faults", ParentCode: "group-maintenance", Title: "故障清单", Path: "/faults", Icon: "fault", Sort: 31, Permission: PermFaultRead, PlatformCode: "pdm.faults", Visible: true},
+		{Code: "hazards", ParentCode: "group-maintenance", Title: "隐患清单", Path: "/hazards", Icon: "hazard", Sort: 32, Permission: PermHazardRead, PlatformCode: "pdm.hazards", Visible: true},
+		{Code: "workorders", ParentCode: "group-maintenance", Title: "工单", Path: "/workorders", Icon: "workorder", Sort: 33, Permission: PermWorkOrderRead, PlatformCode: "pdm.workorders", Visible: true},
+		{Code: "group-ai", ParentCode: "pdm", Title: "智能诊断", Icon: "ai", Sort: 40, Permission: "", PlatformCode: "pdm.ai-group", Visible: true},
+		{Code: "qa", ParentCode: "group-ai", Title: "智能问答", Path: "/ai/qa", Icon: "ai", Sort: 41, Permission: PermAiAsk, PlatformCode: "pdm.qa", Visible: true},
+		{Code: "knowledge", ParentCode: "group-ai", Title: "知识库", Path: "/knowledge", Icon: "knowledge", Sort: 42, Permission: PermKnowledgeRead, PlatformCode: "pdm.knowledge", Visible: true},
+		{Code: "group-governance", ParentCode: "pdm", Title: "系统治理", Icon: "audit", Sort: 50, Permission: "", PlatformCode: "pdm.governance-group", Visible: true},
+		{Code: "audits", ParentCode: "group-governance", Title: "审计日志", Path: "/audits", Icon: "audit", Sort: 51, Permission: PermAuditRead, PlatformCode: "pdm.audits", Visible: true},
+	}
+}
+
+// BuildMenuTree applies permission and visibility filtering after mapping,
+// then returns only roots. Children are sorted by (sort, code); the output
+// never contains duplicate codes.
+func BuildMenuTree(defs []MenuDef, mappings map[string]model.IntegrationMenuMapping, perms []string) []model.MenuItem {
 	has := func(p string) bool {
+		if p == "" {
+			return true
+		}
 		for _, x := range perms {
 			if x == p {
 				return true
@@ -336,27 +392,82 @@ func MenuFor(perms []string) []model.MenuItem {
 		}
 		return false
 	}
-	all := []model.MenuItem{
-		{ID: "dashboard", Title: "总览", Path: "/dashboard", Icon: "dashboard", Permission: PermStatsRead},
-		{ID: "equipments", Title: "设备管理", Path: "/equipments", Icon: "equipment", Permission: PermEquipmentRead},
-		{ID: "parameters", Title: "参数库", Path: "/parameters", Icon: "parameter", Permission: PermParameterRead},
-		{ID: "sensors", Title: "传感器", Path: "/sensors", Icon: "sensor", Permission: PermSensorRead},
-		{ID: "points", Title: "测点", Path: "/points", Icon: "point", Permission: PermPointRead},
-		{ID: "import", Title: "导入导出", Path: "/import", Icon: "import", Permission: PermEquipmentImport},
-		{ID: "audits", Title: "审计日志", Path: "/audits", Icon: "audit", Permission: PermAuditRead},
-		{ID: "monitor", Title: "在线监测", Path: "/monitor", Icon: "monitor", Permission: PermMonitorRead},
-		{ID: "alarms", Title: "告警中心", Path: "/alarms", Icon: "alarm", Permission: PermAlarmRead},
-		{ID: "faults", Title: "故障清单", Path: "/faults", Icon: "fault", Permission: PermFaultRead},
-		{ID: "hazards", Title: "隐患清单", Path: "/hazards", Icon: "hazard", Permission: PermHazardRead},
-		{ID: "workorders", Title: "工单", Path: "/workorders", Icon: "workorder", Permission: PermWorkOrderRead},
-		{ID: "qa", Title: "智能问答", Path: "/ai/qa", Icon: "ai", Permission: PermAiAsk},
-		{ID: "knowledge", Title: "知识库", Path: "/knowledge", Icon: "knowledge", Permission: PermKnowledgeRead},
+	type node struct {
+		def      MenuDef
+		children []string
 	}
-	out := make([]model.MenuItem, 0, len(all))
-	for _, m := range all {
-		if has(m.Permission) {
-			out = append(out, m)
+	nodes := map[string]*node{}
+	order := make([]string, 0, len(defs))
+	for _, d := range defs {
+		d.Visible = true
+		if m, ok := mappings[d.Code]; ok {
+			d.PlatformCode = m.PlatformCode
+			d.Sort = m.Sort
+			d.Visible = m.Visible
+			if m.Permission != "" {
+				d.Permission = m.Permission
+			}
+			if m.ParentCode != "" {
+				d.ParentCode = m.ParentCode
+			}
+		}
+		nodes[d.Code] = &node{def: d}
+		order = append(order, d.Code)
+	}
+	for _, code := range order {
+		n := nodes[code]
+		if n.def.ParentCode != "" {
+			if parent, ok := nodes[n.def.ParentCode]; ok {
+				parent.children = append(parent.children, code)
+			}
 		}
 	}
-	return out
+	var build func(code string) (model.MenuItem, bool)
+	build = func(code string) (model.MenuItem, bool) {
+		n := nodes[code]
+		if n == nil || !n.def.Visible || !has(n.def.Permission) {
+			return model.MenuItem{}, false
+		}
+		item := model.MenuItem{
+			ID: code, Code: code, Title: n.def.Title, Path: n.def.Path, Icon: n.def.Icon,
+			Sort: n.def.Sort, Permission: n.def.Permission, PlatformCode: n.def.PlatformCode, Visible: true,
+		}
+		if n.def.ParentCode != "" {
+			pc := n.def.ParentCode
+			item.ParentCode = &pc
+		}
+		children := make([]model.MenuItem, 0, len(n.children))
+		for _, child := range n.children {
+			if c, ok := build(child); ok {
+				children = append(children, c)
+			}
+		}
+		if n.def.Permission == "" && len(children) == 0 && n.def.ParentCode == "" {
+			return item, true
+		}
+		if n.def.Permission == "" && len(children) == 0 {
+			return model.MenuItem{}, false
+		}
+		item.Children = children
+		return item, true
+	}
+	roots := make([]model.MenuItem, 0, 1)
+	for _, code := range order {
+		n := nodes[code]
+		if n.def.ParentCode != "" {
+			if _, ok := nodes[n.def.ParentCode]; ok {
+				continue
+			}
+		}
+		if item, ok := build(code); ok {
+			roots = append(roots, item)
+		}
+	}
+	return roots
+}
+
+// MenuFor keeps the historical call site working with the catalog defaults
+// (used before the platform menu sync has ever run).
+func MenuFor(perms []string) []model.MenuItem {
+	return BuildMenuTree(MenuCatalog(), nil, perms)
 }

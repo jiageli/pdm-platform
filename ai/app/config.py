@@ -232,8 +232,18 @@ class Settings:
             mechanism_timeout_seconds=_float(
                 source, "PDM_MODEL_TIMEOUT_SECONDS", 10.0, minimum=0.1
             ),
+            # P1 named this switch PDM_MECHANISM_MODE; the P2 delivery
+            # contract uses PDM_MODEL_MODE=stub|remote.  Accept both, with the
+            # older explicit name taking precedence so an existing deployment
+            # cannot change behaviour by inheriting a platform-wide variable.
             mechanism_mode=(
-                _env(source, "PDM_MECHANISM_MODE", "stub").lower() or "stub"
+                _first(
+                    source,
+                    "PDM_MECHANISM_MODE",
+                    "PDM_MODEL_MODE",
+                    default="stub",
+                ).lower()
+                or "stub"
             ),
             embedding_base_url=_first(
                 source,
@@ -277,6 +287,10 @@ class Settings:
 
         Base URLs, API keys and model identifiers are intentionally omitted.
         """
+        _remote_active = (
+            self.normalized_mechanism_mode == "remote"
+            and self.mechanism_configured
+        )
         return {
             "llm": {
                 "primary": "primary",
@@ -290,16 +304,21 @@ class Settings:
                 "thinkingDisabled": self.llm_disable_thinking,
             },
             "mechanism": {
-                "mode": (
-                    "MODEL"
-                    if self.normalized_mechanism_mode == "remote"
-                    and self.mechanism_configured
-                    else "STUB"
-                ),
+                "mode": "MODEL" if _remote_active else "STUB",
                 "requestMode": self.normalized_mechanism_mode,
-                "mock": self.normalized_mechanism_mode != "remote",
+                # A configured remote endpoint is a real integration; only
+                # stub/mock (or a failed remote call, reported per response)
+                # is labelled mock.  The old code labelled every remote
+                # configuration mock=true, which hid real calls.
+                "mock": not _remote_active,
                 "configured": self.mechanism_configured,
-                "modelVersion": "rules-stub-v1",
+                # Remote model versions are only known from the response, so
+                # do not publish a placeholder as if it were the remote
+                # version.  The rule stub that remains available as the
+                # fallback is identified separately.
+                "modelVersion": None if _remote_active else "rules-stub-v1",
+                "mockVersion": None if _remote_active else "rules-stub-v1",
+                "fallbackVersion": "rules-stub-v1",
             },
             "statuses": [
                 "OK",

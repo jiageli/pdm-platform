@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/jiageli/pdm-platform/backend/internal/auth"
@@ -47,12 +48,17 @@ func (a *API) wrap(perm string, h appHandler) http.HandlerFunc {
 }
 
 func requiresAuth(r *http.Request) bool {
-	switch r.URL.Path {
-	case "/api/v1/health", "/api/v1/auth/login", "/api/v1/auth/sso/authorize", "/metrics":
+	p := r.URL.Path
+	switch p {
+	case "/api/v1/health", "/api/v1/version", "/api/v1/auth/login",
+		"/api/v1/auth/sso/authorize", "/api/v1/auth/sso/callback",
+		"/api/v1/auth/sso/exchange", "/api/v1/auth/break-glass", "/metrics":
 		return false
-	default:
-		return true
 	}
+	if strings.HasPrefix(p, "/api/v1/_mock/") {
+		return false
+	}
+	return true
 }
 
 func lenAtLeast(s string, n int) bool { return len(s) >= n }

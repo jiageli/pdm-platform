@@ -1,0 +1,6 @@
+backup: start 2026-12-06T09:46:19Z
+mysqldump: [Warning] Using a password on the command line interface can be insecure.
+pdm-20261206T094619Z.sql.gz: OK
+backup: dump=artifacts/p2/backup/pdm-20261206T094619Z.sql.gz sha256=65a53f90748c0ed0d0661b049e315238d37e68e478f2fd5c3bb539bb1ed1795d
+backup: manifest=artifacts/p2/backup/manifest.json
+backup: done 2026-12-06T09:46:44Z

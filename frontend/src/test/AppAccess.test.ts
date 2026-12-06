@@ -22,7 +22,9 @@ vi.mock('../api/auth', () => ({
     permissions: ['equipment:read', 'stats:read'],
     menus: []
   })),
-  getSsoAuthorizeUrl: vi.fn()
+  getSsoAuthorizeUrl: vi.fn(),
+  exchangeSsoTicket: vi.fn(),
+  breakGlassLogin: vi.fn()
 }))
 
 vi.mock('../api/equipments', async (importOriginal) => {
@@ -81,6 +83,26 @@ describe('应用路由守卫（真实 App 组件）', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/login'))
     expect(window.location.search).toContain('redirect=%2Fequipments%3Fpage%3D2')
     expect(window.localStorage.getItem('pdm_token')).toBeNull()
+  })
+
+  it('已登录但无 integration:read → /integration 显示 403，不触发集成查询', async () => {
+    window.history.replaceState({}, '', '/integration')
+    setTestAuth({ roles: ['VIEWER'], permissions: ['equipment:read', 'stats:read'] })
+    render(App)
+
+    const forbidden = await screen.findByTestId('forbidden-page')
+    expect(forbidden).toHaveTextContent('integration:read')
+    expect(screen.queryByTestId('integration-summary')).not.toBeInTheDocument()
+  })
+
+  it('公开 /sso/callback 不套用 AppShell；缺 ticket 显示错误而非 404', async () => {
+    window.history.replaceState({}, '', '/sso/callback')
+    render(App)
+
+    const callback = await screen.findByTestId('sso-callback')
+    expect(callback).toBeInTheDocument()
+    expect(await screen.findByTestId('sso-error')).toHaveTextContent('缺少 ticket')
+    expect(screen.queryByLabelText('主导航')).not.toBeInTheDocument()
   })
 
   it('未登录访问未知路由也先跳登录并保留 redirect', async () => {

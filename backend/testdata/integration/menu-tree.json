@@ -1,0 +1,146 @@
+{
+ "root": "pdm",
+ "depthMax": 3,
+ "items": [
+  {
+   "code": "pdm",
+   "parentCode": null,
+   "platformCode": "pdm",
+   "sort": 0,
+   "permission": ""
+  },
+  {
+   "code": "group-monitor",
+   "parentCode": "pdm",
+   "platformCode": "pdm.monitor-group",
+   "sort": 10,
+   "permission": ""
+  },
+  {
+   "code": "dashboard",
+   "parentCode": "group-monitor",
+   "platformCode": "pdm.dashboard",
+   "sort": 11,
+   "permission": "stats:read"
+  },
+  {
+   "code": "monitor",
+   "parentCode": "group-monitor",
+   "platformCode": "pdm.monitor",
+   "sort": 12,
+   "permission": "monitor:read"
+  },
+  {
+   "code": "alarms",
+   "parentCode": "group-monitor",
+   "platformCode": "pdm.alarms",
+   "sort": 13,
+   "permission": "alarm:read"
+  },
+  {
+   "code": "group-master",
+   "parentCode": "pdm",
+   "platformCode": "pdm.master-group",
+   "sort": 20,
+   "permission": ""
+  },
+  {
+   "code": "equipments",
+   "parentCode": "group-master",
+   "platformCode": "pdm.equipments",
+   "sort": 21,
+   "permission": "equipment:read"
+  },
+  {
+   "code": "parameters",
+   "parentCode": "group-master",
+   "platformCode": "pdm.parameters",
+   "sort": 22,
+   "permission": "parameter:read"
+  },
+  {
+   "code": "sensors",
+   "parentCode": "group-master",
+   "platformCode": "pdm.sensors",
+   "sort": 23,
+   "permission": "sensor:read"
+  },
+  {
+   "code": "points",
+   "parentCode": "group-master",
+   "platformCode": "pdm.points",
+   "sort": 24,
+   "permission": "point:read"
+  },
+  {
+   "code": "import",
+   "parentCode": "group-master",
+   "platformCode": "pdm.import",
+   "sort": 25,
+   "permission": "equipment:import"
+  },
+  {
+   "code": "group-maintenance",
+   "parentCode": "pdm",
+   "platformCode": "pdm.maintenance-group",
+   "sort": 30,
+   "permission": ""
+  },
+  {
+   "code": "faults",
+   "parentCode": "group-maintenance",
+   "platformCode": "pdm.faults",
+   "sort": 31,
+   "permission": "fault:read"
+  },
+  {
+   "code": "hazards",
+   "parentCode": "group-maintenance",
+   "platformCode": "pdm.hazards",
+   "sort": 32,
+   "permission": "hazard:read"
+  },
+  {
+   "code": "workorders",
+   "parentCode": "group-maintenance",
+   "platformCode": "pdm.workorders",
+   "sort": 33,
+   "permission": "workorder:read"
+  },
+  {
+   "code": "group-ai",
+   "parentCode": "pdm",
+   "platformCode": "pdm.ai-group",
+   "sort": 40,
+   "permission": ""
+  },
+  {
+   "code": "qa",
+   "parentCode": "group-ai",
+   "platformCode": "pdm.qa",
+   "sort": 41,
+   "permission": "ai:ask"
+  },
+  {
+   "code": "knowledge",
+   "parentCode": "group-ai",
+   "platformCode": "pdm.knowledge",
+   "sort": 42,
+   "permission": "knowledge:read"
+  },
+  {
+   "code": "group-governance",
+   "parentCode": "pdm",
+   "platformCode": "pdm.governance-group",
+   "sort": 50,
+   "permission": ""
+  },
+  {
+   "code": "audits",
+   "parentCode": "group-governance",
+   "platformCode": "pdm.audits",
+   "sort": 51,
+   "permission": "audit:read"
+  }
+ ]
+}

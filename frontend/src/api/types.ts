@@ -64,17 +64,32 @@ export interface User {
 
 export interface MenuItem {
   id: string
+  code?: string
+  parentCode?: string | null
   title: string
   path?: string
   icon?: string
+  sort?: number
   permission: string
+  platformCode?: string
+  visible?: boolean
   children?: MenuItem[]
 }
 
 export interface SsoAuthorizeResponse {
-  mode: 'mock'
+  mode: 'mock' | 'oidc'
   authorizeUrl: string
-  state?: string
+  state: string
+  nonce: string
+  expiresAt: string
+  mock: boolean
+  mockVersion?: string
+}
+
+export interface BreakGlassRequest {
+  username: string
+  password: string
+  reason: string
 }
 
 export interface Session {
@@ -1154,4 +1169,67 @@ export interface KnowledgeSearchResponse {
   searchedKnowledgeBaseIds?: string[]
   webEnabled?: boolean
   webStatus?: 'DISABLED'
+}
+
+// ---------------------------------------------------------------------------
+// P2：SSO / 菜单挂载 / 集成状态 / 模型熔断 / 补偿 / 构建版本
+// 字段严格对齐 workspace 根 openapi.yaml（0.3.0-p2）。
+// ---------------------------------------------------------------------------
+
+export interface VersionResponse {
+  service: string
+  version: string
+  commit: string
+  builtAt: string
+  imageDigest: string
+  phase: string
+  integration?: {
+    ssoMode: 'mock' | 'oidc'
+    platformMode: 'mock' | 'real'
+    modelMode: 'stub' | 'remote'
+    mock: boolean
+  }
+}
+
+export type ModelCircuitState = 'CLOSED' | 'OPEN' | 'HALF_OPEN'
+
+export interface ModelStatus {
+  mode: 'stub' | 'remote'
+  circuit: ModelCircuitState
+  consecutiveFailures: number
+  lastProbeAt?: string | null
+  lastSuccessAt?: string | null
+  modelVersion?: string
+  mock: boolean
+  mockVersion?: string
+  cooldownUntil?: string | null
+}
+
+export interface IntegrationStatus {
+  env: 'dev' | 'prod'
+  sso: {
+    mode: 'mock' | 'oidc'
+    mock: boolean
+    lastLoginAt?: string | null
+  }
+  platform: {
+    mode: 'mock' | 'real'
+    mock: boolean
+    lastSyncBatchId?: string | null
+    lastSyncAt?: string | null
+    outboxPending: number
+    outboxFailed: number
+    streamClients?: number
+  }
+  model: ModelStatus
+  build: VersionResponse
+}
+
+export interface CompensateResponse {
+  adviceId: string
+  requestId: string
+  status: 'PENDING' | 'SENT' | 'FAILED'
+  attempts: number
+  mock: boolean
+  updatedAt?: string
 }

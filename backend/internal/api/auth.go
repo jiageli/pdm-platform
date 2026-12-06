@@ -39,7 +39,15 @@ func (a *API) me(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
 }
 
 func (a *API) ssoAuthorize(w http.ResponseWriter, r *http.Request, _ *auth.Principal) {
-	res := a.svc.SSOAuthorize(r.Context(), r.URL.Query().Get("redirect"))
+	if !a.rateLimit(r, "sso_authorize", 60) {
+		writeError(w, r, model.NewError(429, model.CodeTooManyRequests, "授权入口请求过于频繁"))
+		return
+	}
+	res, aerr := a.svc.SSOAuthorize(r.Context(), r.URL.Query().Get("redirect"))
+	if aerr != nil {
+		writeError(w, r, aerr)
+		return
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -53,5 +61,10 @@ func (a *API) orgTree(w http.ResponseWriter, r *http.Request, p *auth.Principal)
 }
 
 func (a *API) menus(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
-	writeJSON(w, http.StatusOK, a.svc.Menus(p))
+	res, aerr := a.svc.Menus(r.Context(), p)
+	if aerr != nil {
+		writeError(w, r, aerr)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }

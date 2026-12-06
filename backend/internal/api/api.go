@@ -60,6 +60,7 @@ func (a *API) routes() {
 	m := a.mux
 
 	m.HandleFunc("GET /api/v1/health", a.public(a.health))
+	m.HandleFunc("GET /api/v1/version", a.public(a.version))
 	if a.cfg.MetricsEnabled {
 		m.Handle("GET /metrics", promhttp.HandlerFor(a.metrics.Registry, promhttp.HandlerOpts{}))
 	}
@@ -68,6 +69,27 @@ func (a *API) routes() {
 	m.HandleFunc("POST /api/v1/auth/logout", a.authed("", a.logout))
 	m.HandleFunc("GET /api/v1/auth/me", a.authed("", a.me))
 	m.HandleFunc("GET /api/v1/auth/sso/authorize", a.public(a.ssoAuthorize))
+	m.HandleFunc("GET /api/v1/auth/sso/callback", a.public(a.ssoCallback))
+	m.HandleFunc("POST /api/v1/auth/sso/exchange", a.public(a.ssoExchange))
+	m.HandleFunc("POST /api/v1/auth/break-glass", a.public(a.breakGlass))
+
+	m.HandleFunc("POST /api/v1/integration/sync/org-users", a.platformAuth(a.syncOrgUsers))
+	m.HandleFunc("GET /api/v1/integration/sync/org-users/{batchId}", a.platformAuth(a.getSyncBatch))
+	m.HandleFunc("POST /api/v1/integration/menus/sync", a.platformAuth(a.syncMenus))
+	m.HandleFunc("POST /api/v1/integration/alarms/push", a.platformAuth(a.pushAlarms))
+	m.HandleFunc("GET /api/v1/integration/alarms/stream", a.platformAuth(a.platformAlarmStream))
+	m.HandleFunc("GET /api/v1/integration/status", a.authed(auth.PermIntegrationRead, a.integrationStatus))
+	m.HandleFunc("GET /api/v1/integration/alarms/outbox/{batchKey}", a.authed(auth.PermIntegrationRead, a.getOutbox))
+	m.HandleFunc("POST /api/v1/integration/alarms/outbox/{batchKey}/retry", a.authed(auth.PermIntegrationWrite, a.retryOutbox))
+	m.HandleFunc("GET /api/v1/integration/model/status", a.authed(auth.PermIntegrationRead, a.modelStatus))
+	m.HandleFunc("POST /api/v1/integration/model/probe", a.authed(auth.PermIntegrationWrite, a.modelProbe))
+	m.HandleFunc("POST /api/v1/ai/advices/{id}/compensate", a.authed(auth.PermAiDiagnose, a.compensateAdvice))
+
+	m.HandleFunc("GET /api/v1/_mock/sso/authorize", a.public(a.mockSSOAuthorize))
+	m.HandleFunc("GET /api/v1/_mock/platform/alarms", a.public(a.mockPlatformAlarms))
+	m.HandleFunc("POST /api/v1/_mock/platform/alarms/reset", a.public(a.mockPlatformReset))
+	m.HandleFunc("POST /api/v1/_mock/model/failures", a.public(a.mockModelFailures))
+	m.HandleFunc("POST /api/v1/_mock/model/recover", a.public(a.mockModelRecover))
 
 	m.HandleFunc("GET /api/v1/orgs/tree", a.authed("", a.orgTree))
 	m.HandleFunc("GET /api/v1/menus", a.authed("", a.menus))

@@ -1,6 +1,6 @@
 # PDM backend image: static Go binary + minimal runtime.
 # Ports are aligned with delivery.yaml (backend: 8080). No secret is baked in.
-FROM golang:1.23-bookworm AS build
+FROM golang:1.26.11-bookworm AS build
 ARG GOPROXY=https://goproxy.cn,direct
 ARG GOSUMDB=off
 ENV GOPROXY=${GOPROXY} GOSUMDB=${GOSUMDB}

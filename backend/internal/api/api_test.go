@@ -51,6 +51,13 @@ func newTestEnvWith(t *testing.T, mutate func(*config.Config)) *testEnv {
 		ImportDir: filepath.Join(dir, "imports"), MaxUploadBytes: 50 << 20, MaxImportRows: 10000,
 		MaxExportRows: 50000, LoginRateLimit: 1000, RequestTimeout: 30 * time.Second,
 		ShutdownTimeout: 5 * time.Second, LogLevel: "error", MetricsEnabled: true,
+		PublicBaseURL: "http://127.0.0.1:30030", FrontendURL: "http://127.0.0.1:30030",
+		PlatformMode: "mock", PlatformToken: "test-platform-token-0123456789",
+		PlatformSigningSecret: "test-signing-secret-0123456789", PlatformStreamToken: "test-stream-token-0123456789",
+		MockAllow: true, ModelMode: "stub", ModelProbeInterval: 30 * time.Second,
+		ModelCircuitCooldown: 60 * time.Second, ModelFailureThreshold: 3,
+		ImageDigest:  "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+		BuildVersion: "0.3.0-p2", BuildCommit: "test", BuildBuiltAt: "2026-01-01T00:00:00Z",
 	}
 	if mutate != nil {
 		mutate(cfg)
@@ -451,7 +458,7 @@ func TestLogoutMetricsSSOAndViewerScope(t *testing.T) {
 		t.Fatalf("metrics: %d %s", resp.StatusCode, string(raw)[:min(200, len(raw))])
 	}
 	code, body := e.request(t, http.MethodGet, "/api/v1/auth/sso/authorize?redirect=/dashboard", "", nil)
-	if code != 200 || body["mode"] != "mock" || !strings.Contains(body["authorizeUrl"].(string), "mock-sso.local") {
+	if code != 200 || body["mode"] != "mock" || !strings.Contains(body["authorizeUrl"].(string), "/api/v1/_mock/sso/authorize") {
 		t.Fatalf("sso mock: %d %v", code, body)
 	}
 	e.mustCreateEquipment(t, "SCOPE-ORG3", "3")

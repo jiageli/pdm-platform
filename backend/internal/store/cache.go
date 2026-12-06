@@ -14,6 +14,9 @@ import (
 // fallback; compose always supplies Redis 7.
 type Cache interface {
 	Get(ctx context.Context, key string) (string, error)
+	// GetDelete atomically reads and removes a key. It is the one-time-ticket
+	// primitive behind SSO state/nonce/code/ticket replay protection.
+	GetDelete(ctx context.Context, key string) (string, error)
 	Set(ctx context.Context, key, value string, ttl time.Duration) error
 	Delete(ctx context.Context, keys ...string) error
 	Incr(ctx context.Context, key string, ttl time.Duration) (int64, error)
@@ -29,6 +32,9 @@ func NewRedisCache(addr, password string, db int) Cache {
 
 func (r *redisCache) Get(ctx context.Context, key string) (string, error) {
 	return r.c.Get(ctx, key).Result()
+}
+func (r *redisCache) GetDelete(ctx context.Context, key string) (string, error) {
+	return r.c.GetDel(ctx, key).Result()
 }
 func (r *redisCache) Set(ctx context.Context, key, value string, ttl time.Duration) error {
 	return r.c.Set(ctx, key, value, ttl).Err()
@@ -70,6 +76,20 @@ func (m *MemoryCache) Get(_ context.Context, key string) (string, error) {
 	}
 	if !e.exp.IsZero() && time.Now().After(e.exp) {
 		delete(m.data, key)
+		return "", redis.Nil
+	}
+	return e.value, nil
+}
+
+func (m *MemoryCache) GetDelete(_ context.Context, key string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, ok := m.data[key]
+	if !ok {
+		return "", redis.Nil
+	}
+	delete(m.data, key)
+	if !e.exp.IsZero() && time.Now().After(e.exp) {
 		return "", redis.Nil
 	}
 	return e.value, nil

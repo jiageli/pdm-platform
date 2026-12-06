@@ -1,9 +1,11 @@
-# PDM 前端（P1）
+# PDM 前端（P2）
 
 Svelte 5 + TypeScript + Vite + Axios + ECharts，测试使用 Vitest + `@testing-library/svelte`（jsdom）。
-P0-A/P0-B 的登录、主数据、在线监测、告警、趋势与设备 Token 能力保持兼容；P1 增量交付故障/隐患/工单闭环、
-设备健康度与运行档案、AI 诊断建议、智能问答（会话/消息分页、引用回原文、复制、重生成、反馈）、知识库 CRUD
-与 Top5 检索、审计 targetType 扩展。mock 与真实栈证据严格分列，不把 mock 写成真实模型通过。
+P0-A/P0-B/P1 的登录、主数据、在线监测、告警、趋势、设备 Token、故障/隐患/工单闭环、健康度、AI 建议、
+问答与知识库能力保持兼容。P2 增量交付：能源平台 SSO 授权码登录（authorize → callback → 一次性 ticket 兑换）、
+break-glass 应急登录入口、平台菜单树挂载（`platformCode`/`sort`/权限过滤）、集成状态页（SSO/同步/告警出站/
+模型熔断/imageDigest）、`/ai` 模型熔断 banner、建议模型补偿（固定 `cmp:<adviceId>` requestId）。
+mock 与真实栈证据严格分列：本阶段能源平台真实端点未提供，SSO/同步/出站/模型状态均为 mock，不写成已对接。
 
 ## 快速开始
 
@@ -53,7 +55,9 @@ npm test -- --run          # 全量：0 skip（含真实栈 E2E）
 
 - `src/test/e2e-real.test.ts`：登录 → 设备列表 → 无效 token 401 跳登录 → mgr-a 跨组织详情 403（含 requestId）。
 - `src/test/e2e-p1-real.test.ts`：真实栈 P1 页面流程——故障人工上报→确认→处理中→关闭、知识库新建→文档→Top5→软删不可检索、问答新建会话→正文/引用→反馈。
+- `src/test/pages-p2-mock.test.ts`：真实 HTTP mock 跑通 3 条 P2 页面流程（SSO ticket 兑换 → dashboard、集成状态探活、`/ai` 熔断 banner → 集成页）。
 - `src/test/pages-p1-mock.test.ts`：同一套 mock API + 真实 HTTP/axios 跑通 11 条 P1 页面流程；`pages-mock.test.ts` 覆盖 3 条 P0-B 流程。
+- `Login.test.ts` / `SsoCallback.test.ts` / `PermissionGate.test.ts` / `AppAccess.test.ts` / `TrendChart.test.ts` 覆盖登录表单、SSO 失败不建会话、按钮级权限、401 跳转、列表与趋势图空态。
 - mock 仅用于 UI 单测/本地联调，初始主数据为空；账号 `admin`、`mgr-a`、`mgr-b`、`operator`、`maint`、`viewer`，密码任意 ≥8 位（仅 mock）。
 
 ## 目录
@@ -63,11 +67,11 @@ src/
   api/          axios 客户端、统一错误、按 openapi 分域的 API 模块与类型
   stores/       auth（JWT/me/权限/菜单）、notifications
   router/       轻量 history 路由、匹配、权限守卫、401 跳转
-  views/        登录、总览、在线监测/监测详情、告警中心、设备列表/详情/编辑/导入、参数、传感器、测点、阈值、审计，
-                以及 P1 故障/隐患/工单/健康度/运行档案/问答/知识库
-  components/   AppShell、DataTable 周边、Modal/Confirm、Toast、TrendChart、ThresholdEditor、AuditDiff、
-                AdviceCard、CitationViewer
-  utils/        格式化、权限码、阈值顺序校验、diff、P1 状态/等级/严重度映射
+  views/        登录/SSO 回调、总览、在线监测/监测详情、告警中心、设备列表/详情/编辑/导入、参数、传感器、测点、阈值、审计、
+                集成状态，以及 P1 故障/隐患/工单/健康度/运行档案/问答/知识库
+  components/   AppShell（平台菜单挂载）、DataTable 周边、Modal/Confirm、Toast、TrendChart、ThresholdEditor、AuditDiff、
+                AdviceCard（含模型补偿）、CitationViewer、ModelCircuitBanner
+  utils/        格式化、权限码、阈值顺序校验、diff、P1 状态/等级/严重度映射、P2 菜单挂载/整页跳转
   test/         Vitest 组件/路由/API 用例；e2e-real.test.ts / e2e-p1-real.test.ts 连真实后端（PDM_E2E_BASE_URL）
 scripts/
   build.mjs     调用 Vite 构建（contract requiredPaths 保留）
@@ -98,7 +102,10 @@ scripts/
 - 前端 E2E 的默认 `npm test -- --run` 会跳过需要真实栈的用例；验收必须设置 `PDM_E2E_BASE_URL` 后重跑，报告按 0 skip 记录。
 - 设备 Token 明文只保留当前页面内存；OpenAPI 未提供 Token 列表接口，因此只能吊销本会话刚创建的 Token。
 - 仓库根 `openapi.yaml` 保持 P0-A 且本节点不改契约；P0-B 前端类型对齐运行工作区根的 P0-B `openapi.yaml`。
-- SSO 仅 mock adapter；真实 IdP 在 P2 接入。
+- SSO adapter 支持 mock/oidc 契约；本环境未提供能源平台真实 IdP，前端只按 mock 契约验证；`oidc` 未联调。
+- 集成状态页依赖后端 P2 `/api/v1/integration/status`、`/model/status`、`/model/probe`；缺失时显示错误态，不伪造数据。
+- 模型熔断 banner 每 10s 轮询；`integration:read` 不足时（403）静默隐藏，不阻塞问答。
+- 建议补偿按钮仅在建议 `FAILED` 或 `retryable` 时展示；requestId 由服务端生成，前端不造键。
 - 前端未调用批量新增 `/equipments/batch`（API 客户端已就绪，P0-A UI 以 zip 导入为主）。
 - 导出/模板下载依赖浏览器 Blob 下载能力；jsdom 测试不校验真实文件落盘。
 - 真实后端 P0-B E2E 依赖显式 `PDM_E2E_BASE_URL` 与 `PDM_SEED_PASSWORD`；当前 checkout 无 P0-B 后端端点时按规则 skip/使用 mock 页面流程。

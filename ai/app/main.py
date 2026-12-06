@@ -96,12 +96,14 @@ def create_app(settings: Settings | None = None) -> Any:
 
     app = FastAPI(
         title="PDM AI Service",
-        version="0.3.0-p1",
+        version="0.4.0-p2",
         description=(
             "P0-B surface: GET /health only. P1 AI-02/AI-03 routes are opt-in "
             "via PDM_AI_ENABLE_V1 and protected by a bearer token. P1 adds "
             "truthful OK/DEGRADED/FAILED/BLOCKED/NO_HIT/NO_MECHANISM status, "
-            "citation whitelist, mockScenario fixtures and a 12 s LLM budget."
+            "citation whitelist, mockScenario fixtures and a 12 s LLM budget. "
+            "P2 adds the PDM_MODEL_MODE alias and truthful mock/remote labels; "
+            "FR-22 heartbeat/circuit/compensation stay in the backend."
         ),
         lifespan=lifespan,
     )

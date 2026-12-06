@@ -1,7 +1,8 @@
 <script lang="ts">
   import { isApiError } from '../api/client'
+  import { compensateAdvice } from '../api/integration'
   import { retryAdvice } from '../api/p1'
-  import type { Advice } from '../api/types'
+  import type { Advice, CompensateResponse } from '../api/types'
   import { can } from '../stores/auth'
   import { notify } from '../stores/notifications'
   import { aiSourceLabels, aiStatusClass, aiStatusLabels } from '../utils/p1'
@@ -16,6 +17,8 @@
 
   let current = $state<Advice | null>(null)
   let busy = $state(false)
+  let compensating = $state(false)
+  let compensation = $state<CompensateResponse | null>(null)
   let error = $state<unknown>(null)
 
   $effect(() => {
@@ -35,6 +38,7 @@
     if (!can('ai:diagnose')) return
     busy = true
     error = null
+    compensation = null
     try {
       const next = await retryAdvice(view.id)
       current = next
@@ -45,6 +49,26 @@
       if (isApiError(err)) notify('error', err.display(), err.requestId)
     } finally {
       busy = false
+    }
+  }
+
+  /**
+   * P2 模型补偿：requestId 固定 cmp:<adviceId> 由服务端生成并持久化，
+   * 前端不生成新键；重试同一建议复用同一 requestId，模型侧幂等。
+   */
+  async function compensate(): Promise<void> {
+    if (!can('ai:diagnose')) return
+    compensating = true
+    error = null
+    try {
+      const result = await compensateAdvice(view.id)
+      compensation = result
+      notify('success', `模型补偿已提交：${result.requestId}（${result.status}）`)
+    } catch (err) {
+      error = err
+      if (isApiError(err)) notify('error', err.display(), err.requestId)
+    } finally {
+      compensating = false
     }
   }
 </script>
@@ -158,15 +182,36 @@
 
     {#if error}
       <div class="form-error" role="alert" style="margin-top:10px">
-        {isApiError(error) ? error.message : '重试失败'}
+        {isApiError(error) ? error.message : '操作失败'}
         {#if isApiError(error) && error.requestId}<span class="request-id">requestId: {error.requestId}</span>{/if}
+      </div>
+    {/if}
+
+    {#if compensation}
+      <div class="info-banner" style="margin-top:10px" data-testid="advice-compensation">
+        <span aria-hidden="true">ⓘ</span>
+        <div>
+          模型补偿 requestId：<span class="cell-mono">{compensation.requestId}</span> · 状态
+          <span class="badge badge-gray">{compensation.status}</span> · 尝试 {compensation.attempts} 次
+          {#if compensation.mock}<span class="badge badge-amber">mock</span>{/if}
+          <div class="field-hint">同一 advice 固定复用该 requestId，重试不会生成新键。</div>
+        </div>
       </div>
     {/if}
   </div>
 
   {#if (view.retryable || view.status === 'FAILED') && can('ai:diagnose')}
-    <footer class="modal-foot" style="border-top:1px solid var(--line);justify-content:flex-end">
-      <button type="button" class="btn btn-sm btn-primary" onclick={retry} disabled={busy} data-testid="advice-retry">
+    <footer class="modal-foot" style="border-top:1px solid var(--line);justify-content:flex-end;gap:8px">
+      <button
+        type="button"
+        class="btn btn-sm"
+        onclick={compensate}
+        disabled={compensating || busy}
+        data-testid="advice-compensate"
+      >
+        {compensating ? '提交补偿…' : '模型补偿'}
+      </button>
+      <button type="button" class="btn btn-sm btn-primary" onclick={retry} disabled={busy || compensating} data-testid="advice-retry">
         {busy ? '重试中…' : '重新生成建议'}
       </button>
     </footer>

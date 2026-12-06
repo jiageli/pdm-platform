@@ -1,0 +1,22 @@
+{
+ "file": "pdm-20261206T094619Z.sql.gz",
+ "sha256": "65a53f90748c0ed0d0661b049e315238d37e68e478f2fd5c3bb539bb1ed1795d",
+ "createdAt": "20261206T094619Z",
+ "database": "pdm",
+ "version": "0.3.0-p2",
+ "imageDigest": "sha256:f784f9615bfb1e09b06970889772f432a23cd383f611efe5d0231b3f750afaf3",
+ "format": "mysqldump+gzip",
+ "tableRows": {
+  "org_nodes": 4,
+  "users": 6,
+  "equipments": 2000,
+  "points": 2000,
+  "telemetry_raw": 3600000,
+  "alarms": 2000,
+  "audit_logs": 1,
+  "integration_sync_batches": 0,
+  "alarm_outbox": 0,
+  "advice_compensations": 0,
+  "device_credentials": 0
+ }
+}

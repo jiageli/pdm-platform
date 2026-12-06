@@ -2,10 +2,7 @@ package service
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
-	"net/url"
 	"strings"
 	"time"
 
@@ -69,6 +66,12 @@ func (s *Service) Login(ctx context.Context, req model.LoginRequest, ip string) 
 	if err != nil {
 		return model.Session{}, model.NewError(500, model.CodeInternal, "读取用户角色失败")
 	}
+	m := Meta{RequestID: "login-" + user.ID.String(), IP: ip, Actor: &auth.Principal{
+		UserID: user.ID, Username: user.Username, DisplayName: user.DisplayName, OrgID: user.OrgID, Roles: roles,
+	}}
+	if aerr := s.auditSecure(ctx, m, "LOGIN_SUCCESS", "user", user.ID.String(), &user.OrgID, nil, map[string]any{"username": user.Username}); aerr != nil {
+		return model.Session{}, aerr
+	}
 	token, exp, _, err := s.Auth.Issue(user, roles)
 	if err != nil {
 		return model.Session{}, model.NewError(500, model.CodeInternal, "签发令牌失败")
@@ -76,7 +79,7 @@ func (s *Service) Login(ctx context.Context, req model.LoginRequest, ip string) 
 	perms := auth.PermissionsFor(roles)
 	return model.Session{
 		Token: token, ExpiresAt: exp.UTC().Format(time.RFC3339),
-		User: s.userOut(ctx, user, roles), Permissions: perms, Menus: auth.MenuFor(perms),
+		User: s.userOut(ctx, user, roles), Permissions: perms, Menus: s.menuSnapshot(ctx, &auth.Principal{Permissions: perms}),
 	}, nil
 }
 
@@ -106,7 +109,11 @@ func (s *Service) Me(ctx context.Context, p *auth.Principal) (model.MeResponse, 
 		return model.MeResponse{}, model.NewError(500, model.CodeInternal, "读取用户失败")
 	}
 	perms := auth.PermissionsFor(roles)
-	return model.MeResponse{User: s.userOut(ctx, user, roles), Permissions: perms, Menus: auth.MenuFor(perms)}, nil
+	menus, err := s.menusFor(ctx, p)
+	if err != nil {
+		return model.MeResponse{}, model.NewError(500, model.CodeInternal, "读取菜单失败")
+	}
+	return model.MeResponse{User: s.userOut(ctx, user, roles), Permissions: perms, Menus: menus}, nil
 }
 
 func (s *Service) Logout(ctx context.Context, p *auth.Principal) *model.AppError {
@@ -114,22 +121,4 @@ func (s *Service) Logout(ctx context.Context, p *auth.Principal) *model.AppError
 		return model.NewError(500, model.CodeInternal, "退出登录失败")
 	}
 	return nil
-}
-
-func (s *Service) SSOAuthorize(ctx context.Context, redirect string) model.SsoAuthorizeResponse {
-	state := make([]byte, 8)
-	_, _ = rand.Read(state)
-	base := "https://mock-sso.local/authorize"
-	u, err := url.Parse(base)
-	if err == nil {
-		q := u.Query()
-		q.Set("mode", "mock")
-		if redirect != "" {
-			q.Set("redirect", redirect)
-		}
-		q.Set("state", hex.EncodeToString(state))
-		u.RawQuery = q.Encode()
-		base = u.String()
-	}
-	return model.SsoAuthorizeResponse{Mode: "mock", AuthorizeURL: base, State: hex.EncodeToString(state)}
 }

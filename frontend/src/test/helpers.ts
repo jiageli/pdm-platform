@@ -35,7 +35,9 @@ export const ALL_PERMISSIONS = [
   'ai:diagnose',
   'ai:ask',
   'knowledge:read',
-  'knowledge:write'
+  'knowledge:write',
+  'integration:read',
+  'integration:write'
 ]
 
 const MENUS: MenuItem[] = []

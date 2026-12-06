@@ -55,9 +55,21 @@ func Open(cfg *config.Config, log *slog.Logger) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	sqlDB.SetMaxOpenConns(25)
-	sqlDB.SetMaxIdleConns(5)
+	// P2 load target is 2000 devices x 1 Hz. Each ingest is short but issues
+	// several queries; a 25-connection pool serialized requests and pushed
+	// p95 far above 200 ms. The pool is configurable and still bounded.
+	maxOpen := cfg.DBMaxOpenConns
+	if maxOpen <= 0 {
+		maxOpen = 100
+	}
+	idle := maxOpen / 4
+	if idle < 5 {
+		idle = 5
+	}
+	sqlDB.SetMaxOpenConns(maxOpen)
+	sqlDB.SetMaxIdleConns(idle)
 	sqlDB.SetConnMaxLifetime(30 * time.Minute)
+	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
 
 	var cache Cache
 	if cfg.RedisMode == "redis" {

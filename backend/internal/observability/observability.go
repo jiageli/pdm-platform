@@ -46,6 +46,16 @@ type Metrics struct {
 	QualityEvents    *prometheus.CounterVec
 	OfflineDevices   prometheus.Gauge
 	TSQueryLatency   *prometheus.HistogramVec
+
+	// P2 integration/security metrics. Every exported name is asserted by the
+	// security/ops runbook and the acceptance evidence.
+	SSOLoginTotal      *prometheus.CounterVec
+	SyncTotal          *prometheus.CounterVec
+	OutboxPending      prometheus.Gauge
+	OutboxSent         *prometheus.CounterVec
+	ModelProbeFailures prometheus.Counter
+	ModelCircuitState  prometheus.Gauge
+	AuditWriteFailures prometheus.Counter
 }
 
 func NewMetrics(version string) *Metrics {
@@ -83,12 +93,37 @@ func NewMetrics(version string) *Metrics {
 		Namespace: "pdm", Subsystem: "timeseries", Name: "query_latency_ms", Help: "Time-series query latency.",
 		Buckets: []float64{5, 10, 25, 50, 100, 250, 500, 1000, 2000},
 	}, []string{"range"})
-	reg.MustRegister(requests, latency, build, batches, points, batchLatency, alarms, quality, offline, tsQuery)
-	build.WithLabelValues(version, "P0-B").Set(1)
+	ssoLogin := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "pdm", Subsystem: "sso", Name: "login_total", Help: "SSO login attempts by result.",
+	}, []string{"result"})
+	syncTotal := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "pdm", Subsystem: "integration", Name: "sync_total", Help: "Org/user sync batches by result.",
+	}, []string{"result"})
+	outboxPending := prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace: "pdm", Subsystem: "alarm", Name: "outbox_pending", Help: "Alarm outbox rows waiting to be sent.",
+	})
+	outboxSent := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "pdm", Subsystem: "alarm", Name: "outbox_sent_total", Help: "Alarm outbox sends by result.",
+	}, []string{"result"})
+	modelProbeFailures := prometheus.NewCounter(prometheus.CounterOpts{
+		Namespace: "pdm", Subsystem: "model", Name: "probe_failures", Help: "Model service probe failures.",
+	})
+	modelCircuitState := prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace: "pdm", Subsystem: "model", Name: "circuit_state", Help: "Model circuit: 0 closed, 1 open, 2 half-open.",
+	})
+	auditFails := prometheus.NewCounter(prometheus.CounterOpts{
+		Namespace: "pdm", Name: "audit_write_failures_total", Help: "Audit writes that failed after retry.",
+	})
+	reg.MustRegister(requests, latency, build, batches, points, batchLatency, alarms, quality, offline, tsQuery,
+		ssoLogin, syncTotal, outboxPending, outboxSent, modelProbeFailures, modelCircuitState, auditFails)
+	build.WithLabelValues(version, "P2").Set(1)
 	return &Metrics{
 		Registry: reg, Requests: requests, Latency: latency, Build: build,
 		TelemetryBatches: batches, TelemetryPoints: points, BatchLatency: batchLatency,
 		AlarmsCreated: alarms, QualityEvents: quality, OfflineDevices: offline, TSQueryLatency: tsQuery,
+		SSOLoginTotal: ssoLogin, SyncTotal: syncTotal, OutboxPending: outboxPending,
+		OutboxSent: outboxSent, ModelProbeFailures: modelProbeFailures,
+		ModelCircuitState: modelCircuitState, AuditWriteFailures: auditFails,
 	}
 }
 

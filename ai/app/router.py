@@ -416,6 +416,10 @@ class AIService:
                 self.settings.llm_api_key,
                 self.settings.llm_backup_api_key,
                 self.settings.embedding_api_key,
+                # Defence in depth: the /v1 bearer token never appears in a
+                # response or log field today, but redact it if an exception
+                # string or a future log field ever carries it.
+                self.settings.api_token,
             ]
         )
         embedding = None

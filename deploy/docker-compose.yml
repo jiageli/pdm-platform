@@ -9,6 +9,19 @@ services:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
       - --default-time-zone=+00:00
+      # 2000 devices x 1 Hz telemetry: group commit is the p95 bottleneck.
+      # flush=2 trades at most ~1 s of telemetry on an OS crash for bounded
+      # ingest latency; business writes still commit before responding.
+      - --innodb-flush-log-at-trx-commit=2
+      - --sync-binlog=0
+      - --max-connections=500
+      # Backup path is mysqldump, not binlog/PITR; disabling binlog removes
+      # per-insert IO from the 2000-device hot path. performance_schema is
+      # disabled for the same bounded, single-purpose telemetry workload.
+      - --skip-log-bin
+      - --performance-schema=OFF
+      - --innodb-buffer-pool-size=512M
+      - --innodb-io-capacity=4000
     environment:
       MYSQL_ROOT_PASSWORD: "${PDM_DB_ROOT_PASSWORD:?必须显式设置 PDM_DB_ROOT_PASSWORD}"
       MYSQL_DATABASE: pdm
@@ -51,6 +64,7 @@ services:
         ipv4_address: 172.31.240.13
 
   migrate:
+    image: "${PDM_BACKEND_IMAGE:-pdm-backend}:${PDM_IMAGE_TAG:-latest}"
     build:
       context: ..
       dockerfile: deploy/backend.Dockerfile
@@ -64,9 +78,16 @@ services:
       PDM_REDIS_PASSWORD: "${PDM_REDIS_PASSWORD:?必须显式设置 PDM_REDIS_PASSWORD}"
       PDM_JWT_SECRET: "${PDM_JWT_SECRET:?必须显式设置 PDM_JWT_SECRET}"
       PDM_SEED_PASSWORD: "${PDM_SEED_PASSWORD:?必须显式设置 PDM_SEED_PASSWORD}"
-      PDM_SSO_MODE: mock
+      PDM_SSO_MODE: "${PDM_SSO_MODE:-mock}"
       PDM_IMPORT_DIR: /app/data/imports
       PDM_AUTO_MIGRATE: "true"
+      PDM_PLATFORM_MODE: "${PDM_PLATFORM_MODE:-mock}"
+      PDM_PLATFORM_TOKEN: "${PDM_PLATFORM_TOKEN:?必须显式设置 PDM_PLATFORM_TOKEN}"
+      PDM_PLATFORM_SIGNING_SECRET: "${PDM_PLATFORM_SIGNING_SECRET:?必须显式设置 PDM_PLATFORM_SIGNING_SECRET}"
+      PDM_PLATFORM_STREAM_TOKEN: "${PDM_PLATFORM_STREAM_TOKEN:?必须显式设置 PDM_PLATFORM_STREAM_TOKEN}"
+      PDM_MOCK_ALLOW: "${PDM_MOCK_ALLOW:-false}"
+      PDM_MODEL_MODE: "${PDM_MODEL_MODE:-stub}"
+      PDM_IMAGE_DIGEST: "${PDM_IMAGE_DIGEST:-sha256:0000000000000000000000000000000000000000000000000000000000000000}"
     volumes:
       - import-data:/app/data/imports
     depends_on:
@@ -82,6 +103,7 @@ services:
       - pdm-internal
 
   backend:
+    image: "${PDM_BACKEND_IMAGE:-pdm-backend}:${PDM_IMAGE_TAG:-latest}"
     build:
       context: ..
       dockerfile: deploy/backend.Dockerfile
@@ -96,9 +118,34 @@ services:
       PDM_JWT_SECRET: "${PDM_JWT_SECRET:?必须显式设置 PDM_JWT_SECRET}"
       PDM_JWT_TTL: "${PDM_JWT_TTL:-8h}"
       PDM_SEED_PASSWORD: "${PDM_SEED_PASSWORD:?必须显式设置 PDM_SEED_PASSWORD}"
-      PDM_SSO_MODE: mock
+      PDM_SSO_MODE: "${PDM_SSO_MODE:-mock}"
+      PDM_SSO_CLIENT_ID: "${PDM_SSO_CLIENT_ID:-}"
+      PDM_SSO_CLIENT_SECRET: "${PDM_SSO_CLIENT_SECRET:-}"
+      PDM_OIDC_AUTHORIZE_URL: "${PDM_OIDC_AUTHORIZE_URL:-}"
+      PDM_OIDC_TOKEN_URL: "${PDM_OIDC_TOKEN_URL:-}"
+      PDM_OIDC_USERINFO_URL: "${PDM_OIDC_USERINFO_URL:-}"
+      PDM_OIDC_JWKS_URL: "${PDM_OIDC_JWKS_URL:-}"
+      PDM_SSO_REDIRECT_URI: "${PDM_SSO_REDIRECT_URI:-http://127.0.0.1:30030/api/v1/auth/sso/callback}"
+      PDM_PUBLIC_BASE_URL: "${PDM_PUBLIC_BASE_URL:-http://127.0.0.1:30030}"
+      PDM_FRONTEND_URL: "${PDM_FRONTEND_URL:-http://127.0.0.1:30030}"
       PDM_IMPORT_DIR: /app/data/imports
       PDM_CLEANUP_TZ: "${PDM_CLEANUP_TZ:-Asia/Shanghai}"
+      PDM_PLATFORM_MODE: "${PDM_PLATFORM_MODE:-mock}"
+      PDM_PLATFORM_BASE_URL: "${PDM_PLATFORM_BASE_URL:-}"
+      PDM_PLATFORM_TOKEN: "${PDM_PLATFORM_TOKEN:?必须显式设置 PDM_PLATFORM_TOKEN}"
+      PDM_PLATFORM_SIGNING_SECRET: "${PDM_PLATFORM_SIGNING_SECRET:?必须显式设置 PDM_PLATFORM_SIGNING_SECRET}"
+      PDM_PLATFORM_STREAM_TOKEN: "${PDM_PLATFORM_STREAM_TOKEN:?必须显式设置 PDM_PLATFORM_STREAM_TOKEN}"
+      PDM_MOCK_ALLOW: "${PDM_MOCK_ALLOW:-false}"
+      PDM_MODEL_MODE: "${PDM_MODEL_MODE:-stub}"
+      PDM_MODEL_PROBE_INTERVAL: "${PDM_MODEL_PROBE_INTERVAL:-30s}"
+      PDM_MODEL_CIRCUIT_COOLDOWN: "${PDM_MODEL_CIRCUIT_COOLDOWN:-60s}"
+      PDM_MODEL_FAILURE_THRESHOLD: "${PDM_MODEL_FAILURE_THRESHOLD:-3}"
+      PDM_BREAK_GLASS_ENABLED: "${PDM_BREAK_GLASS_ENABLED:-false}"
+      PDM_INTEGRATION_WORKER_ENABLED: "${PDM_INTEGRATION_WORKER_ENABLED:-true}"
+      PDM_IMAGE_DIGEST: "${PDM_IMAGE_DIGEST:-sha256:0000000000000000000000000000000000000000000000000000000000000000}"
+      PDM_BUILD_VERSION: "${PDM_BUILD_VERSION:-0.3.0-p2}"
+      PDM_BUILD_COMMIT: "${PDM_BUILD_COMMIT:-unknown}"
+      PDM_BUILD_BUILT_AT: "${PDM_BUILD_BUILT_AT:-1970-01-01T00:00:00Z}"
       PDM_AUTO_MIGRATE: "false"
       PDM_LOG_LEVEL: "${PDM_LOG_LEVEL:-info}"
       # P0-B telemetry/alarm/jobs knobs (no secrets; safe defaults).
