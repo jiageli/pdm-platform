@@ -12,6 +12,7 @@ export interface RouteMatch {
 
 export const ROUTES: RouteDef[] = [
   { path: '/login', name: 'login', public: true },
+  { path: '/sso/callback', name: 'sso-callback', public: true },
   { path: '/403', name: 'forbidden' },
   { path: '/dashboard', name: 'dashboard', permission: 'stats:read' },
   { path: '/monitor', name: 'monitor', permission: 'monitor:read' },
@@ -37,7 +38,9 @@ export const ROUTES: RouteDef[] = [
   { path: '/equipments/:id/archive', name: 'equipment-archive', permission: 'archive:read' },
   { path: '/ai/qa', name: 'qa', permission: 'ai:ask' },
   { path: '/knowledge', name: 'knowledge', permission: 'knowledge:read' },
-  { path: '/audits', name: 'audits', permission: 'audit:read' }
+  { path: '/audits', name: 'audits', permission: 'audit:read' },
+  { path: '/integration', name: 'integration', permission: 'integration:read' },
+  { path: '/platform/integration', name: 'integration', permission: 'integration:read' }
 ]
 
 function splitPath(path: string): string[] {

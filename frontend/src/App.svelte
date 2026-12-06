@@ -35,6 +35,8 @@
   import EquipmentArchive from './views/EquipmentArchive.svelte'
   import QaChat from './views/QaChat.svelte'
   import Knowledge from './views/Knowledge.svelte'
+  import SsoCallback from './views/SsoCallback.svelte'
+  import IntegrationStatus from './views/IntegrationStatus.svelte'
 
   let location = $state(currentLocation())
 
@@ -71,6 +73,8 @@
     qa: '智能问答',
     knowledge: '知识库',
     audits: '审计日志',
+    integration: '集成状态',
+    'sso-callback': '平台登录',
     forbidden: '无权限',
     'not-found': '页面不存在'
   }
@@ -122,6 +126,8 @@
 {#if match.route?.public}
   {#if match.route.name === 'login'}
     <Login />
+  {:else if match.route.name === 'sso-callback'}
+    <SsoCallback />
   {:else}
     <NotFound />
   {/if}
@@ -185,6 +191,8 @@
       <Knowledge />
     {:else if match.route?.name === 'audits'}
       <Audits />
+    {:else if match.route?.name === 'integration'}
+      <IntegrationStatus />
     {:else}
       <NotFound />
     {/if}

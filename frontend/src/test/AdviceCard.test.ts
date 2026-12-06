@@ -1,11 +1,21 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/svelte'
 import AdviceCard from '../components/AdviceCard.svelte'
+import { compensateAdvice } from '../api/integration'
 import type { Advice } from '../api/types'
 import { setTestAuth } from './helpers'
 
 vi.mock('../api/p1', () => ({
   retryAdvice: vi.fn()
+}))
+
+vi.mock('../api/integration', () => ({
+  compensateAdvice: vi.fn(),
+  getModelStatus: vi.fn(),
+  getIntegrationStatus: vi.fn(),
+  probeModel: vi.fn(),
+  getVersion: vi.fn(),
+  getMenus: vi.fn()
 }))
 
 function advice(overrides: Partial<Advice> = {}): Advice {
@@ -70,6 +80,28 @@ describe('P1 AdviceCard 降级展示', () => {
     expect(screen.getByTestId('citation-list')).toHaveTextContent('引用原文')
     expect(screen.queryByTestId('citation-empty')).not.toBeInTheDocument()
     expect(screen.getAllByTestId('citation-chip')[0]).toHaveTextContent('KB-ROT-001')
+  })
+
+  it('失败建议可发起模型补偿，展示固定 cmp:<adviceId> requestId', async () => {
+    setTestAuth({ permissions: ['ai:diagnose'] })
+    vi.mocked(compensateAdvice).mockResolvedValue({
+      adviceId: '9',
+      requestId: 'cmp:9',
+      status: 'PENDING',
+      attempts: 1,
+      mock: true,
+      updatedAt: '2026-12-06T00:00:00Z'
+    })
+    render(AdviceCard, { props: { advice: advice({ status: 'FAILED' }) } })
+
+    const button = screen.getByTestId('advice-compensate')
+    button.click()
+
+    const result = await screen.findByTestId('advice-compensation')
+    expect(result).toHaveTextContent('cmp:9')
+    expect(result).toHaveTextContent('PENDING')
+    expect(result).toHaveTextContent('mock')
+    expect(vi.mocked(compensateAdvice)).toHaveBeenCalledWith('9')
   })
 
   it('BLOCKED 展示安全提示且不渲染危险步骤', () => {

@@ -18,6 +18,7 @@
   import ErrorState from '../components/ErrorState.svelte'
   import LoadingState from '../components/LoadingState.svelte'
   import PageHeader from '../components/PageHeader.svelte'
+  import ModelCircuitBanner from '../components/ModelCircuitBanner.svelte'
   import { can } from '../stores/auth'
   import { notify } from '../stores/notifications'
   import { formatDateTime } from '../utils/format'
@@ -297,6 +298,8 @@
     return isApiError(err) ? err.requestId : ''
   }
 </script>
+
+<ModelCircuitBanner />
 
 <PageHeader
   title="智能问答"

@@ -1,16 +1,24 @@
 <script lang="ts">
-  import { getSsoAuthorizeUrl } from '../api/auth'
+  import { breakGlassLogin, getSsoAuthorizeUrl } from '../api/auth'
   import { isApiError } from '../api/client'
   import { navigate, queryParam } from '../router'
-  import { auth, loginUser } from '../stores/auth'
+  import { auth, loginUser, setSession } from '../stores/auth'
   import { notify } from '../stores/notifications'
   import { safeRedirect } from '../utils/format'
+  import { assignLocation } from '../utils/navigation'
 
   let username = $state('')
   let password = $state('')
   let error = $state<unknown>(null)
   let fieldError = $state('')
   let ssoUrl = $state('')
+  let ssoLoading = $state(false)
+  let ssoMode = $state('')
+  let ssoMock = $state(false)
+  let breakOpen = $state(false)
+  let breakReason = $state('')
+  let breakLoading = $state(false)
+  let breakError = $state<unknown>(null)
 
   const accounts = [
     { username: 'admin', label: '系统管理员' },
@@ -56,13 +64,56 @@
     fieldError = ''
   }
 
-  async function mockSso(): Promise<void> {
+  async function startSso(): Promise<void> {
+    ssoLoading = true
+    error = null
+    ssoUrl = ''
     try {
-      const result = await getSsoAuthorizeUrl(`${window.location.origin}/dashboard`)
+      const redirect = safeRedirect(queryParam('redirect'))
+      const result = await getSsoAuthorizeUrl(redirect)
+      ssoMode = result.mode
+      ssoMock = result.mock
       ssoUrl = result.authorizeUrl
-      notify('info', `SSO adapter 当前为 ${result.mode} 模式，P2 再接入真实 IdP`)
+      // state/nonce 由服务端生成并一次性存储；前端只负责整页跳转，不缓存/复用 state。
+      notify(
+        result.mock ? 'info' : 'success',
+        result.mock
+          ? `SSO 当前为 mock（${result.mockVersion || 'mock'}），未对接真实系统；state/nonce 已生成`
+          : '正在跳转能源平台统一认证…'
+      )
+      assignLocation(result.authorizeUrl)
     } catch (err) {
       error = err
+    } finally {
+      ssoLoading = false
+    }
+  }
+
+  async function submitBreakGlass(event: SubmitEvent): Promise<void> {
+    event.preventDefault()
+    breakError = null
+    if (!username.trim() || password.length < 8) {
+      breakError = new Error('请填写账号与至少 8 位密码')
+      return
+    }
+    if (breakReason.trim().length < 4) {
+      breakError = new Error('break-glass 必须填写至少 4 个字符的应急原因')
+      return
+    }
+    breakLoading = true
+    try {
+      const session = await breakGlassLogin({
+        username: username.trim(),
+        password,
+        reason: breakReason.trim()
+      })
+      setSession(session)
+      notify('warning', 'break-glass 会话已建立，操作全程审计')
+      navigate(safeRedirect(queryParam('redirect')), { replace: true })
+    } catch (err) {
+      breakError = err
+    } finally {
+      breakLoading = false
     }
   }
 </script>
@@ -77,7 +128,7 @@
           <div class="brand-sub">Predictive Maintenance</div>
         </div>
       </div>
-      <div class="login-kicker">P0-A · 基座与主数据</div>
+      <div class="login-kicker">P2 · 平台集成与上线</div>
       <h2 class="login-title">让每一台旋转设备的<br />健康状态可追溯、可治理</h2>
       <p class="login-desc">
         统一设备台账、参数库、传感器、测点与四级阈值，所有写操作留痕；组织闭包与按钮级权限在入口完成隔离。
@@ -102,7 +153,7 @@
       </div>
     </div>
     <div style="font-size:11px;color:#71849c;line-height:1.7">
-      P0-A 范围：登录、设备主数据、参数/传感器/测点/阈值、审计。<br />
+      P2 范围：SSO、集成状态、模型熔断、补偿与上线证据。<br />
       时序接入、告警计算、健康度与 AI 在后续阶段交付。
     </div>
   </section>
@@ -174,14 +225,69 @@
       </div>
 
       <div style="margin-top:16px;display:flex;align-items:center;justify-content:space-between;gap:10px">
-        <button type="button" class="btn btn-sm btn-ghost" onclick={mockSso}>SSO 授权（mock）</button>
-        <span class="cell-muted">P2 接入真实 IdP</span>
+        <button
+          type="button"
+          class="btn btn-sm btn-ghost"
+          onclick={startSso}
+          disabled={ssoLoading || loading}
+          data-testid="login-sso"
+        >
+          {ssoLoading ? '正在获取授权入口…' : '能源平台 SSO 登录'}
+        </button>
+        <span class="cell-muted" data-testid="login-sso-mode">
+          {ssoMode ? `${ssoMode === 'mock' ? 'mock IdP' : 'OIDC'}${ssoMock ? ' · 未对接真实系统' : ''}` : 'P2 统一认证'}
+        </span>
       </div>
-      {#if ssoUrl}
+      {#if ssoUrl && !ssoLoading}
         <div class="info-banner" style="margin-top:10px;word-break:break-all">
-          mock authorizeUrl：<span class="cell-mono">{ssoUrl}</span>
+          authorizeUrl（state/nonce 由服务端一次性存储）：<span class="cell-mono">{ssoUrl}</span>
         </div>
       {/if}
+
+      <div style="margin-top:14px">
+        <button
+          type="button"
+          class="btn btn-sm btn-ghost"
+          onclick={() => (breakOpen = !breakOpen)}
+          data-testid="break-glass-toggle"
+        >
+          {breakOpen ? '收起应急登录' : '应急登录（break-glass）'}
+        </button>
+        {#if breakOpen}
+          <form class="login-form" style="margin-top:10px;gap:10px" onsubmit={submitBreakGlass} novalidate>
+            <div class="field">
+              <label for="break-reason">应急原因（必填，写入审计）</label>
+              <input
+                id="break-reason"
+                class="input"
+                name="reason"
+                maxlength="200"
+                placeholder="例如：生产事故应急排查"
+                bind:value={breakReason}
+                disabled={breakLoading}
+                data-testid="break-glass-reason"
+              />
+            </div>
+            {#if breakError}
+              <div class="error-banner" role="alert" data-testid="break-glass-error">
+                <span aria-hidden="true">!</span>
+                <div>
+                  {isApiError(breakError) ? breakError.message : breakError instanceof Error ? breakError.message : '应急登录失败'}
+                  {#if isApiError(breakError) && breakError.requestId}
+                    <span class="request-id">requestId: {breakError.requestId}</span>
+                  {/if}
+                </div>
+              </div>
+            {/if}
+            <button type="submit" class="btn btn-sm" disabled={breakLoading} data-testid="break-glass-submit">
+              {breakLoading ? '正在验证…' : '使用上方账号应急登录'}
+            </button>
+            <p class="field-hint">
+              默认关闭：未启用时返回 403 BREAK_GLASS_DISABLED；仅 ADMIN 且审计写失败返回 503 AUDIT_UNAVAILABLE。
+            </p>
+          </form>
+        {/if}
+      </div>
 
       <p class="login-foot">
         登录即代表你同意平台审计策略。连续失败可能触发 5 次/分钟/IP 限流。<br />

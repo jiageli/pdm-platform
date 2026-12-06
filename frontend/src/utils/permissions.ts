@@ -33,7 +33,10 @@ export const PERMISSIONS = {
   aiDiagnose: 'ai:diagnose',
   aiAsk: 'ai:ask',
   knowledgeRead: 'knowledge:read',
-  knowledgeWrite: 'knowledge:write'
+  knowledgeWrite: 'knowledge:write',
+  // P2
+  integrationRead: 'integration:read',
+  integrationWrite: 'integration:write'
 } as const
 
 export type PermissionCode = (typeof PERMISSIONS)[keyof typeof PERMISSIONS]

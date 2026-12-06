@@ -2,7 +2,7 @@
 // PDM P0-A mock API：零依赖 Node HTTP 服务，覆盖 openapi.yaml 的主数据/导入/审计路径。
 // 仅用于前端联调、组件验收与 smoke，不替代后端实现，不写真实业务库。
 import http from 'node:http'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 
 const READONLY_PERMISSIONS = [
   'equipment:read', 'parameter:read', 'sensor:read', 'point:read',
@@ -95,10 +95,23 @@ export const MENUS = [
   { id: 'hazards', title: '隐患清单', path: '/hazards', icon: '⚐', permission: 'hazard:read' },
   { id: 'workorders', title: '工单中心', path: '/workorders', icon: '☑', permission: 'workorder:read' },
   { id: 'qa', title: '智能问答', path: '/ai/qa', icon: '✦', permission: 'ai:ask' },
-  { id: 'knowledge', title: '知识库', path: '/knowledge', icon: '▤', permission: 'knowledge:read' }
+  { id: 'knowledge', title: '知识库', path: '/knowledge', icon: '▤', permission: 'knowledge:read' },
+  { id: 'integration', title: '集成状态', path: '/integration', icon: '⇄', permission: 'integration:read', platformCode: 'pdm.integration', sort: 90 }
 ]
 
 const now = () => new Date().toISOString()
+
+function buildVersion() {
+  return {
+    service: 'pdm-backend',
+    version: '0.3.0-p2',
+    commit: 'mock-p2-commit',
+    builtAt: now(),
+    imageDigest: 'sha256:' + createHash('sha256').update('pdm-mock-p2').digest('hex'),
+    phase: 'P2',
+    integration: { ssoMode: 'mock', platformMode: 'mock', modelMode: 'stub', mock: true }
+  }
+}
 const permFor = (user) => ROLE_PERMISSIONS[user.roles[0]] || []
 const hasPerm = (user, permission) => permFor(user).includes('*') || permFor(user).includes(permission)
 
@@ -121,6 +134,21 @@ function createState() {
     quality: [],
     health: new Map(),
     deviceTokens: new Map(),
+    // P2 集成状态：显式 mock，默认 CLOSED；可用 /_mock/model/failures 注入熔断。
+    ssoLastLoginAt: null,
+    lastSyncBatchId: null,
+    lastSyncAt: null,
+    modelStatus: {
+      mode: 'stub',
+      circuit: 'CLOSED',
+      consecutiveFailures: 0,
+      lastProbeAt: null,
+      lastSuccessAt: null,
+      modelVersion: 'rules-stub-v1',
+      mock: true,
+      mockVersion: 'mock-model-v1',
+      cooldownUntil: null
+    },
     faults: [],
     hazards: [],
     workorders: [],
@@ -209,7 +237,7 @@ function parseBody(req) {
 
 function writeCors(res) {
   res.setHeader('X-PDM-Mock', 'true')
-  res.setHeader('X-PDM-Mock-Version', 'p1-mock-1')
+  res.setHeader('X-PDM-Mock-Version', 'p2-mock-1')
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Request-ID, X-Device-Token')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
@@ -1305,6 +1333,8 @@ function buildAdvice(state, diagnosis, input) {
 export function createMockServer() {
   const state = createState()
   const sessions = new Map()
+  const ssoStates = new Map()
+  const ssoTickets = new Map()
 
   const server = http.createServer(async (req, res) => {
     res.req = req
@@ -1321,7 +1351,31 @@ export function createMockServer() {
 
     try {
       if (path === '/api/v1/health' && method === 'GET') {
-        return send(res, 200, { status: 'UP', service: 'pdm-mock', phase: 'P0-B', time: now(), components: { db: 'UP', redis: 'UP', timeseries: 'MEMORY' } })
+        return send(res, 200, { status: 'UP', service: 'pdm-mock', phase: 'P2', time: now(), components: { db: 'UP', redis: 'UP', timeseries: 'MEMORY' } })
+      }
+      if (path === '/api/v1/version' && method === 'GET') {
+        return send(res, 200, buildVersion())
+      }
+      if (path === '/api/v1/_mock/model/failures' && method === 'POST') {
+        const count = Math.min(10, Math.max(1, Number(json?.count || 1)))
+        state.modelStatus.consecutiveFailures += count
+        state.modelStatus.lastProbeAt = now()
+        if (state.modelStatus.consecutiveFailures >= 3) {
+          state.modelStatus.circuit = 'OPEN'
+          state.modelStatus.cooldownUntil = new Date(Date.now() + 60_000).toISOString()
+        }
+        return send(res, 200, { ...state.modelStatus, mock: true, mockVersion: 'mock-model-v1' })
+      }
+      if (path === '/api/v1/_mock/model/recover' && method === 'POST') {
+        state.modelStatus = {
+          ...state.modelStatus,
+          circuit: 'CLOSED',
+          consecutiveFailures: 0,
+          lastProbeAt: now(),
+          lastSuccessAt: now(),
+          cooldownUntil: null
+        }
+        return send(res, 200, { ...state.modelStatus, mock: true, mockVersion: 'mock-model-v1' })
       }
       if (path === '/api/v1/auth/login' && method === 'POST') {
         if (!json || !json.username || !json.password || json.password.length < 8) {
@@ -1331,6 +1385,7 @@ export function createMockServer() {
         if (!found) return fail(res, 401, 'INVALID_CREDENTIALS', '用户名或密码错误')
         const nextToken = `mock-token-${found.username}-${Date.now()}`
         sessions.set(nextToken, found)
+        state.ssoLastLoginAt = now()
         const permissions = permFor(found)
         const menus = MENUS.filter((menu) => hasPerm(found, menu.permission))
         return send(res, 200, {
@@ -1342,7 +1397,70 @@ export function createMockServer() {
         })
       }
       if (path === '/api/v1/auth/sso/authorize' && method === 'GET') {
-        return send(res, 200, { mode: 'mock', authorizeUrl: 'https://sso.mock.local/authorize?client=pdm', state: 'mock-state' })
+        const stateHex = randomBytes(16).toString('hex')
+        const nonce = randomBytes(16).toString('hex')
+        const redirect = url.searchParams.get('redirect') || '/dashboard'
+        ssoStates.set(stateHex, { nonce, redirect, code: null, createdAt: Date.now() })
+        return send(res, 200, {
+          mode: 'mock',
+          authorizeUrl: `/api/v1/_mock/sso/authorize?state=${stateHex}&nonce=${nonce}`,
+          state: stateHex,
+          nonce,
+          expiresAt: new Date(Date.now() + 300_000).toISOString(),
+          mock: true,
+          mockVersion: 'mock-sso-v1'
+        })
+      }
+      if (path === '/api/v1/_mock/sso/authorize' && method === 'GET') {
+        const stateHex = url.searchParams.get('state') || ''
+        const nonce = url.searchParams.get('nonce') || ''
+        const entry = ssoStates.get(stateHex)
+        if (!entry || entry.nonce !== nonce) {
+          return fail(res, 401, 'SSO_STATE_INVALID', 'state/nonce 无效（mock）')
+        }
+        entry.code = randomBytes(16).toString('hex')
+        return send(res, 302, null, {
+          Location: `/api/v1/auth/sso/callback?code=${entry.code}&state=${stateHex}`
+        })
+      }
+      if (path === '/api/v1/auth/sso/callback' && method === 'GET') {
+        const stateHex = url.searchParams.get('state') || ''
+        const code = url.searchParams.get('code') || ''
+        const entry = ssoStates.get(stateHex)
+        if (!entry || entry.nonce === undefined) {
+          return fail(res, 401, 'SSO_STATE_INVALID', 'state 无效或已消费（mock）')
+        }
+        if (!code || !entry.code || code !== entry.code) {
+          return fail(res, 401, 'SSO_CODE_INVALID', '授权码无效（mock）')
+        }
+        ssoStates.delete(stateHex)
+        const ticket = randomBytes(32).toString('hex')
+        ssoTickets.set(ticket, { userId: '1', expiresAt: Date.now() + 60_000 })
+        return send(res, 302, null, { Location: `/sso/callback?ticket=${ticket}` })
+      }
+      if (path === '/api/v1/auth/sso/exchange' && method === 'POST') {
+        const ticket = String(json?.ticket || '')
+        const entry = ssoTickets.get(ticket)
+        // GETDEL：无论成功与否先删除，重放必然 401。
+        if (ticket) ssoTickets.delete(ticket)
+        if (!entry || entry.expiresAt < Date.now()) {
+          return fail(res, 401, 'SSO_TICKET_INVALID', '登录票据无效或已过期')
+        }
+        const found = USERS.find((item) => item.id === entry.userId)
+        if (!found) return fail(res, 403, 'SSO_USER_UNMAPPED', '平台用户未映射')
+        const nextToken = `mock-sso-token-${found.username}-${Date.now()}`
+        sessions.set(nextToken, found)
+        state.ssoLastLoginAt = now()
+        return send(res, 200, {
+          token: nextToken,
+          expiresAt: new Date(Date.now() + 8 * 3600 * 1000).toISOString(),
+          user: publicUser(found),
+          permissions: permFor(found),
+          menus: MENUS.filter((menu) => hasPerm(found, menu.permission))
+        })
+      }
+      if (path === '/api/v1/auth/break-glass' && method === 'POST') {
+        return fail(res, 403, 'BREAK_GLASS_DISABLED', 'break-glass 未启用（mock 默认关闭）')
       }
       const devicePrincipal = resolveDevicePrincipal(state, req)
       if (!user && !devicePrincipal) return fail(res, 401, 'UNAUTHORIZED', '未登录或 token 已失效')
@@ -1376,6 +1494,40 @@ export function createMockServer() {
       }
       if (path === '/api/v1/menus' && method === 'GET') {
         return send(res, 200, { items: MENUS.filter((menu) => hasPerm(user, menu.permission)) })
+      }
+      if (path === '/api/v1/integration/status' && method === 'GET') {
+        if (!hasPerm(user, 'integration:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        return send(res, 200, {
+          env: 'dev',
+          sso: { mode: 'mock', mock: true, lastLoginAt: state.ssoLastLoginAt },
+          platform: {
+            mode: 'mock',
+            mock: true,
+            lastSyncBatchId: state.lastSyncBatchId,
+            lastSyncAt: state.lastSyncAt,
+            outboxPending: 0,
+            outboxFailed: 0,
+            streamClients: 0
+          },
+          model: { ...state.modelStatus, mock: true, mockVersion: 'mock-model-v1' },
+          build: buildVersion()
+        })
+      }
+      if (path === '/api/v1/integration/model/status' && method === 'GET') {
+        if (!hasPerm(user, 'integration:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        return send(res, 200, { ...state.modelStatus, mock: true, mockVersion: 'mock-model-v1' })
+      }
+      if (path === '/api/v1/integration/model/probe' && method === 'POST') {
+        if (!hasPerm(user, 'integration:write')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        state.modelStatus = {
+          ...state.modelStatus,
+          circuit: 'CLOSED',
+          consecutiveFailures: 0,
+          lastProbeAt: now(),
+          lastSuccessAt: now(),
+          cooldownUntil: null
+        }
+        return send(res, 200, { ...state.modelStatus, mock: true, mockVersion: 'mock-model-v1' })
       }
       if (path === '/api/v1/orgs/tree' && method === 'GET') {
         const scope = scopeIds(user)
@@ -2613,6 +2765,28 @@ export function createMockServer() {
         const advice = buildAdvice(state, diagnosis, json || {})
         diagnosis.adviceId = advice.id
         return send(res, 200, advice)
+      }
+      const adviceCompensateMatch = path.match(/^\/api\/v1\/ai\/advices\/(\d+)\/compensate$/)
+      if (adviceCompensateMatch && method === 'POST') {
+        if (!hasPerm(user, 'ai:diagnose')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const target = state.advices.find((item) => item.id === adviceCompensateMatch[1])
+        if (!target) return fail(res, 404, 'NOT_FOUND', '建议不存在')
+        if (target.status !== 'FAILED' && !target.retryable) {
+          return fail(res, 409, 'COMPENSATION_NOT_ALLOWED', '建议状态不允许补偿')
+        }
+        if (!state.compensations) state.compensations = new Map()
+        const previous = state.compensations.get(target.id)
+        const attempts = previous ? previous.attempts + 1 : 1
+        const result = {
+          adviceId: target.id,
+          requestId: `cmp:${target.id}`,
+          status: attempts >= 3 ? 'FAILED' : 'PENDING',
+          attempts,
+          mock: true,
+          updatedAt: now()
+        }
+        state.compensations.set(target.id, result)
+        return send(res, 200, result)
       }
       const adviceRetryMatch = path.match(/^\/api\/v1\/ai\/advices\/(\d+)\/retry$/)
       if (adviceRetryMatch && method === 'POST') {

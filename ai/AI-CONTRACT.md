@@ -1,11 +1,16 @@
-# AI-CONTRACT — PDM AI Service（AI-02 / AI-03，P1）
+# AI-CONTRACT — PDM AI Service（AI-02 / AI-03；P1 能力，P2 集成口径）
 
 > 服务：`pdm-ai`｜容器端口：`8090`（compose 仅映射 `127.0.0.1`）
 > `GET /health` 保持 P0-A 契约不变；AI-02/AI-03 为**P1 加法接口**，默认**不挂载**，
 > 显式 `PDM_AI_ENABLE_V1=true` + `PDM_AI_API_TOKEN` 后由 backend 内网调用。P0-B 的
 > 时序、告警、健康度主流程不依赖本服务。
-> P1 状态：`OK/DEGRADED/FAILED/BLOCKED/NO_HIT/NO_MECHANISM`；规则兜底不得标 `OK`；
+> 状态：`OK/DEGRADED/FAILED/BLOCKED/NO_HIT/NO_MECHANISM`；规则兜底不得标 `OK`；
 > 引用只允许本次 Top5 命中的 `sourceId/chunkId`；`webEnabled=true` 一律 400。
+>
+> **P2 口径**：AI 服务仍是内网 P1 能力面，不新增公网接口；P2 的模型服务心跳、
+> 3 次失败熔断、补偿幂等由 backend 的 `integration/model` 模块承担（见 P2 需求 F5）。
+> AI 侧只做兼容与如实标注：接受 P2 变量名 `PDM_MODEL_MODE`，`/v1/contracts` 不再把
+> remote 配置标成 mock，也不再把 `rules-stub-v1` 冒充远程模型版本。
 
 ## 0. 暴露策略（P0-B）
 
@@ -238,6 +243,18 @@
 - 多知识库：`knowledgeBaseIds` 为空=全部；未知 ID=无命中。
 - 预置知识库：`ai/knowledge/{rotating,electrical,pump,safety,general}/*.md`。
 
+## 5.1 P2 兼容口径
+
+| 项 | P1 | P2 |
+|---|---|---|
+| 机理开关 | `PDM_MECHANISM_MODE=stub/mock/remote` | 追加 `PDM_MODEL_MODE=stub/remote` 别名；两者同时存在时 `PDM_MECHANISM_MODE` 优先 |
+| `/v1/contracts` 的 `capabilities.mechanism` | `mock` 仅按 mode 推导，remote 也标 `mock=true` | 只有 stub/mock 或实际降级才标 `mock=true`；remote 已配置时 `mock=false`，`modelVersion/mockVersion=null`，另给出 `fallbackVersion=rules-stub-v1` |
+| 每个 AI-02 响应 | `mechanism.mock/modelVersion` | 保持不变；stub/夹具/远程失败均 `mock=true` 且带版本 |
+| 心跳/熔断/补偿 | 仅 LLM 路由熔断 | AI 不重复实现 FR-22；backend `/api/v1/integration/model/*` 负责，AI 的 LLM 熔断仍由 `/v1/routing` 暴露 |
+
+`PDM_MODEL_MODE` 只影响机理适配器，不会改变 `/health` 四字段、AI-02/03 响应结构或
+`PDM_AI_ENABLE_V1` 默认关闭的暴露策略。
+
 ## 6. LLM 路由与降级
 
 | 配置 | 变量 |
@@ -249,7 +266,7 @@
 | 总预算 | `PDM_LLM_TOTAL_BUDGET_SECONDS`，默认 `12`；超预算立即停止并降级 |
 | 熔断 | `PDM_LLM_CIRCUIT_FAILURES=3`，`PDM_LLM_CIRCUIT_COOLDOWN_SECONDS=60` |
 | 思考模式 | `PDM_LLM_DISABLE_THINKING`，默认 `true`；请求体带 `chat_template_kwargs.enable_thinking=false`，provider 返回 400 时自动去掉该扩展重试一次 |
-| 机理服务 | `PDM_MODEL_SERVICE_URL` 或 `MODEL_SERVICE_URL`；`PDM_MECHANISM_MODE=stub|mock|remote` |
+| 机理服务 | `PDM_MODEL_SERVICE_URL` 或 `MODEL_SERVICE_URL`；`PDM_MECHANISM_MODE=stub/mock/remote` |
 | 嵌入 | `PDM_EMBEDDING_BASE_URL/API_KEY/MODEL`（可选） |
 
 行为：主模型失败自动切备用模型（本环境主 `DeepSeek-V4.1-Flash-1017`、备
@@ -295,7 +312,9 @@ PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v
 无命中「不知道」、`NO_MECHANISM/FAILED` 真实状态、`webEnabled` 拒绝、密钥与用户原文不入响应/日志。
 单元测试中的模型路径使用 `httpx.MockTransport`；真实端点证据由独立 C-14 脚本在进程级
 HTTP 上执行，并与 mock 分列，不在自动化测试中依赖外网。
-2026-12 本仓库实测：`pytest -q` = 85 passed, 0 skipped；`unittest discover` = 85 tests OK。
+2026-12 本仓库实测（P2 回归）：`pytest -q` = 94 passed, 0 skipped；
+`unittest discover` = 94 tests OK。新增 `tests/test_p2_ai_contract.py` 固定
+`PDM_MODEL_MODE` 兼容、mock/版本标注与 remote 不冒充 mock 的语义。
 
 ## 10. 已知限制
 
@@ -306,7 +325,8 @@ HTTP 上执行，并与 mock 分列，不在自动化测试中依赖外网。
 - embedding 路径仅实现 OpenAI 兼容协议，未在真实服务上验收。
 - 单实例内存 BM25；知识库规模大时需换持久化检索/向量库。
 - AI 服务仅回环映射；完整 JWT/RBAC/租户校验由 backend 完成，AI 侧用 `PDM_AI_API_TOKEN` 准入。
-- 真实 LLM 已在 2026-12-05 注入环境上执行（主/备/10 s 超时/熔断，见 `ai-report.md` §7）；
-  模型响应原文不落盘；证据只保留状态、长度、引用 ID、模型名、耗时与响应 SHA-256，不写入仓库、报告或日志。
+- P1 曾在注入环境执行真实 LLM 调用（主/备/10 s 超时/熔断）。本 P2 节点环境未注入
+  `PDM_LLM_API_KEY`，因此未执行真实调用；报告中的模型路径证据均标注为 mock。
+  模型响应原文不落盘；证据只保留状态、长度、引用 ID、模型名、耗时与响应 SHA-256。
 - 真实模型为推理模型，关闭思考后主模型单次诊断约 5–10 s，仍可能因网关排队触发 10 s 超时并
   合法降级为 `DEGRADED/LLM_TIMEOUT`；这不是 mock 结果。

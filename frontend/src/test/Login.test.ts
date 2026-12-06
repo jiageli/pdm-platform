@@ -2,16 +2,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import { ApiError } from '../api/client'
-import { login } from '../api/auth'
+import { breakGlassLogin, getSsoAuthorizeUrl, login } from '../api/auth'
 import Login from '../views/Login.svelte'
 import { auth, clearSession } from '../stores/auth'
 import { setTestAuth } from './helpers'
+import { assignLocation } from '../utils/navigation'
+
+vi.mock('../utils/navigation', () => ({ assignLocation: vi.fn() }))
 
 vi.mock('../api/auth', () => ({
   login: vi.fn(),
   logout: vi.fn(),
   getMe: vi.fn(),
-  getSsoAuthorizeUrl: vi.fn()
+  getSsoAuthorizeUrl: vi.fn(),
+  exchangeSsoTicket: vi.fn(),
+  breakGlassLogin: vi.fn()
 }))
 
 const session = {
@@ -34,6 +39,9 @@ describe('登录表单', () => {
     clearSession()
     window.history.replaceState({}, '', '/login')
     vi.mocked(login).mockReset()
+    vi.mocked(getSsoAuthorizeUrl).mockReset()
+    vi.mocked(breakGlassLogin).mockReset()
+    vi.mocked(assignLocation).mockReset()
   })
 
   it('提交账号密码成功后写入会话并跳转 dashboard', async () => {
@@ -104,5 +112,69 @@ describe('登录表单', () => {
     render(Login)
     await waitFor(() => expect(window.location.pathname).toBe('/dashboard'))
     expect(auth).toBeTruthy()
+  })
+
+  it('SSO：服务端返回 state/nonce 后整页跳转 authorizeUrl，并标注 mock', async () => {
+    vi.mocked(getSsoAuthorizeUrl).mockResolvedValue({
+      mode: 'mock',
+      authorizeUrl: '/api/v1/_mock/sso/authorize?state=0123456789abcdef0123456789abcdef&nonce=fedcba9876543210fedcba9876543210',
+      state: '0123456789abcdef0123456789abcdef',
+      nonce: 'fedcba9876543210fedcba9876543210',
+      expiresAt: '2026-12-06T00:00:00Z',
+      mock: true,
+      mockVersion: 'mock-sso-v1'
+    })
+    const user = userEvent.setup()
+    render(Login)
+
+    await user.click(screen.getByTestId('login-sso'))
+
+    await waitFor(() =>
+      expect(assignLocation).toHaveBeenCalledWith(
+        '/api/v1/_mock/sso/authorize?state=0123456789abcdef0123456789abcdef&nonce=fedcba9876543210fedcba9876543210'
+      )
+    )
+    expect(vi.mocked(getSsoAuthorizeUrl)).toHaveBeenCalledWith('/dashboard')
+    expect(screen.getByTestId('login-sso-mode')).toHaveTextContent('mock IdP · 未对接真实系统')
+  })
+
+  it('SSO 错误显示 requestId，不写入 token', async () => {
+    vi.mocked(getSsoAuthorizeUrl).mockRejectedValue(
+      new ApiError({ code: 'SSO_UNAVAILABLE', message: 'SSO 服务不可用', requestId: 'req-sso-1' }, 503)
+    )
+    const user = userEvent.setup()
+    render(Login)
+
+    await user.click(screen.getByTestId('login-sso'))
+
+    const alert = await screen.findByTestId('login-error')
+    expect(alert).toHaveTextContent('SSO 服务不可用')
+    expect(alert).toHaveTextContent('req-sso-1')
+    expect(window.localStorage.getItem('pdm_token')).toBeNull()
+    expect(assignLocation).not.toHaveBeenCalled()
+  })
+
+  it('break-glass 默认关闭：403 BREAK_GLASS_DISABLED 显示原因与 requestId', async () => {
+    vi.mocked(breakGlassLogin).mockRejectedValue(
+      new ApiError({ code: 'BREAK_GLASS_DISABLED', message: 'break-glass 未启用', requestId: 'req-bg-1' }, 403)
+    )
+    const user = userEvent.setup()
+    render(Login)
+
+    await user.type(screen.getByTestId('login-username'), 'admin')
+    await user.type(screen.getByTestId('login-password'), 'password123')
+    await user.click(screen.getByTestId('break-glass-toggle'))
+    await user.type(screen.getByTestId('break-glass-reason'), '生产事故应急排查')
+    await user.click(screen.getByTestId('break-glass-submit'))
+
+    const alert = await screen.findByTestId('break-glass-error')
+    expect(alert).toHaveTextContent('break-glass 未启用')
+    expect(alert).toHaveTextContent('req-bg-1')
+    expect(vi.mocked(breakGlassLogin)).toHaveBeenCalledWith({
+      username: 'admin',
+      password: 'password123',
+      reason: '生产事故应急排查'
+    })
+    expect(window.localStorage.getItem('pdm_token')).toBeNull()
   })
 })
