@@ -184,5 +184,10 @@ $ROWS
 EOF
 
 cp test-report.md "$EV/d14-test-report.txt"
+# Keep the machine-readable evidence pointer in lockstep with the report.
+# The previous file still named commit 3833315 while the matrix moved on.
+cat > test-evidence.json <<JSON
+{"codeCommit":"$COMMIT","testReport":"test-report.md","imageDigest":"$DIGEST","generatedAt":"$TS","note":"evidence commit only adds report/evidence; code content equals codeCommit"}
+JSON
 echo "test-report: wrote test-report.md commit=$COMMIT digest=$DIGEST overall=$([ "$OVERALL" = 0 ] && echo PASS || echo FAIL)"
 exit "$OVERALL"
