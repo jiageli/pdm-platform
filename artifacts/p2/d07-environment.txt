@@ -1,0 +1,28 @@
+generated_at=2026-12-06T09:11:53Z
+image_digest=sha256:f784f9615bfb1e09b06970889772f432a23cd383f611efe5d0231b3f750afaf3
+--- cpu ---
+CPU(s):                             16
+Model name:                         Intel(R) Xeon(R) Platinum 8378C CPU @ 2.80GHz
+BIOS Model name:                    Standard PC (i440FX + PIIX, 1996)  CPU @ 2.0GHz
+Thread(s) per core:                 2
+Core(s) per socket:                 4
+Socket(s):                          2
+--- memory ---
+               total        used        free      shared  buff/cache   available
+Mem:            30Gi        17Gi       4.3Gi       297Mi       9.9Gi        13Gi
+Swap:             0B          0B          0B
+--- disk ---
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/sdb1      1007G  795G  161G  84% /workspace
+overlay        1007G  795G  161G  84% /
+--- docker ---
+ Server Version: 20.10.24+dfsg1
+ Storage Driver: vfs
+ Cgroup Driver: cgroupfs
+ Cgroup Version: 1
+ CPUs: 16
+ Total Memory: 30.64GiB
+--- mysql ---
+innodb_flush_log_at_trx_commit	2
+max_connections	500
+sync_binlog	0

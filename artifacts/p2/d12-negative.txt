@@ -1,0 +1,11 @@
+D-12 negative self-test: GOVULNCHECK_BIN=/bin/false must NOT pass
+cmd=GOVULNCHECK_BIN=/bin/false bash scripts/security-scan.sh
+started=2026-12-06T07:20:08Z
+exit=3
+expect=non-zero (3 = execution/load failure)
+scan_failed=true
+failure_json={"scanComplete":false,"scanFailed":true,"govulncheckExit":1}
+--- scanner output ---
+security-scan: govulncheck load/exec failure exit=1 (scan_failed=true, exit 3)
+--- conclusion ---
+PASS: failure was not swallowed (exit=3)

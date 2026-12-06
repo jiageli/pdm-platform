@@ -44,10 +44,6 @@ func (s *Service) OrgTree(ctx context.Context, p *auth.Principal) (model.OrgTree
 	return model.OrgTreeResponse{Items: roots}, nil
 }
 
-func (s *Service) Menus(p *auth.Principal) model.MenuResponse {
-	return model.MenuResponse{Items: auth.MenuFor(p.Permissions)}
-}
-
 func sortIDs(ids []model.ID) {
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 }

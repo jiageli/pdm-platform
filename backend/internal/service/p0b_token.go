@@ -79,8 +79,12 @@ func (s *Service) CreateDeviceToken(ctx context.Context, p *auth.Principal, rawE
 	}
 	plain := deviceTokenPrefix + hex.EncodeToString(buf)
 	now := time.Now().UTC()
+	prefix := plain
+	if len(prefix) > 12 {
+		prefix = prefix[:12]
+	}
 	cred := model.DeviceCredential{
-		EquipmentID: eq.ID, Name: name, TokenPrefix: plain[:len(deviceTokenPrefix)+8],
+		EquipmentID: eq.ID, Name: name, TokenPrefix: prefix,
 		TokenSHA256: sha256Hex(plain), Status: model.DeviceCredentialActive,
 		ExpiresAt: now.AddDate(0, 0, ttl), CreatedAt: now,
 	}

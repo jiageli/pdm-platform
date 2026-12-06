@@ -1,0 +1,25 @@
+{
+ "generatedAt": "2026-12-06T07:19:47Z",
+ "imageDigest": "sha256:f784f9615bfb1e09b06970889772f432a23cd383f611efe5d0231b3f750afaf3",
+ "scanComplete": true,
+ "scanFailed": false,
+ "exitCode": 0,
+ "highFindings": 0,
+ "tools": [
+  {
+   "name": "govulncheck",
+   "scanComplete": true,
+   "exitCode": 0,
+   "summary": "No reachable vulnerabilities found (function-level=0, advisories=7, ids=GO-2026-4762,GO-2026-5471,GO-2026-6061,GO-2026-6348,GO-2026-6441,GO-2026-6443,GO-2026-6695)",
+   "highFindings": 0
+  },
+  {
+   "name": "secret-scan",
+   "scanComplete": true,
+   "exitCode": 0,
+   "summary": "filesScanned=352 hits=0",
+   "highFindings": 0
+  }
+ ],
+ "secretHits": []
+}

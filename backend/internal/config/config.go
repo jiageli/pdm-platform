@@ -17,6 +17,7 @@ type Config struct {
 	Addr            string
 	DBDriver        string
 	DBDSN           string
+	DBMaxOpenConns  int
 	AutoMigrate     bool
 	RedisAddr       string
 	RedisPassword   string
@@ -64,6 +65,38 @@ type Config struct {
 	ModelServiceURL  string
 	MechanismTimeout time.Duration
 	P1WorkerEnabled  bool
+
+	// P2 platform integration. Integration mode is explicit per adapter:
+	// mock/stub must be visible in every response and never presented as a
+	// real integration. Secrets stay environment-only.
+	PublicBaseURL            string
+	FrontendURL              string
+	SSOClientID              string
+	SSOClientSecret          string
+	SSOOIDCIssuer            string
+	SSOOIDCAuthorizeURL      string
+	SSOOIDCTokenURL          string
+	SSOOIDCUserinfoURL       string
+	SSOOIDCJWKSURL           string
+	SSORedirectURI           string
+	SSOScopes                string
+	PlatformMode             string
+	PlatformBaseURL          string
+	PlatformToken            string
+	PlatformSigningSecret    string
+	PlatformStreamToken      string
+	MockAllow                bool
+	ModelMode                string
+	ModelProbeInterval       time.Duration
+	ModelCircuitCooldown     time.Duration
+	ModelFailureThreshold    int
+	BreakGlassEnabled        bool
+	AuditFailInject          bool
+	IntegrationWorkerEnabled bool
+	ImageDigest              string
+	BuildVersion             string
+	BuildCommit              string
+	BuildBuiltAt             string
 }
 
 func Load() (*Config, error) {
@@ -72,6 +105,7 @@ func Load() (*Config, error) {
 		Addr:            env("PDM_ADDR", ":8080"),
 		DBDriver:        strings.ToLower(env("PDM_DB_DRIVER", "sqlite")),
 		DBDSN:           os.Getenv("PDM_DB_DSN"),
+		DBMaxOpenConns:  envInt("PDM_DB_MAX_OPEN_CONNS", 100),
 		AutoMigrate:     envBool("PDM_AUTO_MIGRATE", true),
 		RedisAddr:       os.Getenv("PDM_REDIS_ADDR"),
 		RedisPassword:   os.Getenv("PDM_REDIS_PASSWORD"),
@@ -110,12 +144,44 @@ func Load() (*Config, error) {
 		ModelServiceURL:  os.Getenv("PDM_MODEL_SERVICE_URL"),
 		MechanismTimeout: envDuration("PDM_MODEL_TIMEOUT_SECONDS", 10*time.Second),
 		P1WorkerEnabled:  envBool("PDM_P1_WORKER_ENABLED", true),
+
+		PublicBaseURL:            env("PDM_PUBLIC_BASE_URL", "http://127.0.0.1:30030"),
+		FrontendURL:              env("PDM_FRONTEND_URL", "http://127.0.0.1:30030"),
+		SSOClientID:              os.Getenv("PDM_SSO_CLIENT_ID"),
+		SSOClientSecret:          os.Getenv("PDM_SSO_CLIENT_SECRET"),
+		SSOOIDCIssuer:            os.Getenv("PDM_OIDC_ISSUER"),
+		SSOOIDCAuthorizeURL:      os.Getenv("PDM_OIDC_AUTHORIZE_URL"),
+		SSOOIDCTokenURL:          os.Getenv("PDM_OIDC_TOKEN_URL"),
+		SSOOIDCUserinfoURL:       os.Getenv("PDM_OIDC_USERINFO_URL"),
+		SSOOIDCJWKSURL:           os.Getenv("PDM_OIDC_JWKS_URL"),
+		SSORedirectURI:           env("PDM_SSO_REDIRECT_URI", env("PDM_PUBLIC_BASE_URL", "http://127.0.0.1:30030")+"/api/v1/auth/sso/callback"),
+		SSOScopes:                env("PDM_SSO_SCOPES", "openid profile email"),
+		PlatformMode:             strings.ToLower(env("PDM_PLATFORM_MODE", "mock")),
+		PlatformBaseURL:          os.Getenv("PDM_PLATFORM_BASE_URL"),
+		PlatformToken:            os.Getenv("PDM_PLATFORM_TOKEN"),
+		PlatformSigningSecret:    os.Getenv("PDM_PLATFORM_SIGNING_SECRET"),
+		PlatformStreamToken:      os.Getenv("PDM_PLATFORM_STREAM_TOKEN"),
+		MockAllow:                envBool("PDM_MOCK_ALLOW", false),
+		ModelMode:                strings.ToLower(env("PDM_MODEL_MODE", "stub")),
+		ModelProbeInterval:       envDuration("PDM_MODEL_PROBE_INTERVAL", 30*time.Second),
+		ModelCircuitCooldown:     envDuration("PDM_MODEL_CIRCUIT_COOLDOWN", 60*time.Second),
+		ModelFailureThreshold:    envInt("PDM_MODEL_FAILURE_THRESHOLD", 3),
+		BreakGlassEnabled:        envBool("PDM_BREAK_GLASS_ENABLED", false),
+		AuditFailInject:          envBool("PDM_AUDIT_FAIL_INJECT", false),
+		IntegrationWorkerEnabled: envBool("PDM_INTEGRATION_WORKER_ENABLED", true),
+		ImageDigest:              env("PDM_IMAGE_DIGEST", "sha256:"+strings.Repeat("0", 64)),
+		BuildVersion:             env("PDM_BUILD_VERSION", "0.3.0-p2"),
+		BuildCommit:              env("PDM_BUILD_COMMIT", "unknown"),
+		BuildBuiltAt:             env("PDM_BUILD_BUILT_AT", "1970-01-01T00:00:00Z"),
 	}
 	if c.DBDriver == "" {
 		c.DBDriver = "sqlite"
 	}
 	if c.DBDriver != "mysql" && c.DBDriver != "sqlite" {
 		return nil, fmt.Errorf("PDM_DB_DRIVER must be mysql or sqlite, got %q", c.DBDriver)
+	}
+	if c.DBMaxOpenConns < 5 || c.DBMaxOpenConns > 300 {
+		return nil, fmt.Errorf("PDM_DB_MAX_OPEN_CONNS must be between 5 and 300")
 	}
 	if c.DBDriver == "sqlite" {
 		if c.DBDSN == "" {
@@ -250,6 +316,65 @@ func Load() (*Config, error) {
 	}
 	if c.MechanismTimeout <= 0 || c.MechanismTimeout > 30*time.Second {
 		return nil, fmt.Errorf("PDM_MODEL_TIMEOUT_SECONDS must be between 1s and 30s")
+	}
+	switch c.SSOMode {
+	case "mock", "oidc":
+	default:
+		return nil, fmt.Errorf("PDM_SSO_MODE must be mock or oidc")
+	}
+	switch c.PlatformMode {
+	case "mock", "real":
+	default:
+		return nil, fmt.Errorf("PDM_PLATFORM_MODE must be mock or real")
+	}
+	switch c.ModelMode {
+	case "stub", "remote":
+	default:
+		return nil, fmt.Errorf("PDM_MODEL_MODE must be stub or remote")
+	}
+	if c.PlatformMode == "real" {
+		if strings.TrimSpace(c.PlatformBaseURL) == "" {
+			return nil, fmt.Errorf("PDM_PLATFORM_BASE_URL is required when PDM_PLATFORM_MODE=real")
+		}
+		if err := checkSecret("PDM_PLATFORM_TOKEN", c.PlatformToken, 16); err != nil {
+			return nil, err
+		}
+		if err := checkSecret("PDM_PLATFORM_SIGNING_SECRET", c.PlatformSigningSecret, 16); err != nil {
+			return nil, err
+		}
+		if err := checkSecret("PDM_PLATFORM_STREAM_TOKEN", c.PlatformStreamToken, 16); err != nil {
+			return nil, err
+		}
+	}
+	if c.SSOMode == "oidc" && c.Env == "prod" {
+		if strings.TrimSpace(c.SSOClientID) == "" {
+			return nil, fmt.Errorf("PDM_SSO_CLIENT_ID is required when PDM_SSO_MODE=oidc")
+		}
+		if err := checkSecret("PDM_SSO_CLIENT_SECRET", c.SSOClientSecret, 8); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(c.SSOOIDCAuthorizeURL) == "" || strings.TrimSpace(c.SSOOIDCTokenURL) == "" || strings.TrimSpace(c.SSOOIDCUserinfoURL) == "" || strings.TrimSpace(c.SSOOIDCJWKSURL) == "" {
+			return nil, fmt.Errorf("PDM_OIDC_AUTHORIZE_URL, PDM_OIDC_TOKEN_URL, PDM_OIDC_USERINFO_URL and PDM_OIDC_JWKS_URL are required when PDM_SSO_MODE=oidc")
+		}
+	}
+	if !strings.HasPrefix(c.ImageDigest, "sha256:") || len(c.ImageDigest) != 71 {
+		return nil, fmt.Errorf("PDM_IMAGE_DIGEST must match sha256:<64 hex>")
+	}
+	if c.ModelProbeInterval < 5*time.Second || c.ModelProbeInterval > 10*time.Minute {
+		return nil, fmt.Errorf("PDM_MODEL_PROBE_INTERVAL must be between 5s and 10m")
+	}
+	if c.ModelCircuitCooldown < 5*time.Second || c.ModelCircuitCooldown > time.Hour {
+		return nil, fmt.Errorf("PDM_MODEL_CIRCUIT_COOLDOWN must be between 5s and 1h")
+	}
+	if c.ModelFailureThreshold < 1 || c.ModelFailureThreshold > 10 {
+		return nil, fmt.Errorf("PDM_MODEL_FAILURE_THRESHOLD must be between 1 and 10")
+	}
+	if c.Env == "prod" && c.MockAllow {
+		// Explicit opt-in is allowed but must be a deliberate deployment
+		// choice; the response/audit still labels every mock call.
+		if !envBool("PDM_MOCK_ALLOW_ACK", false) {
+			return nil, fmt.Errorf("PDM_MOCK_ALLOW=true in prod requires PDM_MOCK_ALLOW_ACK=true")
+		}
 	}
 	// An AI base URL without a token simply leaves the client disabled; this
 	// keeps a default compose value harmless when the P1 AI surface is off.

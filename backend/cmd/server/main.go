@@ -22,7 +22,7 @@ import (
 	"github.com/jiageli/pdm-platform/backend/internal/store"
 )
 
-const version = "0.2.0-p1"
+const version = "0.3.0-p2"
 
 func main() {
 	migrateOnly := flag.Bool("migrate", false, "apply migrations and seed data, then exit")
@@ -35,7 +35,7 @@ func main() {
 	}
 	log := observability.NewLogger(cfg.LogLevel)
 	klog.SetLogger(observability.NewKratosLogger(log))
-	log.Info("pdm-backend starting", "version", version, "phase", "P1", "env", cfg.Env, "addr", cfg.Addr, "dbDriver", cfg.DBDriver, "redisMode", cfg.RedisMode)
+	log.Info("pdm-backend starting", "version", version, "phase", "P2", "env", cfg.Env, "addr", cfg.Addr, "dbDriver", cfg.DBDriver, "redisMode", cfg.RedisMode)
 
 	st, err := store.Open(cfg, log)
 	if err != nil {
@@ -65,6 +65,7 @@ func main() {
 
 	go purgeLoop(ctx, svc, log)
 	go svc.StartP1Workers(ctx)
+	go svc.StartP2Workers(ctx)
 	if cfg.JobsEnabled {
 		jobs.New(svc.Ingest, cfg, log).Start(ctx)
 	}

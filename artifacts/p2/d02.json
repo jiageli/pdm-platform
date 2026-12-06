@@ -1,0 +1,15 @@
+{
+ "item": "D02",
+ "result": "PASS",
+ "checkedAt": "2026-12-06T07:16:59Z",
+ "baseUrl": "http://127.0.0.1:8080",
+ "imageDigest": "sha256:f784f9615bfb1e09b06970889772f432a23cd383f611efe5d0231b3f750afaf3",
+ "checks": {
+  "badState": 401,
+  "badNonce": 401,
+  "forgedCode": 401,
+  "setCookie": false,
+  "loginSuccessBefore": 1.0,
+  "loginSuccessAfter": 1.0
+ }
+}

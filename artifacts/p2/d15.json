@@ -1,0 +1,16 @@
+{
+ "item": "D15",
+ "result": "PASS",
+ "checkedAt": "2026-12-06T07:17:09Z",
+ "baseUrl": "http://127.0.0.1:8080",
+ "imageDigest": "sha256:f784f9615bfb1e09b06970889772f432a23cd383f611efe5d0231b3f750afaf3",
+ "checks": {
+  "tokenOnce": true,
+  "prefixLen": 12,
+  "sha256Length": 64,
+  "plaintextEqualityRows": 0,
+  "sha256EqualityRows": 1,
+  "dumpPlaintextHits": 0,
+  "digest": "d8a235dd8247e9f73a5ca65c3c591b9046d42c413c9edf1cbe9feccc0fdbec8b"
+ }
+}

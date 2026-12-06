@@ -1,0 +1,20 @@
+{
+ "accepted": 3600000,
+ "batchSeconds": 5,
+ "devices": 2000,
+ "elapsedSeconds": 1805.001597714,
+ "expectedPoints": 3600000,
+ "httpFailures": 0,
+ "hz": 1,
+ "lost": 0,
+ "maxEndToEndMs": 1235,
+ "maxIngestMs": 235,
+ "minutes": 30,
+ "mock": false,
+ "note": "HTTP telemetry ingest; DB row count checked independently by p2_loadtest.sh",
+ "p95EndToEndMs": 1005,
+ "p95IngestMs": 5,
+ "rejected": 0,
+ "requests": 720000,
+ "rps": 398.89161367605783
+}

@@ -79,6 +79,9 @@ func (s *Store) migrateSQLite() error {
 		&model.HealthChange{}, &model.EquipmentEvent{}, &model.AIDiagnosis{},
 		&model.AIAdvice{}, &model.AIAdviceTask{}, &model.QaSession{}, &model.QaMessage{},
 		&model.KnowledgeBase{}, &model.KnowledgeDocument{}, &model.KnowledgeChunk{},
+		// P2 integration persistence.
+		&model.IntegrationSyncBatch{}, &model.IntegrationMenuMapping{},
+		&model.AlarmOutbox{}, &model.AdviceCompensation{},
 	)
 	if err != nil {
 		return fmt.Errorf("sqlite auto migrate: %w", err)

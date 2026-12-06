@@ -56,15 +56,16 @@ const (
 )
 
 type OrgNode struct {
-	ID        ID        `gorm:"primaryKey;autoIncrement" json:"id"`
-	ParentID  *ID       `gorm:"index" json:"parentId"`
-	Name      string    `gorm:"size:128;not null" json:"name"`
-	Code      string    `gorm:"size:64;uniqueIndex;not null" json:"code"`
-	Path      string    `gorm:"size:512" json:"path"`
-	Level     int       `gorm:"not null" json:"level"`
-	Sort      int       `gorm:"not null;default:0" json:"-"`
-	CreatedAt time.Time `json:"-"`
-	UpdatedAt time.Time `json:"-"`
+	ID         ID        `gorm:"primaryKey;autoIncrement" json:"id"`
+	ParentID   *ID       `gorm:"index" json:"parentId"`
+	Name       string    `gorm:"size:128;not null" json:"name"`
+	Code       string    `gorm:"size:64;uniqueIndex;not null" json:"code"`
+	ExternalID *string   `gorm:"column:external_id;size:64;uniqueIndex:uk_org_nodes_external" json:"externalId,omitempty"`
+	Path       string    `gorm:"size:512" json:"path"`
+	Level      int       `gorm:"not null" json:"level"`
+	Sort       int       `gorm:"not null;default:0" json:"-"`
+	CreatedAt  time.Time `json:"-"`
+	UpdatedAt  time.Time `json:"-"`
 }
 
 type OrgClosure struct {
@@ -82,6 +83,7 @@ type User struct {
 	PasswordHash string    `gorm:"size:255;not null" json:"-"`
 	Status       string    `gorm:"size:16;not null;default:ACTIVE" json:"-"`
 	OrgID        ID        `gorm:"index;not null" json:"orgId"`
+	ExternalID   *string   `gorm:"column:external_id;size:64;uniqueIndex:uk_users_external" json:"externalId,omitempty"`
 	Version      int       `gorm:"not null;default:1" json:"-"`
 	CreatedAt    time.Time `json:"-"`
 	UpdatedAt    time.Time `json:"-"`

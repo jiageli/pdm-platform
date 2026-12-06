@@ -31,6 +31,24 @@ const (
 	CodeMechanismRequired     = "MECHANISM_REQUIRED"
 	CodeWebDisabled           = "WEB_DISABLED"
 	CodeMockForbidden         = "MOCK_SCENARIO_FORBIDDEN"
+
+	// P2 integration error vocabulary. These are wire codes, not messages.
+	CodeAuditUnavailable     = "AUDIT_UNAVAILABLE"
+	CodeSSOStateInvalid      = "SSO_STATE_INVALID"
+	CodeSSOCodeInvalid       = "SSO_CODE_INVALID"
+	CodeSSOTicketInvalid     = "SSO_TICKET_INVALID"
+	CodeSSOUserUnmapped      = "SSO_USER_UNMAPPED"
+	CodeSSORoleFallback      = "SSO_ROLE_FALLBACK"
+	CodeSSOUnavailable       = "SSO_UNAVAILABLE"
+	CodeBreakGlassDisabled   = "BREAK_GLASS_DISABLED"
+	CodeOrgCycle             = "ORG_CYCLE"
+	CodeUnknownRole          = "UNKNOWN_ROLE"
+	CodePlatformAuthFail     = "PLATFORM_AUTH_FAILED"
+	CodeModelCircuitOpen     = "MODEL_CIRCUIT_OPEN"
+	CodeModelUnavailable     = "MODEL_UNAVAILABLE"
+	CodeCompensationConflict = "COMPENSATION_CONFLICT"
+	CodeMockDisabled         = "MOCK_DISABLED"
+	CodeUnsupported          = "UNSUPPORTED"
 )
 
 // ErrDependencyUnavailable marks an infrastructure dependency (Redis/DB)

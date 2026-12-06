@@ -51,6 +51,12 @@ func (s *Service) runAdviceOutbox(ctx context.Context) {
 	if err := s.ensureSevereAlarmTasks(ctx); err != nil {
 		s.Log.Warn("p1 outbox scan failed", "error", err.Error())
 	}
+	// P2 FR-22: an open model circuit pauses automatic advice. Tasks stay
+	// PENDING; nothing is fabricated and no LLM call is made.
+	if !s.AdviceAllowed(ctx) {
+		s.Log.Warn("advice worker paused: model circuit open")
+		return
+	}
 	var tasks []model.AIAdviceTask
 	now := time.Now().UTC()
 	if err := s.Store.DB.WithContext(ctx).

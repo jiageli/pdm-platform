@@ -55,12 +55,17 @@ type UserOut struct {
 }
 
 type MenuItem struct {
-	ID         string     `json:"id"`
-	Title      string     `json:"title"`
-	Path       string     `json:"path,omitempty"`
-	Icon       string     `json:"icon,omitempty"`
-	Permission string     `json:"permission"`
-	Children   []MenuItem `json:"children,omitempty"`
+	ID           string     `json:"id"`
+	Code         string     `json:"code,omitempty"`
+	ParentCode   *string    `json:"parentCode"`
+	Title        string     `json:"title"`
+	Path         string     `json:"path,omitempty"`
+	Icon         string     `json:"icon,omitempty"`
+	Sort         int        `json:"sort"`
+	Permission   string     `json:"permission"`
+	PlatformCode string     `json:"platformCode,omitempty"`
+	Visible      bool       `json:"visible"`
+	Children     []MenuItem `json:"children,omitempty"`
 }
 
 type Session struct {
@@ -75,12 +80,6 @@ type MeResponse struct {
 	User        UserOut    `json:"user"`
 	Permissions []string   `json:"permissions"`
 	Menus       []MenuItem `json:"menus"`
-}
-
-type SsoAuthorizeResponse struct {
-	Mode         string `json:"mode"`
-	AuthorizeURL string `json:"authorizeUrl"`
-	State        string `json:"state,omitempty"`
 }
 
 type OrgNodeOut struct {

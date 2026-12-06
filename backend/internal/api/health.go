@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jiageli/pdm-platform/backend/internal/auth"
@@ -39,9 +41,16 @@ func (a *API) health(w http.ResponseWriter, r *http.Request, _ *auth.Principal) 
 		status = "DOWN"
 		code = http.StatusServiceUnavailable
 	}
+	components := map[string]string{"db": dbStatus, "redis": redisStatus, "timeseries": tsStatus}
+	// Integration components are informational: a mock/stub/platform outage
+	// must never take the main site down (design §6 health checks).
+	components["sso"] = strings.ToUpper(a.svc.SSO.Mode())
+	components["platform"] = strings.ToUpper(a.svc.Platform.Mode())
+	components["model"] = strings.ToUpper(a.svc.Model.Mode())
+	components["mock"] = strconv.FormatBool(a.svc.MockEndpointsAllowed())
 	writeJSON(w, code, model.HealthResponse{
-		Status: status, Service: "pdm-backend", Phase: "P1",
+		Status: status, Service: "pdm-backend", Phase: "P2",
 		Time:       time.Now().UTC().Format(time.RFC3339),
-		Components: map[string]string{"db": dbStatus, "redis": redisStatus, "timeseries": tsStatus},
+		Components: components,
 	})
 }
