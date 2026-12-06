@@ -32,6 +32,16 @@ DB_ROOT_PASSWORD = os.environ.get("PDM_DB_ROOT_PASSWORD", "")
 DB_NAME = os.environ.get("PDM_DB_NAME", "pdm")
 ITEM = sys.argv[1] if len(sys.argv) > 1 else ""
 os.makedirs(EVIDENCE, exist_ok=True)
+# Evidence must name the image that is actually serving. The compose default
+# is all-zero, so fall back to deploy-state instead of recording that sentinel.
+_digest = os.environ.get("PDM_IMAGE_DIGEST", "")
+if not _digest or _digest == "sha256:" + "0" * 64:
+    try:
+        _state = json.load(open(os.path.join(EVIDENCE, "deploy-state.json")))
+        if _state.get("imageDigest"):
+            os.environ["PDM_IMAGE_DIGEST"] = _state["imageDigest"]
+    except Exception:
+        pass
 
 
 class CheckError(Exception):
