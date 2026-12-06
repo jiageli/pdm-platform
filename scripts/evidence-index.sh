@@ -14,6 +14,8 @@ DIGEST=$(jq -r '.imageDigest // empty' "$EV/deploy-state.json" 2>/dev/null || tr
 EXECUTOR="${PDM_EVIDENCE_EXECUTOR:-backend-implementer}"
 TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 mkdir -p "$EV/superseded"
+# Never leave a stale index if generation fails halfway.
+rm -f "$EV/EVIDENCE-INDEX.md"
 
 verdict_for() {
   local f="$1" rel="${1#"$EV"/}" base item lower exit_file
@@ -45,9 +47,27 @@ verdict_for() {
   case "$item" in
     d08) grep -qx 'backup: checksum=OK' "$f" && echo PASS || echo "FAIL（无 checksum 标记）" ;;
     d09) grep -q 'rowcounts_match=yes' "$f" && grep -q 'health=UP' "$f" && echo PASS || echo "FAIL（行数/健康标记缺失）" ;;
-    d10) grep -q 'deploy: done' "$f" && grep -q 'http=200' "$f" && echo PASS || echo "FAIL（部署标记缺失）" ;;
-    d11) grep -q 'rollback: done' "$f" && grep -q 'healthy=1' "$f" && echo PASS || echo "FAIL（回滚标记缺失）" ;;
-    d13) grep -qi 'executor:' "$f" && ! grep -qi 'backend-implementer' "$f" && grep -q 'PASS' "$f" && echo PASS || echo "FAIL（执行人/PASS 缺失）" ;;
+    d10)
+      state_digest=$(jq -r '.imageDigest // empty' "$EV/deploy-state.json" 2>/dev/null || true)
+      file_digest=$(tr -d ' \n' < "$EV/image-digest.txt" 2>/dev/null || true)
+      deploy_digest=$(sed -n 's/^deploy: backend digest=\([^ ]*\).*/\1/p' "$f" | tail -1)
+      grep -q 'deploy: done' "$f" && grep -q 'http=200' "$f" && grep -q 'config-prod-guard=OK' "$f" \
+        && [ -n "$state_digest" ] && [ "$state_digest" = "$file_digest" ] && [ "$state_digest" = "$deploy_digest" ] \
+        && echo PASS || echo "FAIL（部署/digest 交叉校验失败）" ;;
+    d11)
+      roll_to=$(sed -n 's/.*rollback: done .* to=\([^ ]*\) toDigest=\([^ ]*\).*/\1/p' "$f" | tail -1)
+      roll_digest=$(sed -n 's/.*rollback: done .* toDigest=\([^ ]*\).*/\1/p' "$f" | tail -1)
+      state_tag=$(jq -r '.tag // empty' "$EV/deploy-state.json" 2>/dev/null || true)
+      state_digest=$(jq -r '.imageDigest // empty' "$EV/deploy-state.json" 2>/dev/null || true)
+      grep -q 'rollback: done' "$f" && grep -q 'healthy=1' "$f" && [ -n "$roll_to" ] \
+        && [ "$roll_to" = "$state_tag" ] && [ -n "$roll_digest" ] && [ "$roll_digest" = "$state_digest" ] \
+        && echo PASS || echo "FAIL（回滚 from/to digest 或 state 不一致）" ;;
+    d13)
+      drill_digest=$(sed -n 's/^imageDigest:[[:space:]]*//p' "$f" | head -1)
+      state_digest=$(jq -r '.imageDigest // empty' "$EV/deploy-state.json" 2>/dev/null || true)
+      grep -qi 'executor:' "$f" && ! grep -qiE 'backend-implementer|go 后端工程师|pdm-backend' "$f" \
+        && grep -q 'PASS' "$f" && [ "$drill_digest" = "$state_digest" ] \
+        && echo PASS || echo "FAIL（执行人/PASS/digest 缺失）" ;;
     *) echo "PASS" ;;
   esac
 }

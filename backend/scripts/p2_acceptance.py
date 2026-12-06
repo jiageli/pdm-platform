@@ -376,10 +376,67 @@ def d13():
     path = os.path.join(EVIDENCE, "d13-runbook-drill.md")
     check(os.path.isfile(path) and os.path.getsize(path) > 0, "D-13 evidence is absent: runbook must be executed by a non-implementer")
     text = open(path, encoding="utf-8").read()
-    check("executor:" in text.lower(), "D-13 evidence has no executor record")
-    check("backend-implementer" not in text.lower(), "D-13 executor must not be the backend implementer")
+    lower = text.lower()
+    check("executor:" in lower, "D-13 evidence has no executor record")
+    for forbidden in ("backend-implementer", "go 后端工程师", "pdm-backend"):
+        check(forbidden not in lower, "D-13 executor must not be the backend implementer (%s)" % forbidden)
+    executor = ""
+    m = re.search(r"^\s*executor:\s*(\S.*)$", text, re.M)
+    if m:
+        executor = m.group(1).strip()
+    check(executor, "D-13 evidence has an empty executor record")
     check("PASS" in text, "D-13 evidence has no PASS marker")
-    write("d13", "PASS", {"evidence": "d13-runbook-drill.md", "nonImplementer": True})
+
+    def section(name):
+        m = re.search(r"^\s*-?\s*%s[^:]*:\s*(\S.*)$" % re.escape(name), text, re.I | re.M)
+        return m.group(1).strip() if m else ""
+
+    start = section("Drill start")
+    end = section("Drill end")
+    check(start and end, "D-13 evidence needs drill start/end timestamps")
+    try:
+        from datetime import datetime
+        st = datetime.fromisoformat(start.replace("Z", "+00:00"))
+        en = datetime.fromisoformat(end.replace("Z", "+00:00"))
+    except Exception as e:
+        raise CheckError("D-13 invalid start/end timestamp: %s" % e)
+    check(en >= st, "D-13 end time precedes start time")
+
+    image_digest = ""
+    m = re.search(r"^\s*imageDigest:\s*(sha256:[0-9a-f]{64})\s*$", text, re.M)
+    if m:
+        image_digest = m.group(1)
+    state_digest = ""
+    try:
+        state = json.load(open(os.path.join(EVIDENCE, "deploy-state.json")))
+        state_digest = state.get("imageDigest", "")
+    except Exception:
+        state_digest = os.environ.get("PDM_IMAGE_DIGEST", "")
+    check(image_digest, "D-13 evidence has no imageDigest")
+    check(image_digest == state_digest,
+          "D-13 imageDigest %s != deploy-state %s" % (image_digest, state_digest))
+
+    rows = []
+    for line in text.splitlines():
+        if not re.match(r"^\s*\|\s*\d+\s*\|", line):
+            continue
+        m = re.search(r"\|\s*(\d+)\s*\|\s*[^|]*$", line)
+        if m:
+            rows.append((line, int(m.group(1))))
+    check(len(rows) >= 5, "D-13 drill needs at least 5 executed runbook steps, found %d" % len(rows))
+    bad = [n for _, n in rows if n != 0]
+    check(not bad, "D-13 steps with non-zero exit: %s" % bad)
+    commit = section("Commit")
+    if commit:
+        current = subprocess.run(
+            ["env", "-u", "GIT_CONFIG_COUNT", "-u", "GIT_CONFIG_KEY_0", "-u", "GIT_CONFIG_VALUE_0",
+             "-u", "GIT_CONFIG_KEY_1", "-u", "GIT_CONFIG_VALUE_1", "git", "rev-parse", "HEAD"],
+            capture_output=True, text=True, cwd=ROOT_DIR).stdout.strip()
+        check(not current or commit.startswith(current[:12]) or current.startswith(commit[:12]),
+              "D-13 commit %s does not match current HEAD %s" % (commit[:12], current[:12]))
+    write("d13", "PASS", {"evidence": "d13-runbook-drill.md", "nonImplementer": True,
+                          "executor": executor, "startedAt": start, "finishedAt": end,
+                          "steps": len(rows), "imageDigest": image_digest})
 
 
 CASES = {"d01": d01, "d02": d02, "d03": d03, "d04": d04, "d05": d05,

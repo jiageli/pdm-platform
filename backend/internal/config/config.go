@@ -195,8 +195,11 @@ func Load() (*Config, error) {
 		if unsafeSecret(c.DBDSN) {
 			return nil, fmt.Errorf("PDM_DB_DSN still contains a placeholder password")
 		}
-		if strings.TrimSpace(os.Getenv("PDM_DB_PASSWORD")) == "" {
-			return nil, fmt.Errorf("PDM_DB_PASSWORD is required when PDM_DB_DRIVER=mysql")
+		// The password must be strong even outside prod: compose interpolates
+		// it into the DSN and the API, and a short/placeholder value would be
+		// silently usable. There is no generated fallback.
+		if err := checkSecret("PDM_DB_PASSWORD", os.Getenv("PDM_DB_PASSWORD"), 12); err != nil {
+			return nil, err
 		}
 	}
 	// Redis is a hard dependency in production. There is deliberately no
@@ -331,6 +334,21 @@ func Load() (*Config, error) {
 	case "stub", "remote":
 	default:
 		return nil, fmt.Errorf("PDM_MODEL_MODE must be stub or remote")
+	}
+	// Production always requires the platform service credentials, even in
+	// mock mode: the HMAC-protected integration routes are mounted either way
+	// and must never fall back to an empty token. Mock affects the upstream
+	// adapter, not authentication of the local service account.
+	if c.Env == "prod" {
+		if err := checkSecret("PDM_PLATFORM_TOKEN", c.PlatformToken, 16); err != nil {
+			return nil, err
+		}
+		if err := checkSecret("PDM_PLATFORM_SIGNING_SECRET", c.PlatformSigningSecret, 16); err != nil {
+			return nil, err
+		}
+		if err := checkSecret("PDM_PLATFORM_STREAM_TOKEN", c.PlatformStreamToken, 16); err != nil {
+			return nil, err
+		}
 	}
 	if c.PlatformMode == "real" {
 		if strings.TrimSpace(c.PlatformBaseURL) == "" {

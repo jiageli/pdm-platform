@@ -47,7 +47,7 @@ COMMANDS=(
  "bash backend/scripts/p2_acceptance.sh d15"
 )
 EVIDENCE=(d01.json d02.json d03.json d04.json d05.json d06.json d07-loadtest.json d08-backup.txt d09-restore.txt d10-deploy.txt d11-rollback.log d12-security-scan.json d13-runbook-drill.md test-report.md d15.json)
-EXTRA=( "" "" "" "" "" "" "d07-rowcount.txt" "" "" "d10-compose-ps.txt" "" "d12-negative.txt" "" "" "" )
+EXTRA=( "" "" "" "" "" "" "d07-rowcount.txt" "" "" "d10-compose-ps.txt" "" "d12-negative.txt" "d13.json" "" "" )
 
 OVERALL=0
 ROWS=""
@@ -76,33 +76,71 @@ for i in "${!ITEMS[@]}"; do
   else
     case "$item" in
       D-08)
-        if grep -qx 'backup: checksum=OK' "$EV/$ev" && [ -s "$EV/backup/manifest.json" ] && [ -s "$EV/backup/SHA256SUMS" ]; then
+        if grep -qx 'backup: checksum=OK' "$EV/$ev" && [ -s "$EV/backup/manifest.json" ] && [ -s "$EV/backup/SHA256SUMS" ] \
+           && jq -e '.tableRows.telemetry_raw != null and .version != null and .sha256 != null' "$EV/backup/manifest.json" >/dev/null 2>&1 \
+           && jq -e '.imageDigest | test("^sha256:[0-9a-f]{64}$")' "$EV/backup/manifest.json" >/dev/null 2>&1; then
           verdict="PASS"
         else
-          verdict="FAIL"; reason="missing exact backup: checksum=OK marker or manifest"
+          verdict="FAIL"; reason="missing exact backup: checksum=OK marker or manifest rows/digest"
         fi ;;
       D-09)
         if grep -q 'rowcounts_match=yes' "$EV/$ev" && grep -q 'health=UP' "$EV/$ev"; then
           verdict="PASS"; else verdict="FAIL"; reason="rowcount/health marker missing"; fi ;;
       D-10)
+        DEPLOY_DIGEST=$(sed -n 's/^deploy: backend digest=\([^ ]*\).*/\1/p' "$EV/$ev" | tail -1)
+        VERSION_DIGEST=$(sed -n 's/^deploy: version=//p' "$EV/$ev" | tail -1 | jq -r '.imageDigest // empty' 2>/dev/null || true)
+        FILE_DIGEST=$(tr -d ' \n' < "$EV/image-digest.txt" 2>/dev/null || true)
+        PS_HEALTHY=$(grep -c 'Up (healthy)' "$EV/$extra" 2>/dev/null || true)
+        STATE_DIGEST=$(jq -r '.imageDigest // empty' "$STATE" 2>/dev/null || true)
         if grep -q 'deploy: done' "$EV/$ev" && grep -q 'http=200' "$EV/$ev" \
-           && grep -qE 'healthy' "$EV/$extra" \
-           && jq -e '.imageDigest | test("^sha256:[0-9a-f]{64}$")' "$STATE" >/dev/null 2>&1 \
-           && [ "$(jq -r '.imageDigest' "$STATE" 2>/dev/null)" != "sha256:$(printf '0%.0s' {1..64})" ]; then
-          verdict="PASS"; else verdict="FAIL"; reason="deploy/compose-ps/digest gate failed"; fi ;;
+           && grep -q 'config-prod-guard=OK' "$EV/$ev" \
+           && grep -qE 'pdm-migrate.*Exit 0' "$EV/$extra" && [ "${PS_HEALTHY:-0}" -ge 5 ] \
+           && echo "$STATE_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$' \
+           && [ "$STATE_DIGEST" != "sha256:$(printf '0%.0s' {1..64})" ] \
+           && [ -n "$DEPLOY_DIGEST" ] && [ "$DEPLOY_DIGEST" = "$STATE_DIGEST" ] \
+           && [ "$FILE_DIGEST" = "$STATE_DIGEST" ] && [ "$VERSION_DIGEST" = "$STATE_DIGEST" ]; then
+          verdict="PASS"; else verdict="FAIL"; reason="deploy/compose-ps/digest cross-check failed"; fi ;;
       D-11)
+        ROLL_TO=$(sed -n 's/.*rollback: done .* to=\([^ ]*\) toDigest=\([^ ]*\).*/\1/p' "$EV/$ev" | tail -1)
+        ROLL_DIGEST=$(sed -n 's/.*rollback: done .* toDigest=\([^ ]*\).*/\1/p' "$EV/$ev" | tail -1)
+        ROLL_FROM=$(sed -n 's/.*rollback: start .* from=\([^ ]*\)(.*/\1/p' "$EV/$ev" | tail -1)
+        STATE_TAG=$(jq -r '.tag // empty' "$STATE" 2>/dev/null || true)
+        STATE_DIGEST=$(jq -r '.imageDigest // empty' "$STATE" 2>/dev/null || true)
+        STATE_FROM=$(jq -r '.fromTag // empty' "$STATE" 2>/dev/null || true)
         if grep -q 'rollback: done' "$EV/$ev" && grep -q 'healthy=1' "$EV/$ev" \
-           && jq -e '.tag != null' "$STATE" >/dev/null 2>&1; then
-          verdict="PASS"; else verdict="FAIL"; reason="rollback record/state missing"; fi ;;
+           && grep -qE 'rollback: start [0-9]{4}-[0-9]{2}-[0-9]{2}T' "$EV/$ev" \
+           && grep -q 'reason=' "$EV/$ev" && grep -q 'deploy: rollback to' "$EV/d11-deploy.txt" 2>/dev/null \
+           && [ -n "$ROLL_TO" ] && [ "$ROLL_TO" = "$STATE_TAG" ] \
+           && [ -n "$ROLL_DIGEST" ] && [ "$ROLL_DIGEST" = "$STATE_DIGEST" ] \
+           && [ -n "$ROLL_FROM" ] && [ "$ROLL_FROM" = "$STATE_FROM" ]; then
+          verdict="PASS"; else verdict="FAIL"; reason="rollback from/to digest/state cross-check failed"; fi ;;
       D-12)
         if jq -e '.scanFailed == false and .scanComplete == true and .highFindings == 0' "$EV/$ev" >/dev/null 2>&1 \
-           && jq -e '[.tools[] | select(.scanComplete == true and .exitCode == 0)] | length >= 4' "$EV/$ev" >/dev/null 2>&1 \
+           && jq -e '([.tools[] | select(.scanComplete == true and .exitCode == 0)] | length) >= 5' "$EV/$ev" >/dev/null 2>&1 \
+           && jq -e '([.tools[].name] | sort) == ["govulncheck","image-scan","npm-audit","pip-audit","secret-scan"]' "$EV/$ev" >/dev/null 2>&1 \
            && grep -q '^PASS:' "$EV/$extra"; then
-          verdict="PASS"; else verdict="FAIL"; reason="scan incomplete/failed or negative proof missing"; fi ;;
+          verdict="PASS"; else verdict="FAIL"; reason="govulncheck/npm/pip/image/secret scan incomplete or negative proof missing"; fi ;;
       D-13)
-        if grep -qi 'executor:' "$EV/$ev" && ! grep -qi 'backend-implementer' "$EV/$ev" && grep -q 'PASS' "$EV/$ev"; then
-          verdict="PASS"; else verdict="FAIL"; reason="non-implementer executor/PASS missing"; fi ;;
-      *.json)
+        D13_DIGEST=$(sed -n 's/^imageDigest:[[:space:]]*//p' "$EV/$ev" | head -1)
+        STATE_DIGEST=$(jq -r '.imageDigest // empty' "$STATE" 2>/dev/null || true)
+        D13_JSON="$EV/d13.json"
+        if grep -qi 'executor:' "$EV/$ev" && ! grep -qiE 'backend-implementer|go 后端工程师|pdm-backend' "$EV/$ev" \
+           && grep -q 'PASS' "$EV/$ev" && [ "$D13_DIGEST" = "$STATE_DIGEST" ] \
+           && jq -e --arg d "$STATE_DIGEST" '.result == "PASS" and .imageDigest == $d and .checks.steps >= 5 and (.checks.startedAt|length>0) and (.checks.finishedAt|length>0)' "$D13_JSON" >/dev/null 2>&1; then
+          verdict="PASS"; else verdict="FAIL"; reason="non-implementer drill/steps/digest cross-check failed"; fi ;;
+      D-07)
+        ROWC=$(sed -n 's/^telemetry_raw_count=//p' "$EV/$extra" | tail -1)
+        ROWE=$(sed -n 's/^expected=//p' "$EV/$extra" | tail -1)
+        if [ -s "$EV/d07-environment.txt" ] \
+           && jq -e '.result == "PASS" and .lost == 0 and .accepted == .expectedPoints and .dbRowCount == .expectedPoints and .p95IngestMs <= 200 and .p95EndToEndMs <= 5000 and .cpuHeadroomPct >= 30 and .ioHeadroomPct >= 30 and ([.checks[]] | all)' "$EV/$ev" >/dev/null 2>&1 \
+           && [ -n "$ROWC" ] && [ -n "$ROWE" ] && [ "$ROWC" = "$(jq -r '.dbRowCount' "$EV/$ev")" ] && [ "$ROWE" = "$(jq -r '.expectedPoints' "$EV/$ev")" ]; then
+          verdict="PASS"; else verdict="FAIL"; reason="load/rowcount/CPU-IO headroom gate failed"; fi ;;
+      D-15)
+        if jq -e '.result == "PASS" and .checks.plaintextEqualityRows == 0 and .checks.sha256EqualityRows == 1 and .checks.dumpPlaintextHits == 0 and .checks.sha256Length == 64 and .checks.prefixLen <= 12' "$EV/$ev" >/dev/null 2>&1; then
+          verdict="PASS"; else verdict="FAIL"; reason="token hash/plaintext negative proof failed"; fi ;;
+      D-0[1-6])
+        # The case key is the item ID, not the evidence filename; matching
+        # *.json here silently failed every JSON item.
         if jq -e '.result == "PASS"' "$EV/$ev" >/dev/null 2>&1; then
           verdict="PASS"; else verdict="FAIL"; reason="JSON result is not PASS"; fi ;;
       *)

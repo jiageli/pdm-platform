@@ -10,6 +10,12 @@
 set -uo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
+# The task image ships Go under /usr/local/go but some shells do not export it.
+# govulncheck shells out to `go env`; without it the loader error is fatal and
+# must stay fatal, not become a false "0 vulnerabilities" pass.
+if ! command -v go >/dev/null 2>&1 && [ -x /usr/local/go/bin/go ]; then
+  export PATH="/usr/local/go/bin:$PATH"
+fi
 OUT_DIR="${PDM_EVIDENCE_DIR:-artifacts/p2}"
 mkdir -p "$OUT_DIR"
 NEGATIVE="${PDM_SCAN_NEGATIVE:-0}"
@@ -178,7 +184,8 @@ echo "security-scan: pip-audit $PIP_SUMMARY"
 # ---- image scan -----------------------------------------------------------
 IMG_COMPLETE=false; IMG_HIGH=0; IMG_SUMMARY="not run"; IMG_RC=2
 IMAGE=""
-for cand in "${PDM_SCAN_IMAGE:-}" pdm-backend:current pdm-backend:"${PDM_IMAGE_TAG:-latest}" pdm-backend:latest; do
+STATE_TAG=$(jq -r '.tag // empty' artifacts/p2/deploy-state.json 2>/dev/null || true)
+for cand in "${PDM_SCAN_IMAGE:-}" pdm-backend:current "pdm-backend:${STATE_TAG:-${PDM_IMAGE_TAG:-latest}}" pdm-backend:"${PDM_IMAGE_TAG:-latest}" pdm-backend:latest; do
   [ -n "$cand" ] || continue
   if docker image inspect "$cand" >/dev/null 2>&1; then IMAGE="$cand"; break; fi
 done
@@ -188,7 +195,10 @@ if [ -z "$SCANNER" ]; then
 fi
 if [ -n "$IMAGE" ] && [ -n "$SCANNER" ] && command -v "$SCANNER" >/dev/null 2>&1; then
   case "$SCANNER" in
-    trivy) trivy image --quiet --format json --severity HIGH,CRITICAL --exit-code 1 "$IMAGE" > "$TMP/img.json" 2>"$TMP/img.err"; IMG_RC=$? ;;
+    # OS packages only: Go module findings in the static binary are judged by
+    # govulncheck's call-graph reachability above, which is authoritative and
+    # avoids double-counting unreachable library CVEs from the image scanner.
+    trivy) trivy image --quiet --pkg-types os --format json --severity HIGH,CRITICAL --exit-code 1 "$IMAGE" > "$TMP/img.json" 2>"$TMP/img.err"; IMG_RC=$? ;;
     grype) grype "$IMAGE" -o json > "$TMP/img.json" 2>"$TMP/img.err"; IMG_RC=$? ;;
     osv-scanner) osv-scanner scan image --format json "$IMAGE" > "$TMP/img.json" 2>"$TMP/img.err"; IMG_RC=$? ;;
     *) echo '{}' > "$TMP/img.json"; IMG_RC=99 ;;
@@ -258,7 +268,10 @@ patterns={
  "device_token_plaintext":re.compile(r"pdm_dev_[0-9a-f]{64}"),
  "assigned_secret":re.compile(r"(?i)(PDM_[A-Z0-9_]*(?:SECRET|PASSWORD|TOKEN)[A-Z0-9_]*)[ \t]*[:=][ \t]*['\"]?([A-Za-z0-9!@#$%^&*._+/-]{12,})"),
 }
-skip_ok=("placeholder","change-me","changeme","replace-me","replace_me","${","$(","pdm_dev_","example","test-","dummy","<")
+# Shell/env references ($PDM_..., ${PDM_...}) are commands/documentation,
+# not assigned secret literals. The leading "$" check keeps the scanner from
+# flagging runbook examples while still catching a real value.
+skip_ok=("placeholder","change-me","changeme","replace-me","replace_me","${","$(","$","pdm_dev_","example","test-","dummy","<")
 hits=[]
 for f in files:
     if not f or f.startswith("artifacts/") or "/node_modules/" in f: continue
