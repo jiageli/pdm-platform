@@ -30,7 +30,8 @@ PDM Python AI 服务（FastAPI，容器内 `:8090`，compose 仅回环映射）�
 | `app/rag.py` | 文档切片、BM25 Top-5、来源 ID、可选 OpenAI 兼容 embedding |
 | `app/safety.py` | 违禁/绝对化/超范围拦截、安全提示、日志脱敏 |
 | `knowledge/` | 预置知识库 6 篇（旋转设备/电气/泵/安全/通用） |
-| `tests/` | stdlib unittest + pytest 契约测试；安装 requirements 后 94 项全部执行、0 skip |
+| `tests/` | stdlib unittest + pytest 契约测试；安装 requirements 后 105 项全部执行、0 skip（含 P2 路由/机理/安全/有界 RAG 用例） |
+| `scripts/real_llm_probe.py` | 可选真实 LLM 元数据探针；无 Key 时输出 `realCall=false`，不落模型原文/端点/密钥 |
 
 ## 运行
 
@@ -69,7 +70,10 @@ curl -sf http://127.0.0.1:8090/health
 | `PDM_MODEL_MODE` | 否 | 空 | P2 交付契约别名（`stub`/`remote`）；`PDM_MECHANISM_MODE` 存在时忽略 |
 | `PDM_MODEL_SERVICE_URL`（别名 `MODEL_SERVICE_URL`） | 否 | 空 | `remote` 模式机理服务；空/失败走 `STUB_FALLBACK` |
 | `PDM_EMBEDDING_BASE_URL/API_KEY/MODEL` | 否 | 空 | 可选 embedding；空走 BM25 |
-| `PDM_KNOWLEDGE_DIR` | 否 | `ai/knowledge` | 知识库目录 |
+| `PDM_KNOWLEDGE_DIR` | 否 | `ai/knowledge` | 知识库目录；逐文件读取，受下列上限约束 |
+| `PDM_KNOWLEDGE_MAX_DOCUMENTS` | 否 | `2000` | 知识库文档数上限（有界加载） |
+| `PDM_KNOWLEDGE_MAX_TOTAL_BYTES` | 否 | `16000000` | 知识库总字节上限 |
+| `PDM_KNOWLEDGE_MAX_DOCUMENT_BYTES` | 否 | `2000000` | 单文档字节上限；超限跳过 |
 | `PDM_WEB_SEARCH_DEFAULT` | 否 | `false` | 联网开关默认值 |
 | `PDM_LOG_LEVEL` | 否 | `INFO` | 日志级别 |
 | `PDM_AI_ENABLE_V1` | 否 | `false` | 是否挂载 P1 `/v1/*`；P0-B 默认关 |
@@ -87,10 +91,16 @@ pytest -q
 PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v
 ```
 
-- 安装 `requirements.txt` 后运行完整 94 项（单元测试的模型路径使用 `httpx.MockTransport`，0 skip）。
+- 安装 `requirements.txt` 后运行完整 105 项（单元测试的模型路径使用 `httpx.MockTransport`，0 skip）。
 - 干净系统 Python 无第三方依赖时依赖 FastAPI 的测试会自动 `skip`，只用于本地语法检查；
   **P1 门禁必须在 venv 中运行并要求 0 skip**，报告不得把带 skip 的运行写成全量通过。
 - 真实 LLM 验证不放进 pytest（避免联网测试污染门禁），由独立 C-14 进程级脚本执行并分列证据。
+- P2 可选真实调用探针（元数据 only，不落原文/端点/密钥）：
+  ```bash
+  cd ai && ../.venv/bin/python scripts/real_llm_probe.py
+  ```
+  未注入 `PDM_LLM_API_KEY` 时输出 `{"realCall":false,"status":"SKIPPED",...}`，报告必须写
+  「未执行真实调用，使用 mock」，不得把它写成真实模型通过。
 - `delivery.yaml` 的 AI 门禁命令仍为 `cd ai && PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v`。
 
 ## 降级与安全

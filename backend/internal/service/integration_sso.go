@@ -285,35 +285,65 @@ func (s *Service) SSOExchange(ctx context.Context, ticket, requestID, ip, ua str
 	}, nil
 }
 
+// auditBreakGlassFailure records a rejected break-glass attempt. Auditing is
+// best-effort (failure counted, never silently dropped) because a rejected
+// attempt has no session to protect; successful break-glass stays fail-closed
+// through auditSecure.
+func (s *Service) auditBreakGlassFailure(ctx context.Context, requestID, ip, ua, username, reason string, user *model.User) {
+	actor := &auth.Principal{Kind: "USER", Username: "anonymous", DisplayName: "anonymous"}
+	targetID := "0"
+	var orgID *model.ID
+	if user != nil {
+		actor.UserID = user.ID
+		actor.Username = user.Username
+		actor.DisplayName = user.DisplayName
+		actor.OrgID = user.OrgID
+		targetID = user.ID.String()
+		orgID = &user.OrgID
+	}
+	s.auditBestEffort(ctx, Meta{RequestID: requestID, IP: ip, UserAgent: ua, Actor: actor},
+		"BREAK_GLASS_FAILURE", "user", targetID, orgID, nil,
+		map[string]any{"username": username, "reason": clampText(reason, 200)})
+}
+
 func (s *Service) BreakGlass(ctx context.Context, req model.BreakGlassRequest, requestID, ip, ua string) (model.Session, *model.AppError) {
 	if !s.Cfg.BreakGlassEnabled {
+		s.auditBreakGlassFailure(ctx, requestID, ip, ua, req.Username, req.Reason, nil)
 		return model.Session{}, model.NewError(403, model.CodeBreakGlassDisabled, "break-glass 未启用")
 	}
 	if n, err := s.Store.Cache.Incr(ctx, "pdm:breakglass:"+ip, time.Minute); err == nil && int(n) > 5 {
+		s.auditBreakGlassFailure(ctx, requestID, ip, ua, req.Username, req.Reason, nil)
 		return model.Session{}, model.NewError(429, model.CodeTooManyRequests, "尝试过于频繁")
 	}
 	req.Username = strings.TrimSpace(req.Username)
 	if req.Username == "" || req.Password == "" {
+		s.auditBreakGlassFailure(ctx, requestID, ip, ua, req.Username, req.Reason, nil)
 		return model.Session{}, model.FieldError("username", "REQUIRED", "用户名和密码不能为空")
 	}
 	if len(req.Password) < 12 || len(req.Password) > 128 {
+		s.auditBreakGlassFailure(ctx, requestID, ip, ua, req.Username, req.Reason, nil)
 		return model.Session{}, model.FieldError("password", "LENGTH", "密码长度必须为 12-128")
 	}
 	if len([]rune(strings.TrimSpace(req.Reason))) < 8 || len([]rune(req.Reason)) > 500 {
+		s.auditBreakGlassFailure(ctx, requestID, ip, ua, req.Username, req.Reason, nil)
 		return model.Session{}, model.FieldError("reason", "LENGTH", "reason 必须为 8-500 字符")
 	}
 	var user model.User
 	if err := s.Store.DB.WithContext(ctx).Where("username = ?", req.Username).First(&user).Error; err != nil {
+		s.auditBreakGlassFailure(ctx, requestID, ip, ua, req.Username, req.Reason, nil)
 		return model.Session{}, model.NewError(401, model.CodeInvalidCredentials, "用户名或密码错误")
 	}
 	if user.Status != "" && user.Status != model.UserStatusActive {
+		s.auditBreakGlassFailure(ctx, requestID, ip, ua, req.Username, req.Reason, &user)
 		return model.Session{}, model.NewError(401, model.CodeInvalidCredentials, "用户名或密码错误")
 	}
 	if !auth.CheckPassword(user.PasswordHash, req.Password) {
+		s.auditBreakGlassFailure(ctx, requestID, ip, ua, req.Username, req.Reason, &user)
 		return model.Session{}, model.NewError(401, model.CodeInvalidCredentials, "用户名或密码错误")
 	}
 	roles, err := s.rolesForUser(ctx, user.ID)
 	if err != nil || !containsString(roles, model.RoleAdmin) {
+		s.auditBreakGlassFailure(ctx, requestID, ip, ua, req.Username, req.Reason, &user)
 		return model.Session{}, model.NewError(403, model.CodeForbidden, "break-glass 仅限 ADMIN")
 	}
 	m := Meta{RequestID: requestID, IP: ip, UserAgent: ua, Actor: &auth.Principal{

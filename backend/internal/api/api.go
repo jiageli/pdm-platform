@@ -81,7 +81,7 @@ func (a *API) routes() {
 	m.HandleFunc("GET /api/v1/integration/status", a.authed(auth.PermIntegrationRead, a.integrationStatus))
 	m.HandleFunc("GET /api/v1/integration/alarms/outbox/{batchKey}", a.authed(auth.PermIntegrationRead, a.getOutbox))
 	m.HandleFunc("POST /api/v1/integration/alarms/outbox/{batchKey}/retry", a.authed(auth.PermIntegrationWrite, a.retryOutbox))
-	m.HandleFunc("GET /api/v1/integration/model/status", a.authed(auth.PermIntegrationRead, a.modelStatus))
+	m.HandleFunc("GET /api/v1/integration/model/status", a.authed("", a.modelStatus))
 	m.HandleFunc("POST /api/v1/integration/model/probe", a.authed(auth.PermIntegrationWrite, a.modelProbe))
 	m.HandleFunc("POST /api/v1/ai/advices/{id}/compensate", a.authed(auth.PermAiDiagnose, a.compensateAdvice))
 

@@ -29,7 +29,8 @@ toolchain:
 sandbox:
   profile: pdm-polyglot-docker-v3
 
-# 本阶段实际可执行的验证命令；不包含任何明文密钥
+# 本阶段实际可执行的验证命令；不包含任何明文密钥。
+# 需要真实栈的命令由调用方注入 PDM_* 环境变量（见 requirement.md §9 前置）。
 commands:
   contract: "python3 scripts/contract.py check"
   ci: "GOFLAGS=-buildvcs=false bash scripts/ci.sh"
@@ -39,7 +40,17 @@ commands:
   composeUp: 'test -n "$PDM_DB_ROOT_PASSWORD" && test -n "$PDM_DB_PASSWORD" && test -n "$PDM_REDIS_PASSWORD" && test -n "$PDM_JWT_SECRET" && test -n "$PDM_SEED_PASSWORD" && docker compose -f deploy/docker-compose.yml up -d'
   health: "bash scripts/healthcheck.sh http://127.0.0.1:30030/api/v1/health"
   openapi: "python3 -c \"import yaml; d=yaml.safe_load(open('openapi.yaml')); assert d.get('openapi','').startswith('3.')\""
-  acceptance: "bash backend/scripts/p1_acceptance.sh"
+  acceptance: "bash backend/scripts/p2_acceptance.sh d01"
+  p1Acceptance: "bash backend/scripts/p1_acceptance.sh"
+  # ---- P2 验收（真实 MySQL 8 + Redis 7；证据 artifacts/p2） ----
+  p2Acceptance: "bash backend/scripts/p2_acceptance.sh d01"
+  p2Loadtest: "PDM_TELEMETRY_RATE_LIMIT=1000 bash backend/scripts/p2_loadtest.sh --devices 2000 --hz 1 --minutes 30"
+  backup: "bash scripts/backup.sh --out artifacts/p2/backup"
+  restore: 'bash scripts/restore.sh --dump "$(ls -t artifacts/p2/backup/pdm-*.sql.gz | head -1)" --target pdm_restore_verify'
+  deploy: "PDM_FRONTEND_PORT=30022 bash scripts/deploy.sh --tag p2-local"
+  securityScan: "bash scripts/security-scan.sh"
+  securityScanNegative: "PDM_SCAN_NEGATIVE=1 bash scripts/security-scan.sh"
+  testReport: "bash scripts/test-report.sh"
 
 # 端口唯一口径：改端口先改这里，脚本/文档/镜像都从本段对齐
 ports:

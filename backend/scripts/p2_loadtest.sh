@@ -20,6 +20,7 @@ MINUTES=30
 BATCH_SECONDS=5
 EVIDENCE="${PDM_EVIDENCE_DIR:-artifacts/p2}"
 mkdir -p "$EVIDENCE" backend/artifacts
+rm -f "$EVIDENCE/d07.exit"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -82,11 +83,55 @@ export PATH="$PATH:/usr/local/go/bin"
 
 WINDOW_START=$(python3 -c 'from datetime import datetime,timezone;print(datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))')
 START_EPOCH=$(date +%s)
+# Sample host CPU and disk utilisation while the load runs. The result feeds
+# d07-loadtest.json peakCpuPct/peakIoUtilPct and the >=30% headroom gate.
+STOP_FILE=$(mktemp); rm -f "$STOP_FILE"; RES_FILE=$(mktemp)
+python3 - "$STOP_FILE" "$RES_FILE" <<'PY' &
+import json,os,re,sys,time
+stop,out=sys.argv[1],sys.argv[2]
+def cpu():
+    with open('/proc/stat') as f: parts=f.readline().split()
+    vals=[int(x) for x in parts[1:]]
+    idle=vals[3]+(vals[4] if len(vals)>4 else 0)
+    return idle,sum(vals)
+def io_ticks():
+    total=0
+    with open('/proc/diskstats') as f:
+        for line in f:
+            p=line.split()
+            name=p[2] if len(p)>2 else ""
+            # Count whole disks only; summing partitions double-counts IO and
+            # produced a false 100% utilisation.
+            if len(p)<14 or name.startswith(('loop','ram','dm-','sr')):
+                continue
+            if re.match(r'^(sd[a-z]+|vd[a-z]+|xvd[a-z]+)\d+$', name) or re.match(r'^nvme\d+n\d+p\d+$', name):
+                continue
+            total+=int(p[12])
+    return total
+last_t=time.monotonic(); last_idle,last_total=cpu(); last_io=io_ticks()
+peak_cpu=0.0; peak_io=0.0
+while not os.path.exists(stop):
+    time.sleep(2)
+    now=time.monotonic(); i,t=cpu(); d=io_ticks()
+    dt=now-last_t
+    if dt>0:
+        dtot=t-last_total; didle=i-last_idle
+        if dtot>0:
+            peak_cpu=max(peak_cpu,100.0*(dtot-didle)/dtot)
+        peak_io=max(peak_io,min(100.0,(d-last_io)/(dt*1000.0)*100.0))
+    last_t,last_idle,last_total,last_io=now,i,t,d
+json.dump({"peakCpuPct":round(peak_cpu,2),"peakIoUtilPct":round(peak_io,2),
+           "cpuHeadroomPct":round(max(0.0,100.0-peak_cpu),2),
+           "ioHeadroomPct":round(max(0.0,100.0-peak_io),2)},open(out,'w'))
+PY
+SAMPLER=$!
 set +e
 /tmp/pdm-loadgen --base-url "$BASE" --token "$TOKEN" --devices-file /tmp/pdm_load_devices.json \
   --devices "$DEVICES" --hz "$HZ" --minutes "$MINUTES" --batch-seconds "$BATCH_SECONDS" \
   --out "$EVIDENCE/d07-loadtest.json" | tee "$EVIDENCE/d07-loadgen-stdout.txt"
 GEN_EXIT=${PIPESTATUS[0]}
+touch "$STOP_FILE"
+wait "$SAMPLER" 2>/dev/null || true
 set -e
 END_EPOCH=$(date +%s)
 WINDOW_END=$(python3 -c "from datetime import datetime,timezone,timedelta;print((datetime.utcnow().replace(tzinfo=timezone.utc)+timedelta(seconds=5)).strftime('%Y-%m-%d %H:%M:%S'))")
@@ -106,9 +151,9 @@ DB_COUNT=$(mysql_q "$ROWCOUNT_SQL")
   echo "telemetry_raw_count=$DB_COUNT"
 } > "$EVIDENCE/d07-rowcount.txt"
 
-python3 - "$EVIDENCE/d07-loadtest.json" "$EXPECTED" "$DB_COUNT" "$GEN_EXIT" "$START_EPOCH" "$END_EPOCH" "$EVIDENCE" "${PDM_IMAGE_DIGEST:-}" <<'PY'
+python3 - "$EVIDENCE/d07-loadtest.json" "$EXPECTED" "$DB_COUNT" "$GEN_EXIT" "$START_EPOCH" "$END_EPOCH" "$EVIDENCE" "${PDM_IMAGE_DIGEST:-}" "$RES_FILE" <<'PY'
 import json,sys,os
-path,expected,db_count,gen_exit,start,end,evidence,digest=sys.argv[1:]
+path,expected,db_count,gen_exit,start,end,evidence,digest,res_path=sys.argv[1:]
 d=json.load(open(path))
 d["dbRowCount"]=int(db_count)
 d["expectedPoints"]=int(expected)
@@ -118,6 +163,12 @@ d["durationSeconds"]=int(end)-int(start)
 d["rowcountArtifact"]="artifacts/p2/d07-rowcount.txt"
 if digest:
     d["imageDigest"]=digest
+try:
+    res=json.load(open(res_path))
+except Exception:
+    res={"peakCpuPct":None,"peakIoUtilPct":None,"cpuHeadroomPct":None,"ioHeadroomPct":None}
+for k in ("peakCpuPct","peakIoUtilPct","cpuHeadroomPct","ioHeadroomPct"):
+    d[k]=res.get(k)
 checks={
  "acceptedEqualsExpected": int(d.get("accepted",0))==int(expected),
  "dbCountEqualsExpected": int(db_count)==int(expected),
@@ -125,6 +176,8 @@ checks={
  "p95IngestWithin200ms": float(d.get("p95IngestMs",999999))<=200,
  "p95EndToEndWithin5s": float(d.get("p95EndToEndMs",999999))<=5000,
  "generatorExitZero": int(gen_exit)==0,
+ "cpuHeadroomAtLeast30": d.get("cpuHeadroomPct") is not None and float(d["cpuHeadroomPct"])>=30,
+ "ioHeadroomAtLeast30": d.get("ioHeadroomPct") is not None and float(d["ioHeadroomPct"])>=30,
 }
 d["checks"]=checks
 d["result"]="PASS" if all(checks.values()) else "FAIL"

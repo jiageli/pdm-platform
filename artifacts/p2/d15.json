@@ -1,9 +1,9 @@
 {
  "item": "D15",
  "result": "PASS",
- "checkedAt": "2026-12-06T07:17:09Z",
- "baseUrl": "http://127.0.0.1:8080",
- "imageDigest": "sha256:f784f9615bfb1e09b06970889772f432a23cd383f611efe5d0231b3f750afaf3",
+ "checkedAt": "2026-12-06T12:57:51Z",
+ "baseUrl": "http://127.0.0.1:30022",
+ "imageDigest": "",
  "checks": {
   "tokenOnce": true,
   "prefixLen": 12,
@@ -11,6 +11,6 @@
   "plaintextEqualityRows": 0,
   "sha256EqualityRows": 1,
   "dumpPlaintextHits": 0,
-  "digest": "d8a235dd8247e9f73a5ca65c3c591b9046d42c413c9edf1cbe9feccc0fdbec8b"
+  "digest": "9be3a3e58c7ef34517776d7b315bf4bd2c3cac2ea7d786f427f365c65d50a3e1"
  }
 }

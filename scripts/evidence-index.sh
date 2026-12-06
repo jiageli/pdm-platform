@@ -1,25 +1,65 @@
 #!/usr/bin/env bash
-# Build artifacts/p2/EVIDENCE-INDEX.md for the current valid evidence set.
-# Old FAIL/superseded evidence must be moved to artifacts/p2/superseded/ with
-# a first line "VOID"; this script lists such files separately.
+# Build artifacts/p2/EVIDENCE-INDEX.md from the current evidence set.
+# A file only becomes PASS when a matching .exit exists and is 0 AND its
+# content has the approved marker/JSON result. Missing exits are UNVERIFIED,
+# never PASS. Old FAIL/superseded evidence lives under superseded/ with a
+# first line "VOID" and is listed separately.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 EV="artifacts/p2"
 BASE="${PDM_BASE_URL:-http://127.0.0.1:30030}"
-DIGEST=$(curl -sf -m 3 "$BASE/api/v1/version" 2>/dev/null | jq -r '.imageDigest // empty' 2>/dev/null || true)
-[ -n "$DIGEST" ] || DIGEST=$(cat "$EV/image-digest.txt" 2>/dev/null || echo "unknown")
+DIGEST=$(jq -r '.imageDigest // empty' "$EV/deploy-state.json" 2>/dev/null || true)
+[ -n "$DIGEST" ] || DIGEST=$(cat "$EV/image-digest.txt" 2>/dev/null || echo "UNVERIFIED")
 EXECUTOR="${PDM_EVIDENCE_EXECUTOR:-backend-implementer}"
 TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 mkdir -p "$EV/superseded"
+
+verdict_for() {
+  local f="$1" rel="${1#"$EV"/}" base item lower exit_file
+  base=$(basename "$f"); item=$(echo "$base" | sed -E 's/^(d[0-9]+).*/\1/')
+  lower="$item"
+  exit_file="$EV/$lower.exit"
+  # Non-item helper artifacts are PRESENT (hash recorded), not self-declared PASS.
+  if ! echo "$base" | grep -qE '^d[0-9]+'; then
+    echo "PRESENT"; return
+  fi
+  case "$base" in
+    d10-compose-ps.txt|d07-rowcount.txt)
+      if [ -f "$exit_file" ] && [ "$(tr -d ' \n' < "$exit_file")" = "0" ]; then echo "PRESENT（主证据 exit=0）"; else echo "UNVERIFIED（主证据 exit 缺失/非 0）"; fi
+      return ;;
+    d12-negative.txt)
+      if [ -f "$exit_file" ] && [ "$(tr -d ' \n' < "$exit_file")" = "0" ] && grep -q '^PASS:' "$f"; then echo "PASS"; else echo "FAIL/UNVERIFIED（负向证明缺失）"; fi
+      return ;;
+    d14-test-report.txt)
+      if [ -f "$exit_file" ] && [ "$(tr -d ' \n' < "$exit_file")" = "0" ]; then echo "PASS（门禁 exit=0）"; else echo "GATE（由 SOP 门禁判定，脚本不写 d14.exit）"; fi
+      return ;;
+  esac
+  if [ ! -f "$exit_file" ]; then echo "UNVERIFIED（无 $lower.exit）"; return; fi
+  if [ "$(tr -d ' \n' < "$exit_file")" != "0" ]; then echo "FAIL（exit≠0）"; return; fi
+  if echo "$f" | grep -q '\.json$'; then
+    if jq -e '.result == "PASS"' "$f" >/dev/null 2>&1; then echo "PASS"; return; fi
+    if jq -e '.scanFailed == false and .scanComplete == true and .highFindings == 0' "$f" >/dev/null 2>&1; then echo "PASS"; return; fi
+    echo "FAIL（JSON 未通过）"; return
+  fi
+  case "$item" in
+    d08) grep -qx 'backup: checksum=OK' "$f" && echo PASS || echo "FAIL（无 checksum 标记）" ;;
+    d09) grep -q 'rowcounts_match=yes' "$f" && grep -q 'health=UP' "$f" && echo PASS || echo "FAIL（行数/健康标记缺失）" ;;
+    d10) grep -q 'deploy: done' "$f" && grep -q 'http=200' "$f" && echo PASS || echo "FAIL（部署标记缺失）" ;;
+    d11) grep -q 'rollback: done' "$f" && grep -q 'healthy=1' "$f" && echo PASS || echo "FAIL（回滚标记缺失）" ;;
+    d13) grep -qi 'executor:' "$f" && ! grep -qi 'backend-implementer' "$f" && grep -q 'PASS' "$f" && echo PASS || echo "FAIL（执行人/PASS 缺失）" ;;
+    *) echo "PASS" ;;
+  esac
+}
+
 {
   echo "# P2 证据索引（EVIDENCE-INDEX）"
   echo
   echo "- 生成时间：$TS"
   echo "- 镜像 digest：\`$DIGEST\`"
   echo "- 执行人：$EXECUTOR（D-13 必须由非实现者另填）"
-  echo "- 分支：$(env -u GIT_CONFIG_COUNT -u GIT_CONFIG_VALUE_0 -u GIT_CONFIG_VALUE_1 git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
-  echo "- 提交：$(env -u GIT_CONFIG_COUNT -u GIT_CONFIG_VALUE_0 -u GIT_CONFIG_VALUE_1 git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+  echo "- 分支：$(env -u GIT_CONFIG_COUNT -u GIT_CONFIG_KEY_0 -u GIT_CONFIG_VALUE_0 -u GIT_CONFIG_KEY_1 -u GIT_CONFIG_VALUE_1 git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
+  echo "- 提交：$(env -u GIT_CONFIG_COUNT -u GIT_CONFIG_KEY_0 -u GIT_CONFIG_VALUE_0 -u GIT_CONFIG_KEY_1 -u GIT_CONFIG_VALUE_1 git rev-parse --short HEAD 2>/dev/null || echo unknown)"
   echo
   echo "## 当前有效证据"
   echo
@@ -30,16 +70,7 @@ mkdir -p "$EV/superseded"
       rel=${f#"$EV"/}
       sum=$(sha256sum "$f" | awk '{print $1}')
       size=$(stat -c %s "$f")
-      result="PASS"
-      if echo "$f" | grep -q '\.json$'; then
-        r=$(jq -r '.result // (if .scanFailed == false and .scanComplete == true then "PASS" else empty end)' "$f" 2>/dev/null || true)
-        [ -n "$r" ] && result="$r"
-      else
-        base=$(basename "$f"); item=$(echo "$base" | sed -E 's/^(d[0-9]+).*/\1/')
-        if [ -f "$EV/$item.exit" ]; then
-          [ "$(tr -d ' \n' < "$EV/$item.exit")" = "0" ] && result="PASS" || result="FAIL"
-        fi
-      fi
+      result=$(verdict_for "$f")
       echo "| \`$rel\` | $size | \`$sum\` | $result |"
     done
   echo
@@ -59,6 +90,7 @@ mkdir -p "$EV/superseded"
   echo
   echo "- 每条证据须带 \`imageDigest\`；与本次最终镜像不一致的证据不得复用。"
   echo "- 结论只认命令退出码 + 证据文件；未执行/未验证一律写明，不写成通过。"
+  echo "- D-14 由 SOP 门禁判定；本索引不把缺失 exit 的 d14-test-report 标 PASS。"
   echo "- 明文 token/密钥不得进入本目录；D-15 只记录哈希与计数。"
 } > "$EV/EVIDENCE-INDEX.md"
 echo "evidence-index: wrote $EV/EVIDENCE-INDEX.md digest=$DIGEST"

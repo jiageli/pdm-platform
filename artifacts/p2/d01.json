@@ -1,9 +1,9 @@
 {
  "item": "D01",
  "result": "PASS",
- "checkedAt": "2026-12-06T07:16:59Z",
- "baseUrl": "http://127.0.0.1:8080",
- "imageDigest": "sha256:f784f9615bfb1e09b06970889772f432a23cd383f611efe5d0231b3f750afaf3",
+ "checkedAt": "2026-12-06T12:57:31Z",
+ "baseUrl": "http://127.0.0.1:30022",
+ "imageDigest": "",
  "checks": {
   "authorizeMock": true,
   "stateLen": 32,

@@ -4,6 +4,7 @@
 
 services:
   mysql:
+    container_name: pdm-mysql
     image: mysql:8.0
     command:
       - --character-set-server=utf8mb4
@@ -20,7 +21,11 @@ services:
       # disabled for the same bounded, single-purpose telemetry workload.
       - --skip-log-bin
       - --performance-schema=OFF
-      - --innodb-buffer-pool-size=512M
+      - --innodb-buffer-pool-size=1G
+      # 2000x1Hz for 30 min generates enough redo churn that the default
+      # ~100M capacity stalls the checkpointer and can force a restart.
+      - --innodb-redo-log-capacity=1G
+      - --innodb-log-buffer-size=64M
       - --innodb-io-capacity=4000
     environment:
       MYSQL_ROOT_PASSWORD: "${PDM_DB_ROOT_PASSWORD:?必须显式设置 PDM_DB_ROOT_PASSWORD}"
@@ -36,14 +41,15 @@ services:
       retries: 20
       start_period: 30s
     restart: unless-stopped
-    mem_limit: 1g
-    cpus: 1.0
+    mem_limit: 2g
+    cpus: 2.0
     pids_limit: 300
     networks:
       pdm-internal:
         ipv4_address: 172.31.240.12
 
   redis:
+    container_name: pdm-redis
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${PDM_REDIS_PASSWORD:?必须显式设置 PDM_REDIS_PASSWORD}"]
     environment:
@@ -64,6 +70,7 @@ services:
         ipv4_address: 172.31.240.13
 
   migrate:
+    container_name: pdm-migrate
     image: "${PDM_BACKEND_IMAGE:-pdm-backend}:${PDM_IMAGE_TAG:-latest}"
     build:
       context: ..
@@ -74,6 +81,7 @@ services:
       PDM_DB_DRIVER: mysql
       PDM_DB_PASSWORD: "${PDM_DB_PASSWORD:?必须显式设置 PDM_DB_PASSWORD}"
       PDM_DB_DSN: "pdm:${PDM_DB_PASSWORD:?必须显式设置 PDM_DB_PASSWORD}@tcp(mysql:3306)/pdm?parseTime=true&charset=utf8mb4&loc=UTC"
+      PDM_DB_MAX_OPEN_CONNS: "${PDM_DB_MAX_OPEN_CONNS:-200}"
       PDM_REDIS_ADDR: "redis:6379"
       PDM_REDIS_PASSWORD: "${PDM_REDIS_PASSWORD:?必须显式设置 PDM_REDIS_PASSWORD}"
       PDM_JWT_SECRET: "${PDM_JWT_SECRET:?必须显式设置 PDM_JWT_SECRET}"
@@ -86,6 +94,7 @@ services:
       PDM_PLATFORM_SIGNING_SECRET: "${PDM_PLATFORM_SIGNING_SECRET:?必须显式设置 PDM_PLATFORM_SIGNING_SECRET}"
       PDM_PLATFORM_STREAM_TOKEN: "${PDM_PLATFORM_STREAM_TOKEN:?必须显式设置 PDM_PLATFORM_STREAM_TOKEN}"
       PDM_MOCK_ALLOW: "${PDM_MOCK_ALLOW:-false}"
+      PDM_MOCK_ALLOW_ACK: "${PDM_MOCK_ALLOW_ACK:-false}"
       PDM_MODEL_MODE: "${PDM_MODEL_MODE:-stub}"
       PDM_IMAGE_DIGEST: "${PDM_IMAGE_DIGEST:-sha256:0000000000000000000000000000000000000000000000000000000000000000}"
     volumes:
@@ -103,6 +112,7 @@ services:
       - pdm-internal
 
   backend:
+    container_name: pdm-backend
     image: "${PDM_BACKEND_IMAGE:-pdm-backend}:${PDM_IMAGE_TAG:-latest}"
     build:
       context: ..
@@ -113,6 +123,7 @@ services:
       PDM_DB_DRIVER: mysql
       PDM_DB_PASSWORD: "${PDM_DB_PASSWORD:?必须显式设置 PDM_DB_PASSWORD}"
       PDM_DB_DSN: "pdm:${PDM_DB_PASSWORD:?必须显式设置 PDM_DB_PASSWORD}@tcp(mysql:3306)/pdm?parseTime=true&charset=utf8mb4&loc=UTC"
+      PDM_DB_MAX_OPEN_CONNS: "${PDM_DB_MAX_OPEN_CONNS:-200}"
       PDM_REDIS_ADDR: "redis:6379"
       PDM_REDIS_PASSWORD: "${PDM_REDIS_PASSWORD:?必须显式设置 PDM_REDIS_PASSWORD}"
       PDM_JWT_SECRET: "${PDM_JWT_SECRET:?必须显式设置 PDM_JWT_SECRET}"
@@ -136,6 +147,7 @@ services:
       PDM_PLATFORM_SIGNING_SECRET: "${PDM_PLATFORM_SIGNING_SECRET:?必须显式设置 PDM_PLATFORM_SIGNING_SECRET}"
       PDM_PLATFORM_STREAM_TOKEN: "${PDM_PLATFORM_STREAM_TOKEN:?必须显式设置 PDM_PLATFORM_STREAM_TOKEN}"
       PDM_MOCK_ALLOW: "${PDM_MOCK_ALLOW:-false}"
+      PDM_MOCK_ALLOW_ACK: "${PDM_MOCK_ALLOW_ACK:-false}"
       PDM_MODEL_MODE: "${PDM_MODEL_MODE:-stub}"
       PDM_MODEL_PROBE_INTERVAL: "${PDM_MODEL_PROBE_INTERVAL:-30s}"
       PDM_MODEL_CIRCUIT_COOLDOWN: "${PDM_MODEL_CIRCUIT_COOLDOWN:-60s}"
@@ -186,20 +198,22 @@ services:
       migrate:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/v1/health"]
+      test: ["CMD", "/app/pdm-server", "-healthcheck"]
       interval: 15s
       timeout: 5s
       retries: 5
       start_period: 20s
     restart: unless-stopped
     mem_limit: 512m
-    cpus: 1.0
+    cpus: 2.0
     pids_limit: 200
     networks:
       pdm-internal:
         ipv4_address: 172.31.240.11
 
   ai:
+    container_name: pdm-ai
+    image: "${PDM_AI_IMAGE:-pdm-ai}:${PDM_IMAGE_TAG:-latest}"
     build:
       context: ..
       dockerfile: deploy/ai.Dockerfile
@@ -238,6 +252,8 @@ services:
         ipv4_address: 172.31.240.14
 
   frontend:
+    container_name: pdm-frontend
+    image: "${PDM_FRONTEND_IMAGE:-pdm-frontend}:${PDM_IMAGE_TAG:-latest}"
     build:
       context: ..
       dockerfile: deploy/frontend.Dockerfile

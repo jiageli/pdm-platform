@@ -1,0 +1,16 @@
+    Name                  Command                  State                       Ports                 
+-----------------------------------------------------------------------------------------------------
+pdm-ai         uvicorn app.main:app --hos ...   Up (healthy)   127.0.0.1:8090->8090/tcp              
+pdm-backend    /app/pdm-server                  Up (healthy)   127.0.0.1:8080->8080/tcp              
+pdm-frontend   /docker-entrypoint.sh ngin ...   Up (healthy)   0.0.0.0:30022->80/tcp,:::30022->80/tcp
+pdm-migrate    /app/pdm-server -migrate         Exit 0                                               
+pdm-mysql      docker-entrypoint.sh --cha ...   Up (healthy)   3306/tcp, 33060/tcp                   
+pdm-redis      docker-entrypoint.sh redis ...   Up (healthy)   6379/tcp                              
+    Name                  Command                  State                       Ports                 
+-----------------------------------------------------------------------------------------------------
+pdm-ai         uvicorn app.main:app --hos ...   Up (healthy)   127.0.0.1:8090->8090/tcp              
+pdm-backend    /app/pdm-server                  Up (healthy)   127.0.0.1:8080->8080/tcp              
+pdm-frontend   /docker-entrypoint.sh ngin ...   Up (healthy)   0.0.0.0:30022->80/tcp,:::30022->80/tcp
+pdm-migrate    /app/pdm-server -migrate         Exit 0                                               
+pdm-mysql      docker-entrypoint.sh --cha ...   Up (healthy)   3306/tcp, 33060/tcp                   
+pdm-redis      docker-entrypoint.sh redis ...   Up (healthy)   6379/tcp                              

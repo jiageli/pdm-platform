@@ -117,6 +117,12 @@ class Settings:
     embedding_timeout_seconds: float = 10.0
 
     knowledge_dir: str = ""
+    # Bounded local-corpus load.  The 256 MB AI container cannot be allowed to
+    # read an arbitrary directory into memory; the loader still reads one file
+    # at a time and stops at these aggregate limits.
+    knowledge_max_documents: int = 2_000
+    knowledge_max_total_bytes: int = 16_000_000
+    knowledge_max_document_bytes: int = 2_000_000
     web_search_default: bool = False
     log_level: str = "INFO"
 
@@ -265,6 +271,15 @@ class Settings:
             ),
             knowledge_dir=_env(source, "PDM_KNOWLEDGE_DIR", default_knowledge)
             or default_knowledge,
+            knowledge_max_documents=_int(
+                source, "PDM_KNOWLEDGE_MAX_DOCUMENTS", 2_000, minimum=0
+            ),
+            knowledge_max_total_bytes=_int(
+                source, "PDM_KNOWLEDGE_MAX_TOTAL_BYTES", 16_000_000, minimum=0
+            ),
+            knowledge_max_document_bytes=_int(
+                source, "PDM_KNOWLEDGE_MAX_DOCUMENT_BYTES", 2_000_000, minimum=0
+            ),
             web_search_default=_bool(source, "PDM_WEB_SEARCH_DEFAULT", False),
             log_level=_env(source, "PDM_LOG_LEVEL", "INFO").upper() or "INFO",
             enable_v1=_bool(source, "PDM_AI_ENABLE_V1", False),
@@ -334,6 +349,9 @@ class Settings:
                 "embedding": self.embedding_configured,
                 "topK": 5,
                 "webSearchDefault": self.web_search_default,
+                "maxDocuments": self.knowledge_max_documents,
+                "maxTotalBytes": self.knowledge_max_total_bytes,
+                "maxDocumentBytes": self.knowledge_max_document_bytes,
             },
             "safety": {
                 "blockForbiddenOperations": True,

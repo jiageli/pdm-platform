@@ -1,5 +1,5 @@
-generated_at=2026-12-06T09:11:53Z
-image_digest=sha256:f784f9615bfb1e09b06970889772f432a23cd383f611efe5d0231b3f750afaf3
+generated_at=2026-12-06T15:22:46Z
+image_digest=unknown
 --- cpu ---
 CPU(s):                             16
 Model name:                         Intel(R) Xeon(R) Platinum 8378C CPU @ 2.80GHz
@@ -9,12 +9,12 @@ Core(s) per socket:                 4
 Socket(s):                          2
 --- memory ---
                total        used        free      shared  buff/cache   available
-Mem:            30Gi        17Gi       4.3Gi       297Mi       9.9Gi        13Gi
+Mem:            30Gi        17Gi       2.4Gi       298Mi        11Gi        13Gi
 Swap:             0B          0B          0B
 --- disk ---
 Filesystem      Size  Used Avail Use% Mounted on
-/dev/sdb1      1007G  795G  161G  84% /workspace
-overlay        1007G  795G  161G  84% /
+/dev/sdb1      1007G  815G  142G  86% /workspace
+overlay        1007G  815G  142G  86% /
 --- docker ---
  Server Version: 20.10.24+dfsg1
  Storage Driver: vfs

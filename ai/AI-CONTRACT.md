@@ -266,11 +266,12 @@
 | 总预算 | `PDM_LLM_TOTAL_BUDGET_SECONDS`，默认 `12`；超预算立即停止并降级 |
 | 熔断 | `PDM_LLM_CIRCUIT_FAILURES=3`，`PDM_LLM_CIRCUIT_COOLDOWN_SECONDS=60` |
 | 思考模式 | `PDM_LLM_DISABLE_THINKING`，默认 `true`；请求体带 `chat_template_kwargs.enable_thinking=false`，provider 返回 400 时自动去掉该扩展重试一次 |
-| 机理服务 | `PDM_MODEL_SERVICE_URL` 或 `MODEL_SERVICE_URL`；`PDM_MECHANISM_MODE=stub/mock/remote` |
+| 机理服务 | `PDM_MODEL_SERVICE_URL` 或 `MODEL_SERVICE_URL`；`PDM_MODEL_MODE=stub/remote`（兼容 `PDM_MECHANISM_MODE=stub/mock/remote`） |
 | 嵌入 | `PDM_EMBEDDING_BASE_URL/API_KEY/MODEL`（可选） |
+| 知识库上限 | `PDM_KNOWLEDGE_MAX_DOCUMENTS=2000`、`PDM_KNOWLEDGE_MAX_TOTAL_BYTES=16000000`、`PDM_KNOWLEDGE_MAX_DOCUMENT_BYTES=2000000`；逐文件读取，超限跳过/停止 |
 
-行为：主模型失败自动切备用模型（本环境主 `DeepSeek-V4.1-Flash-1017`、备
-`Qwen/Qwen3.8-27B`；槽位由环境变量注入，不在仓库固化）；单 provider 连续 3 次失败熔断 60 s，
+行为：主模型失败自动切备用模型；provider 标签由实际注入的模型名推导（交付要求
+Qwen 主、DeepSeek 备，槽位不固化，不在仓库写死）；单 provider 连续 3 次失败熔断 60 s，
 冷却后放行一次半开探测。`PDM_LLM_BASE_URL` 是**完整 chat/completions 端点**，客户端原样使用、
 不再拼接路径。单次超时不重试；整个同步调用受 12 s 总预算约束，超预算立即降级。
 两者均不可用/失败时，AI-02/AI-03 均降级为规则或知识库摘录，响应含「AI 生成失败」、
@@ -312,9 +313,20 @@ PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v
 无命中「不知道」、`NO_MECHANISM/FAILED` 真实状态、`webEnabled` 拒绝、密钥与用户原文不入响应/日志。
 单元测试中的模型路径使用 `httpx.MockTransport`；真实端点证据由独立 C-14 脚本在进程级
 HTTP 上执行，并与 mock 分列，不在自动化测试中依赖外网。
-2026-12 本仓库实测（P2 回归）：`pytest -q` = 94 passed, 0 skipped；
-`unittest discover` = 94 tests OK。新增 `tests/test_p2_ai_contract.py` 固定
-`PDM_MODEL_MODE` 兼容、mock/版本标注与 remote 不冒充 mock 的语义。
+2026-12 本仓库实测（P2 回归）：`pytest -q` = 105 passed, 0 skipped；
+`unittest discover` = 105 tests OK。新增 `tests/test_p2_ai_requirements.py` 固定
+P2 的 Qwen 主/DeepSeek 备路由、10 s/2 次重试/熔断、remote 机理成功与 stub 标注、
+AI-02 300 字与动作字段、AI-03 引用、四类安全提示和有界知识库加载；
+`tests/test_p2_ai_contract.py` 固定 `PDM_MODEL_MODE` 兼容、mock/版本标注与
+remote 不冒充 mock 的语义。
+P2 可选真实调用探针（不落原文/端点/密钥）：
+
+```bash
+cd ai && ../.venv/bin/python scripts/real_llm_probe.py
+```
+
+未注入 `PDM_LLM_API_KEY` 时输出 `{"realCall":false,"status":"SKIPPED",...}`；报告只能写
+「未执行真实调用，使用 mock」，不得写成真实模型通过。
 
 ## 10. 已知限制
 

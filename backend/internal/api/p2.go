@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -157,12 +158,15 @@ func (a *API) pushAlarms(w http.ResponseWriter, r *http.Request, _ *auth.Princip
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (a *API) getOutbox(w http.ResponseWriter, r *http.Request, _ *auth.Principal) {
-	res, aerr := a.svc.OutboxStatus(r.Context(), r.PathValue("batchKey"))
+func (a *API) getOutbox(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	batchKey := r.PathValue("batchKey")
+	res, aerr := a.svc.OutboxStatus(r.Context(), batchKey)
 	if aerr != nil {
 		writeError(w, r, aerr)
 		return
 	}
+	a.svc.AuditAccess(r.Context(), a.meta(r, p), "INTEGRATION_OUTBOX_READ", "alarm", batchKey,
+		map[string]any{"total": res.Total, "pending": res.Pending, "sent": res.Sent, "failed": res.Failed})
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -254,6 +258,17 @@ func (a *API) platformAlarmStream(w http.ResponseWriter, r *http.Request, _ *aut
 	}
 	release := a.svc.AcquireStream()
 	defer release()
+	connectionID := requestIDFrom(r.Context())
+	a.svc.AuditAccess(r.Context(), a.meta(r, nil), "INTEGRATION_STREAM", "alarm", connectionID,
+		map[string]any{"event": "connect", "lastEventId": r.Header.Get("Last-Event-ID")})
+	defer func() {
+		// The request context is cancelled on disconnect; use a short bounded
+		// background context so the close event is still recorded and counted.
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		a.svc.AuditAccess(ctx, a.meta(r, nil), "INTEGRATION_STREAM", "alarm", connectionID,
+			map[string]any{"event": "disconnect"})
+	}()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")

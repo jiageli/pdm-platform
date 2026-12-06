@@ -390,6 +390,11 @@ def main():
     if ITEM not in CASES:
         print("usage: p2_acceptance.sh {%s}" % "|".join(sorted(CASES)), file=sys.stderr)
         return 2
+    exit_path = os.path.join(EVIDENCE, "%s.exit" % ITEM)
+    try:
+        os.remove(exit_path)
+    except FileNotFoundError:
+        pass
     try:
         CASES[ITEM]()
         return 0

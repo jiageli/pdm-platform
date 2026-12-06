@@ -404,7 +404,7 @@ func (i *Ingestor) Ingest(ctx context.Context, in model.TelemetryBatchRequest, r
 		}
 	}
 
-	i.Log.Info("telemetry_batch",
+	i.Log.Debug("telemetry_batch",
 		"traceId", requestID, "batchId", in.BatchID, "deviceId", in.DeviceID, "mode", in.Mode,
 		"accepted", result.Accepted, "rejected", result.Rejected, "duplicates", result.Duplicates, "outOfOrder", result.OutOfOrder)
 	return result, nil

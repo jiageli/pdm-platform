@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { getModelStatus } from '../api/integration'
+  import { getIntegrationStatus, getModelStatus } from '../api/integration'
   import type { ModelStatus } from '../api/types'
   import { navigate } from '../router'
   import { can } from '../stores/auth'
@@ -9,6 +9,7 @@
   const POLL_MS = 10_000
 
   let status = $state<ModelStatus | null>(null)
+  let unavailable = $state(false)
   let timer: ReturnType<typeof setInterval> | null = null
 
   const open = $derived(status?.circuit === 'OPEN')
@@ -16,10 +17,25 @@
   const visible = $derived(Boolean(status) && (open || halfOpen))
 
   async function load(): Promise<void> {
+    unavailable = false
     try {
+      // 契约：所有已登录角色都可读（服务端只裁剪非敏感字段）。
       status = await getModelStatus()
-    } catch {
-      // 403（非 ADMIN）/404（旧后端）时保持静默；熔断状态是增强提示，不阻塞问答。
+      return
+    } catch (primary) {
+      // 前端降级 1：部分后端把 /model/status 收窄到 integration:read；改用集成概览里的
+      // 裁剪 model 字段。
+      try {
+        const snapshot = await getIntegrationStatus()
+        status = snapshot.model ?? null
+        return
+      } catch (fallback) {
+        status = null
+        // 前端降级 2：两个接口都 403 时不再完全静默，给所有角色一个不含敏感字段的
+        // “状态不可读”提示，避免非 ADMIN 误以为模型一定健康。网络错误不冒充权限提示。
+        unavailable =
+          (primary as { status?: number })?.status === 403 || (fallback as { status?: number })?.status === 403
+      }
     }
   }
 
@@ -69,5 +85,21 @@
         查看集成状态
       </button>
     {/if}
+  </div>
+{:else if unavailable}
+  <div
+    class="info-banner"
+    role="status"
+    data-testid="model-circuit-unavailable"
+    style="margin-bottom:14px;align-items:flex-start"
+  >
+    <span aria-hidden="true">ⓘ</span>
+    <div style="flex:1">
+      <strong>模型服务熔断状态当前不可读</strong>
+      <div style="margin-top:3px">
+        当前角色无权读取模型熔断状态。若模型服务熔断，自动建议会暂停并保持 PENDING，不会调用 LLM 或伪造建议；
+        如需确认，请联系管理员查看集成状态。
+      </div>
+    </div>
   </div>
 {/if}

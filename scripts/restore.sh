@@ -19,8 +19,10 @@ TARGET="${TARGET:-pdm_restore_$(date +%s)}"
 DB_ROOT="${PDM_DB_ROOT_PASSWORD:?PDM_DB_ROOT_PASSWORD is required}"
 SRC="${PDM_DB_NAME:-pdm}"
 CONTAINER="${PDM_MYSQL_CONTAINER:-pdm-mysql}"
-LOG="artifacts/p2/restore-$(date -u +%Y%m%dT%H%M%SZ).log"
-mkdir -p artifacts/p2
+EV="${PDM_EVIDENCE_DIR:-artifacts/p2}"
+mkdir -p "$EV"
+rm -f "$EV/d09.exit"
+LOG="$EV/restore-$(date -u +%Y%m%dT%H%M%SZ).log"
 exec > >(tee "$LOG") 2>&1
 echo "restore: start $(date -u +%Y-%m-%dT%H:%M:%SZ) target=$TARGET dump=$DUMP"
 gzip -t "$DUMP"
@@ -45,8 +47,5 @@ echo "restore: source health=$HEALTH"
 echo "$HEALTH" | grep -q '"status":"UP"' || { echo "restore: health not UP" >&2; exit 1; }
 mysql_root "DROP DATABASE \`$TARGET\`;"
 echo "restore: done $(date -u +%Y-%m-%dT%H:%M:%SZ) rowcounts_match=yes health=UP target_dropped=yes"
-if [ -n "${PDM_EVIDENCE_DIR:-}" ]; then
-  mkdir -p "$PDM_EVIDENCE_DIR"
-  cp "$LOG" "$PDM_EVIDENCE_DIR/d09-restore.txt"
-  echo 0 > "$PDM_EVIDENCE_DIR/d09.exit"
-fi
+cp "$LOG" "$EV/d09-restore.txt"
+echo 0 > "$EV/d09.exit"

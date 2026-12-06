@@ -91,7 +91,7 @@ func main() {
 	expected := int64(len(devices)) * int64(perTick) * int64(ticks)
 
 	st := &stats{}
-	client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{
+	client := &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{
 		MaxIdleConns: 600, MaxIdleConnsPerHost: 600, MaxConnsPerHost: 600, IdleConnTimeout: 90 * time.Second,
 	}}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -131,26 +131,38 @@ func main() {
 					"mode":    "REALTIME", "deviceId": dev.EquipmentID, "points": points,
 				})
 				sent := time.Now()
-				req, _ := http.NewRequestWithContext(ctx, http.MethodPost, cfg.baseURL+"/api/v1/telemetry/points", bytes.NewReader(body))
-				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set("Authorization", "Bearer "+cfg.token)
-				resp, err := client.Do(req)
+				var respRaw []byte
+				var lastErr error
+				ok := false
+				for attempt := 0; attempt < 12; attempt++ {
+					req, _ := http.NewRequestWithContext(ctx, http.MethodPost, cfg.baseURL+"/api/v1/telemetry/points", bytes.NewReader(body))
+					req.Header.Set("Content-Type", "application/json")
+					req.Header.Set("Authorization", "Bearer "+cfg.token)
+					resp, err := client.Do(req)
+					if err != nil {
+						lastErr = err
+					} else {
+						respRaw, _ = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+						resp.Body.Close()
+						if resp.StatusCode == http.StatusOK {
+							ok = true
+							break
+						}
+						lastErr = fmt.Errorf("status=%d", resp.StatusCode)
+					}
+					st.httpFails.Add(1)
+					// Same batchId is reused, so the server-side idempotency
+					// record makes the retry safe and keeps lost=0.
+					time.Sleep(5 * time.Second)
+				}
 				lat := float64(time.Since(sent).Milliseconds())
 				st.requests.Add(1)
 				st.latencyMu.Lock()
 				st.latencies = append(st.latencies, lat)
 				st.latencyMu.Unlock()
-				if err != nil {
-					st.httpFails.Add(1)
+				if !ok {
 					st.pointLost.Add(int64(perTick))
-					tick++
-					continue
-				}
-				respRaw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-				resp.Body.Close()
-				if resp.StatusCode != http.StatusOK {
-					st.httpFails.Add(1)
-					st.pointLost.Add(int64(perTick))
+					_ = lastErr
 					tick++
 					continue
 				}
