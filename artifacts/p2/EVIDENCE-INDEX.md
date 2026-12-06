@@ -1,10 +1,10 @@
 # P2 证据索引（EVIDENCE-INDEX）
 
-- 生成时间：2026-12-06T09:51:27Z
+- 生成时间：2026-12-06T09:55:01Z
 - 镜像 digest：`sha256:f784f9615bfb1e09b06970889772f432a23cd383f611efe5d0231b3f750afaf3`
 - 执行人：backend-implementer（D-13 必须由非实现者另填）
 - 分支：p2-integration-release-12060503
-- 提交：7d54ae2
+- 提交：fbabac8
 
 ## 当前有效证据
 
@@ -28,7 +28,7 @@
 | `d09-restore.txt` | 994 | `123620d6cabc204008cb630ea2a8af4e16c6a6b056f8ba278589cf426f40a32d` | PASS |
 | `d12-negative.txt` | 461 | `6201cf0f1b71818645a72d56ce793c2db7d8be59681af136ee2ed948abab0b9e` | PASS |
 | `d12-security-scan.json` | 668 | `9c30fc07d79b65da4b31be4f9db991ea665bb6f0674f9f5cabe9e9854061ef64` | PASS |
-| `d14-test-report.txt` | 2334 | `4984e66f2e2cdf970faa275acb4008ecb7a40bbd7240fb68699bb18331596a8f` | PASS |
+| `d14-test-report.txt` | 2334 | `367f97c70fb61e8492dcc8d26aac433f3bba2ff3a482b7a14552869541ce94ce` | PASS |
 | `d15.json` | 444 | `1f68ac443e1814a24ef536b4e8360e7b17c96ce5f2fc7552d236db6cb3098bcf` | PASS |
 | `restore-20261206T071710Z.log` | 974 | `f6c22990bb74b20e07572f929bdf0e6e5d978d3670dd332ccadee51170834739` | PASS |
 | `restore-20261206T081255Z.log` | 712 | `35dc2661a1f58a20af49625e2850461605cd6d23f4bd47f24647ed78f627a389` | PASS |

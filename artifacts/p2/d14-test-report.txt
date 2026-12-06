@@ -1,8 +1,8 @@
 # PDM P2 测试门禁报告（D-01～D-15 证据矩阵）
 
-- 生成时间：2026-12-06T09:49:21Z
+- 生成时间：2026-12-06T09:55:01Z
 - 分支：p2-integration-release-12060503
-- 提交：7d54ae2
+- 提交：fbabac8
 - 镜像 digest：`sha256:f784f9615bfb1e09b06970889772f432a23cd383f611efe5d0231b3f750afaf3`
 - 证据目录：`artifacts/p2`
 - 结论：FAIL（存在 UNVERIFIED/FAIL 项，未执行项不得写成通过）
