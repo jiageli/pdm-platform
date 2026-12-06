@@ -132,7 +132,7 @@ for i in "${!ITEMS[@]}"; do
         ROWC=$(sed -n 's/^telemetry_raw_count=//p' "$EV/$extra" | tail -1)
         ROWE=$(sed -n 's/^expected=//p' "$EV/$extra" | tail -1)
         if [ -s "$EV/d07-environment.txt" ] \
-           && jq -e '.result == "PASS" and .lost == 0 and .accepted == .expectedPoints and .dbRowCount == .expectedPoints and .p95IngestMs <= 200 and .p95EndToEndMs <= 5000 and .cpuHeadroomPct >= 30 and .ioHeadroomPct >= 30 and ([.checks[]] | all)' "$EV/$ev" >/dev/null 2>&1 \
+           && jq -e '.result == "PASS" and .devices == 2000 and .hz == 1 and .minutes == 30 and .expectedPoints == 3600000 and .lost == 0 and .accepted == .expectedPoints and .dbRowCount == .expectedPoints and .p95IngestMs <= 200 and .p95EndToEndMs <= 5000 and .cpuHeadroomPct >= 30 and .ioHeadroomPct >= 30 and ([.checks[]] | all)' "$EV/$ev" >/dev/null 2>&1 \
            && [ -n "$ROWC" ] && [ -n "$ROWE" ] && [ "$ROWC" = "$(jq -r '.dbRowCount' "$EV/$ev")" ] && [ "$ROWE" = "$(jq -r '.expectedPoints' "$EV/$ev")" ]; then
           verdict="PASS"; else verdict="FAIL"; reason="load/rowcount/CPU-IO headroom gate failed"; fi ;;
       D-15)
