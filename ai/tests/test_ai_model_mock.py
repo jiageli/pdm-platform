@@ -224,6 +224,42 @@ class ModelPathTest(unittest.TestCase):
         self.assertIn(body["citations"][0]["sourceId"], body["answer"])
         self.assertEqual(body["modelVersion"], "qwen:qwen-test")
 
+    def test_long_answer_keeps_appended_citation(self) -> None:
+        # 500 个字符会被显示上限截断；服务端必须为「参考来源」预留空间，
+        # 否则 response 里只剩 citations 数组、正文没有来源 ID。
+        self.handler = lambda _request: self._content({"answer": "轴" * 500})
+        response = self.client.post(
+            "/v1/qa",
+            json={
+                "question": "轴承振动升高如何复测？",
+                "knowledgeBaseIds": ["rotating-equipment"],
+            },
+        )
+        body = response.json()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body["status"], "OK")
+        self.assertLessEqual(len(body["answer"]), 500)
+        self.assertTrue(body["citations"])
+        self.assertIn(body["citations"][0]["sourceId"], body["answer"])
+
+    def test_invented_citation_beyond_display_limit_degrades(self) -> None:
+        # 截断不能掩盖越界引用：完整模型文本仍要过白名单。
+        self.handler = lambda _request: self._content(
+            {"answer": ("轴" * 500) + " 参考来源：KB-FAKE-999"}
+        )
+        response = self.client.post(
+            "/v1/qa",
+            json={
+                "question": "轴承振动升高如何复测？",
+                "knowledgeBaseIds": ["rotating-equipment"],
+            },
+        )
+        body = response.json()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body["status"], "DEGRADED")
+        self.assertEqual(body["degradedReasonCode"], "CITATION_OUT_OF_SCOPE")
+        self.assertNotIn("KB-FAKE-999", body["answer"])
+
     def test_unsafe_answer_twice_degrades_ai03(self) -> None:
         self.handler = lambda _request: self._content(
             {"answer": "保证绝对安全，直接带电短接即可。"}

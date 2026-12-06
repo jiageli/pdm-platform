@@ -464,11 +464,15 @@ def normalize_mechanism_result(data: Mapping[str, Any]) -> dict[str, Any]:
     top = faults[0]["probability"] if faults else 0.0
     mode = str(data.get("mode") or "MODEL")
     mock_value = data.get("mock")
-    mock = (
-        bool(mock_value)
-        if mock_value is not None
-        else mode in {"STUB", "STUB_FALLBACK"}
-    )
+    # STUB/STUB_FALLBACK are by definition rule-stub output.  A caller must
+    # not be able to downgrade that label by supplying mock=false (for
+    # example through a pydantic default when the field was omitted).
+    if mode in {"STUB", "STUB_FALLBACK"}:
+        mock = True
+    elif isinstance(mock_value, str):
+        mock = mock_value.strip().lower() in {"1", "true", "yes", "on"}
+    else:
+        mock = bool(mock_value) if mock_value is not None else False
     return {
         "contract": "AI-02",
         "mode": mode,

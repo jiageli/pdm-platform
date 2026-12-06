@@ -160,6 +160,8 @@
 
 - `PDM_MECHANISM_MODE` 三态：`stub`（默认）/`mock`/`remote`；`MODEL_SERVICE_URL` 或
   `PDM_MODEL_SERVICE_URL` 仅 `remote` 模式使用，超时默认 10 s。
+- `mode=STUB/STUB_FALLBACK` 的响应恒为 `mock=true`、`modelVersion=rules-stub-v1`；
+  调用方传入 `mock=false`（含 pydantic 默认值）也不能把规则桩标成真实模型。
 - `stub`：`mode=STUB`、`mock=true`、`modelVersion=rules-stub-v1`，按阈值/方向/告警等级/置信度生成 Top3；
   传入 `mockScenario` 会被忽略并写 note，避免夹具污染规则结论。
 - `mock`：仅用于契约测试的确定性夹具，`mockScenario=GEAR_TOOTH_082/065/055` 对应
@@ -229,7 +231,10 @@
 - 引用白名单：模型答案只能出现本次检索命中的 `sourceId/chunkId`；出现 `KB-P1-001`
   之类越界 ID 或模型返回的 citations 含越界项 → 降级为检索摘录，
   `degradedReasonCode=CITATION_OUT_OF_SCOPE`，虚构 ID 不出现在最终响应。
-- 模型答案漏写引用时，服务端追加 Top1 `参考来源：<sourceId>`。
+  越界 ID 紧邻中文（如 `依据KB-P1-001`）同样识别；白名单校验在 500 字截断**之前**
+  对完整模型文本执行，截断不得掩盖越界引用。
+- 模型答案漏写引用时，服务端追加 Top1 `参考来源：<sourceId>`；追加时为该后缀预留
+  长度，500 字截断后正文仍必须包含来源 ID。
 - `webEnabled=true` 在 `/v1/qa`、`/v1/rag/search` 均返回 400 `WEB_DISABLED`，
   不发起任何外网请求；响应恒 `webStatus=DISABLED`。
 
@@ -313,12 +318,13 @@ PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v
 无命中「不知道」、`NO_MECHANISM/FAILED` 真实状态、`webEnabled` 拒绝、密钥与用户原文不入响应/日志。
 单元测试中的模型路径使用 `httpx.MockTransport`；真实端点证据由独立 C-14 脚本在进程级
 HTTP 上执行，并与 mock 分列，不在自动化测试中依赖外网。
-2026-12 本仓库实测（P2 回归）：`pytest -q` = 105 passed, 0 skipped；
-`unittest discover` = 105 tests OK。新增 `tests/test_p2_ai_requirements.py` 固定
+2026-12 本仓库实测（P2 回归）：`pytest -q` = 109 passed, 0 skipped；
+`unittest discover` = 109 tests OK。新增 `tests/test_p2_ai_requirements.py` 固定
 P2 的 Qwen 主/DeepSeek 备路由、10 s/2 次重试/熔断、remote 机理成功与 stub 标注、
 AI-02 300 字与动作字段、AI-03 引用、四类安全提示和有界知识库加载；
-`tests/test_p2_ai_contract.py` 固定 `PDM_MODEL_MODE` 兼容、mock/版本标注与
-remote 不冒充 mock 的语义。
+`tests/test_p2_ai_contract.py` 固定 `PDM_MODEL_MODE` 兼容、mock/版本标注、
+remote 不冒充 mock 的语义；回归用例还覆盖 `STUB` 不能被调用方标成
+`mock=false`、中文相邻越界引用识别、500 字截断仍保留 `参考来源`。
 P2 可选真实调用探针（不落原文/端点/密钥）：
 
 ```bash

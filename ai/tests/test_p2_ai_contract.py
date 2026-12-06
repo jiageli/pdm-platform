@@ -70,6 +70,23 @@ class ModelModeCompatibilityTest(unittest.TestCase):
         self.assertTrue(capability["mock"])
         self.assertEqual(capability["modelVersion"], "rules-stub-v1")
 
+    def test_stub_mode_cannot_be_relabelled_non_mock(self) -> None:
+        from app.mechanism import MechanismAdapter
+        from app.schemas import MechanismResult
+
+        # pydantic fills ``mock=False`` when the caller omits it; the
+        # normalizer must still honour "STUB means mock=true".
+        supplied = MechanismResult(
+            mode="STUB",
+            modelVersion="rules-stub-v1",
+            condition="30HZ",
+            faults=[{"faultCode": "BEARING_WEAR", "probability": 0.8}],
+        ).model_dump()
+        self.assertFalse(supplied["mock"])
+        normalized = MechanismAdapter.normalize(supplied)
+        self.assertTrue(normalized["mock"])
+        self.assertEqual(normalized["source"], "RULE_STUB")
+
     def test_health_contract_is_not_changed_by_p2_mode(self) -> None:
         from app.main import health_payload
         from app.config import Settings
