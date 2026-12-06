@@ -92,12 +92,16 @@
   async function submitBreakGlass(event: SubmitEvent): Promise<void> {
     event.preventDefault()
     breakError = null
-    if (!username.trim() || password.length < 8) {
-      breakError = new Error('请填写账号与至少 8 位密码')
+    // 与后端 service/integration_sso.go 的 BreakGlass 校验逐字对齐：
+    // 密码按字节长度 12～128；原因按字符（rune）8～500。
+    if (!username.trim() || password.length < 12 || password.length > 128) {
+      breakError = new Error('请填写账号与 12～128 位密码')
       return
     }
-    if (breakReason.trim().length < 4) {
-      breakError = new Error('break-glass 必须填写至少 4 个字符的应急原因')
+    const reason = breakReason.trim()
+    const reasonChars = Array.from(reason).length
+    if (reasonChars < 8 || Array.from(breakReason).length > 500) {
+      breakError = new Error('break-glass 必须填写 8～500 个字符的应急原因')
       return
     }
     breakLoading = true
@@ -105,7 +109,7 @@
       const session = await breakGlassLogin({
         username: username.trim(),
         password,
-        reason: breakReason.trim()
+        reason
       })
       setSession(session)
       notify('warning', 'break-glass 会话已建立，操作全程审计')
@@ -261,8 +265,8 @@
                 id="break-reason"
                 class="input"
                 name="reason"
-                maxlength="200"
-                placeholder="例如：生产事故应急排查"
+                maxlength="500"
+                placeholder="例如：生产事故应急排查（至少 8 个字符）"
                 bind:value={breakReason}
                 disabled={breakLoading}
                 data-testid="break-glass-reason"
@@ -282,8 +286,9 @@
             <button type="submit" class="btn btn-sm" disabled={breakLoading} data-testid="break-glass-submit">
               {breakLoading ? '正在验证…' : '使用上方账号应急登录'}
             </button>
-            <p class="field-hint">
-              默认关闭：未启用时返回 403 BREAK_GLASS_DISABLED；仅 ADMIN 且审计写失败返回 503 AUDIT_UNAVAILABLE。
+            <p class="field-hint" data-testid="break-glass-hint">
+              密码 12～128 位、原因 8～500 字符（前后端一致）。默认关闭：未启用返回 403
+              BREAK_GLASS_DISABLED；仅 ADMIN 且审计写失败返回 503 AUDIT_UNAVAILABLE。
             </p>
           </form>
         {/if}

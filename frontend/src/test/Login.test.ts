@@ -162,7 +162,7 @@ describe('登录表单', () => {
     render(Login)
 
     await user.type(screen.getByTestId('login-username'), 'admin')
-    await user.type(screen.getByTestId('login-password'), 'password123')
+    await user.type(screen.getByTestId('login-password'), 'password1234')
     await user.click(screen.getByTestId('break-glass-toggle'))
     await user.type(screen.getByTestId('break-glass-reason'), '生产事故应急排查')
     await user.click(screen.getByTestId('break-glass-submit'))
@@ -172,9 +172,39 @@ describe('登录表单', () => {
     expect(alert).toHaveTextContent('req-bg-1')
     expect(vi.mocked(breakGlassLogin)).toHaveBeenCalledWith({
       username: 'admin',
-      password: 'password123',
+      password: 'password1234',
       reason: '生产事故应急排查'
     })
     expect(window.localStorage.getItem('pdm_token')).toBeNull()
+  })
+
+  it('break-glass 密码少于 12 位时本地拦截，不发请求（与后端 12～128 对齐）', async () => {
+    const user = userEvent.setup()
+    render(Login)
+
+    await user.type(screen.getByTestId('login-username'), 'admin')
+    await user.type(screen.getByTestId('login-password'), 'password123')
+    await user.click(screen.getByTestId('break-glass-toggle'))
+    await user.type(screen.getByTestId('break-glass-reason'), '生产事故应急排查')
+    await user.click(screen.getByTestId('break-glass-submit'))
+
+    expect(await screen.findByTestId('break-glass-error')).toHaveTextContent('12～128 位密码')
+    expect(vi.mocked(breakGlassLogin)).not.toHaveBeenCalled()
+    expect(window.localStorage.getItem('pdm_token')).toBeNull()
+  })
+
+  it('break-glass 原因少于 8 个字符时本地拦截，不发请求（与后端 8～500 对齐）', async () => {
+    const user = userEvent.setup()
+    render(Login)
+
+    await user.type(screen.getByTestId('login-username'), 'admin')
+    await user.type(screen.getByTestId('login-password'), 'password1234')
+    await user.click(screen.getByTestId('break-glass-toggle'))
+    await user.type(screen.getByTestId('break-glass-reason'), '应急排查')
+    await user.click(screen.getByTestId('break-glass-submit'))
+
+    expect(await screen.findByTestId('break-glass-error')).toHaveTextContent('8～500')
+    expect(vi.mocked(breakGlassLogin)).not.toHaveBeenCalled()
+    expect(screen.getByTestId('break-glass-hint')).toHaveTextContent('12～128 位')
   })
 })

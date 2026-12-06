@@ -20,7 +20,7 @@ npm run dev          # 默认 http://localhost:5173
 
 ```bash
 npm run build        # Vite 生产构建 -> dist/
-npm test -- --run    # Vitest 单次运行
+npm test -- --run    # Vitest 5 单次运行（0 高危 npm audit）
 npm run check        # svelte-check 类型/模板检查
 ```
 
@@ -86,6 +86,8 @@ scripts/
 - 统一错误体 `{code,message,requestId,details?}`；UI 展示 message，并在错误态/提示中附带 `requestId`。
 - `401`：清 token 并跳 `/login?redirect=<当前地址>`；登录接口自身的 401 不触发全局跳转。
 - `403`：全局 toast「无权限」，路由级无权限渲染 403 页面；按钮按 `permissions` 隐藏。
+- break-glass：密码 12～128 位、原因 8～500 字符，与后端 `integration_sso.go` 校验一致；本地先拦截，服务端仍权威。
+- 模型熔断 banner：所有已登录角色轮询 `/integration/model/status`；该接口若仍返回 403，则回退 `/integration/status` 的裁剪 `model` 字段。两者都 403 时展示「熔断状态不可读」降级提示（不含敏感字段），网络错误不冒充权限提示。
 - 设备编号创建后禁用输入；编辑不提交 `code`/`healthStatus`；更新携带 `version`。
 - 删除被引用返回 409 `REFERENCED`，页面展示 `details.references`。
 - 导入校验与提交两阶段；同 `batchNo` 重复提交展示 `idempotent=true`。
@@ -104,7 +106,9 @@ scripts/
 - 仓库根 `openapi.yaml` 保持 P0-A 且本节点不改契约；P0-B 前端类型对齐运行工作区根的 P0-B `openapi.yaml`。
 - SSO adapter 支持 mock/oidc 契约；本环境未提供能源平台真实 IdP，前端只按 mock 契约验证；`oidc` 未联调。
 - 集成状态页依赖后端 P2 `/api/v1/integration/status`、`/model/status`、`/model/probe`；缺失时显示错误态，不伪造数据。
-- 模型熔断 banner 每 10s 轮询；`integration:read` 不足时（403）静默隐藏，不阻塞问答。
+- 模型熔断 banner 每 10s 轮询；优先 `/integration/model/status`，403/404 时回退 `/integration/status` 的 `model` 字段；两者都 403 时显示降级提示。
+  当前 main 的 `backend/internal/api/api.go` 仍给这两个接口挂 `integration:read`（仅 ADMIN），VIEWER 首屏无法看到具体 OPEN 状态，只能看到降级提示；
+  需 backend 按 requirement §F5 放行 `/model/status`（只裁剪字段）后前端无需再改。
 - 建议补偿按钮仅在建议 `FAILED` 或 `retryable` 时展示；requestId 由服务端生成，前端不造键。
 - 前端未调用批量新增 `/equipments/batch`（API 客户端已就绪，P0-A UI 以 zip 导入为主）。
 - 导出/模板下载依赖浏览器 Blob 下载能力；jsdom 测试不校验真实文件落盘。
