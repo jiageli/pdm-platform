@@ -4,7 +4,7 @@ Svelte 5 + TypeScript + Vite + Axios + ECharts，测试使用 Vitest + `@testing
 P0-A/P0-B/P1 的登录、主数据、在线监测、告警、趋势、设备 Token、故障/隐患/工单闭环、健康度、AI 建议、
 问答与知识库能力保持兼容。P2 增量交付：能源平台 SSO 授权码登录（authorize → callback → 一次性 ticket 兑换）、
 break-glass 应急登录入口、平台菜单树挂载（`platformCode`/`sort`/权限过滤）、集成状态页（SSO/同步/告警出站/
-模型熔断/imageDigest）、`/ai` 模型熔断 banner、建议模型补偿（固定 `cmp:<adviceId>` requestId）。
+模型熔断/imageDigest）、`/ai` 与在线监测/监测详情的模型熔断 banner、建议模型补偿（固定 `cmp:<adviceId>` requestId）。
 mock 与真实栈证据严格分列：本阶段能源平台真实端点未提供，SSO/同步/出站/模型状态均为 mock，不写成已对接。
 
 ## 快速开始

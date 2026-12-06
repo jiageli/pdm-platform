@@ -5,6 +5,7 @@
   import EmptyState from '../components/EmptyState.svelte'
   import ErrorState from '../components/ErrorState.svelte'
   import LoadingState from '../components/LoadingState.svelte'
+  import ModelCircuitBanner from '../components/ModelCircuitBanner.svelte'
   import PageHeader from '../components/PageHeader.svelte'
   import Pagination from '../components/Pagination.svelte'
   import { navigate } from '../router'
@@ -117,6 +118,8 @@
     overview?.generatedAt ? `数据生成于 ${formatDateTime(overview.generatedAt)} · ${formatRelativeTime(overview.generatedAt)}` : '等待首次概览数据…'
   )
 </script>
+
+<ModelCircuitBanner />
 
 <PageHeader
   title="在线监测"

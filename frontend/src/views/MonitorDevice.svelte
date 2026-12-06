@@ -6,6 +6,7 @@
   import EmptyState from '../components/EmptyState.svelte'
   import ErrorState from '../components/ErrorState.svelte'
   import LoadingState from '../components/LoadingState.svelte'
+  import ModelCircuitBanner from '../components/ModelCircuitBanner.svelte'
   import PageHeader from '../components/PageHeader.svelte'
   import { navigate } from '../router'
   import { can } from '../stores/auth'
@@ -79,6 +80,8 @@
       .join(' · ')
   }
 </script>
+
+<ModelCircuitBanner />
 
 <PageHeader
   title={device ? device.name : '设备监测详情'}
