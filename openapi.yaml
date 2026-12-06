@@ -1,10 +1,12 @@
 openapi: 3.0.3
 info:
-  title: PDM 设备预测性维护平台 API — P1 业务闭环与 AI
-  version: 0.2.1-p1
-  description: 'P1 业务闭环与 AI 接口契约（第 1～4 轮评审返工版）。在 P0-A 契约之上新增：健康度与健康诊断报告、故障/隐患/工单/运行档案、AI 诊断与建议、知识库问答（会话/历史/多库/引用/反馈/重生成）、知识库最小 CRUD 与 Top5 检索。所有 P1 业务接口需 `Authorization: Bearer <JWT>`；列表按组织闭包过滤，QA 会话按 owner 隔离。错误体统一 `{code,message,requestId,details?}`；分页统一 `{items,total,page,size}`（消息 `page=1` 返回最新 N 条）。AI 结果通过 `status/degraded/degradedReason/retryable` 表达降级；引用只能是本次检索命中的 `chunkId/sourceId`，越界引用会被剔除或降级；`webEnabled=true` 一律 400 `WEB_DISABLED`，不联网。审计只记录元数据，不记录问题/回答/建议/知识正文。按 id 的写操作（PUT/close/transitions）必须在事务内 `SELECT ... FOR UPDATE` 后校验数据范围，越权 403 且零写入。第 4 轮补充：CloseFault/CloseHazard 仅允许 HANDLING（已 CLOSED 幂等 200，其他 409）；健康明细合并 P1 health_changes 与 P0-B health_deductions（sourceType/kind/带符号 delta，Σdelta+100 对账 score）；/ai/advices 先做设备 scope 校验再判断机理/写审计，跨组织 403 零审计；审计 targetType 覆盖 P1 类型且只存元数据。'
-  x-write-scope-policy: '所有按 id 的写操作（faults/hazards/workorders 的 PUT、close、transitions）必须在同一事务内 SELECT ... FOR UPDATE 锁定目标行，并在任何 UPDATE/INSERT（含 health_scores、health_changes、equipment_events、audit_logs）之前校验调用者数据范围、设备 org 与关联 fault/hazard org；校验失败 ROLLBACK 返回 403（id 不存在 404），禁止先写后查。TransitionWorkOrder 对工单、设备、关联故障/隐患逐一校验，禁止跨组织级联。ASSIGN 动作要求 workorder:write，MAINTAINER 不得派工。CreateHazard 幂等查询 (source_type,source_id) 必须带 org 条件，跨组织冲突返回 404/409 且不返回记录。CloseFault/CloseHazard 仅 HANDLING 可关闭（CLOSED 幂等 200，其他 409）。POST /ai/advices 必须先解析 diagnosis/fault/alarm 的设备并在任何审计/生成前完成 scope 校验，跨组织 403 且零审计；无机理 409 仅限本组织上下文。'
-  x-audit-policy: '审计只追加，AI_ASK/AI_REGENERATE/AI_ADVICE/KB_* 的 after_json 仅允许元数据 status/answerLength/questionLength/citationIds/modelVersion/provider/llmCalled/durationMs/degraded/degradedReasonCode/sessionId/messageId/retryable；before_json=null；问题/回答/建议/知识正文/prompt/模型原始响应/base_url/API key 不得写入审计、日志、错误响应、报告或 artifacts。targetType 合法集合为 17 类。'
+  title: PDM 设备预测性维护平台 API — P2 平台集成与上线
+  version: 0.3.0-p2
+  description: P2 平台集成与上线接口契约（第 4 轮评审 REJECT 返工版），在 P0/P1 契约之上新增：SSO 授权码（state/nonce/ticket）、组织/用户/角色同步、菜单挂载、告警出站与 SSE、模型服务心跳/熔断/补偿、集成状态、mock 注入与验收辅助接口。集成服务账号使用 X-Platform-Token + X-Platform-Timestamp + X-Platform-Nonce + X-Platform-Signature（HMAC-SHA256，时间窗 ±300s，nonce 一次性）；人类接口仍用 JWT。所有 mock 能力在响应与示例中标注 mock:true，报告必须写「mock，未对接真实系统」。错误体统一 {code,message,requestId,details?}；分页统一 {items,total,page,size}。D-12 扫描失败不得判通过；D-14 test-report 必须含 D-01～D-15 矩阵；设备 token 只存 sha256 + 前缀，明文仅在签发时返回一次。
+  x-write-scope-policy: 所有按 id 的写操作（faults/hazards/workorders 的 PUT、close、transitions）必须在同一事务内 SELECT ... FOR UPDATE 锁定目标行，并在任何 UPDATE/INSERT（含 health_scores、health_changes、equipment_events、audit_logs）之前校验调用者数据范围、设备 org 与关联 fault/hazard org；校验失败 ROLLBACK 返回 403（id 不存在 404），禁止先写后查。TransitionWorkOrder 对工单、设备、关联故障/隐患逐一校验，禁止跨组织级联。ASSIGN 动作要求 workorder:write，MAINTAINER 不得派工。CreateHazard 幂等查询 (source_type,source_id) 必须带 org 条件，跨组织冲突返回 404/409 且不返回记录。CloseFault/CloseHazard 仅 HANDLING 可关闭（CLOSED 幂等 200，其他 409）。POST /ai/advices 必须先解析 diagnosis/fault/alarm 的设备并在任何审计/生成前完成 scope 校验，跨组织 403 且零审计；无机理 409 仅限本组织上下文。
+  x-audit-policy: 审计只追加，AI_ASK/AI_REGENERATE/AI_ADVICE/KB_* 的 after_json 仅允许元数据 status/answerLength/questionLength/citationIds/modelVersion/provider/llmCalled/durationMs/degraded/degradedReasonCode/sessionId/messageId/retryable；before_json=null；问题/回答/建议/知识正文/prompt/模型原始响应/base_url/API key 不得写入审计、日志、错误响应、报告或 artifacts。targetType 合法集合为 17 类。
+  x-integration-policy: PDM_SSO_MODE=mock|oidc、PDM_PLATFORM_MODE=mock|real、PDM_MODEL_MODE=stub|remote；禁止 oidc/real 静默降级为 mock。平台接口必须验签 + 时间窗 + nonce 防重放；同步批次 (batch_id) 唯一、告警出站 (batch_key,alarm_id) 与 event_id 唯一、补偿 request_id 唯一且重试复用。SSO state/nonce/ticket 均为 Redis 一次性键，错误一律 401 且不建会话。
+  x-security-policy: PDM_ENV=prod 缺 PDM_DB_*、PDM_REDIS_ADDR、PDM_REDIS_PASSWORD、PDM_JWT_SECRET、PDM_SEED_PASSWORD 或为占位值即启动失败；设备 token 明文不落库、不进日志/审计/报告；security-scan.sh 退出码 2/3（工具缺失/加载失败）判未验证并阻断，不得输出「0 漏洞即通过」；审计写失败必须计数 + ERROR 日志，安全敏感动作 fail-closed 503。
 servers:
 - url: http://127.0.0.1:30030
   description: 本地 compose（经 nginx 对外端口）
@@ -27,6 +29,12 @@ tags:
 - name: AI
 - name: QA
 - name: Knowledge
+- name: Integration
+  description: 平台集成：同步、菜单、告警出站、SSE、模型服务
+- name: Ops
+  description: 版本、部署与证据对齐
+- name: Mock
+  description: 仅 mock 模式可用的契约测试端点（real 模式 404）
 security:
 - bearerAuth: []
 paths:
@@ -46,11 +54,15 @@ paths:
               example:
                 status: UP
                 service: pdm-backend
-                phase: P0-A
-                time: '2026-01-01T00:00:00Z'
+                phase: P2
+                time: '2026-12-06T00:00:00Z'
+                imageDigest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
                 components:
                   db: UP
                   redis: UP
+                  ai: UP
+                  model: MOCK
+                  platform: MOCK
         '503':
           description: DB 或 Redis DOWN
           content:
@@ -65,6 +77,7 @@ paths:
                 components:
                   db: UP
                   redis: DOWN
+      description: 健康检查统一经 nginx /api/v1/health。db/redis 为硬依赖决定 status；ai/model/platform 为信息项，mock 模式显示 MOCK，不因外部平台不可用把主站判 DOWN。
   /api/v1/auth/login:
     post:
       tags:
@@ -141,7 +154,10 @@ paths:
     get:
       tags:
       - Auth
-      summary: SSO 授权入口（P0-A 为 mock adapter）
+      - Integration
+      summary: SSO 授权入口（mock/oidc adapter）
+      operationId: ssoAuthorize
+      description: 返回一次性 state/nonce（Redis TTL 300s）与 IdP 授权地址。mock 模式 authorizeUrl 指向本地 mock IdP；oidc 配置不完整时 prod 启动失败、dev 503，禁止静默降级。
       security: []
       parameters:
       - name: redirect
@@ -149,14 +165,26 @@ paths:
         required: false
         schema:
           type: string
-          format: uri
+          maxLength: 512
       responses:
         '200':
-          description: mock 授权地址；P2 替换为真实 IdP 跳转
+          description: 授权地址与一次性 state/nonce
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/SsoAuthorizeResponse'
+        '429':
+          description: 授权入口请求过于频繁
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: SSO 未配置或 IdP 不可用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/orgs/tree:
     get:
       tags:
@@ -177,7 +205,7 @@ paths:
     get:
       tags:
       - Org
-      summary: 当前角色可见菜单
+      summary: 当前用户可见菜单树（含平台挂载 code/排序）
       responses:
         '200':
           description: 菜单列表
@@ -185,10 +213,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MenuResponse'
+              example:
+                items:
+                - id: monitor
+                  code: monitor
+                  parentCode: pdm
+                  title: 在线监测
+                  path: /monitor
+                  icon: activity
+                  sort: 10
+                  permission: monitor:read
+                  platformCode: pdm.monitor
+                  visible: true
+                  children: []
         '401':
           $ref: '#/components/responses/Unauthorized'
         '503':
           $ref: '#/components/responses/DependencyUnavailable'
+      description: 返回按角色权限过滤后的树：code/parentCode/sort/permission/platformCode/visible/children；按 sort,code 升序；无重复 code；平台根菜单 code=pdm。
   /api/v1/equipments:
     get:
       tags:
@@ -1829,8 +1871,8 @@ paths:
       - WorkOrder
       summary: 工单状态迁移（派工/开始/完成/关闭/取消）
       x-permission: workorder:handle
-      x-permission-rules: 'ASSIGN 额外要求 workorder:write；START/COMPLETE/CLOSE 要求 workorder:handle 且 assigneeId=当前用户（持有 workorder:write 者不受 assignee 限制）；MAINTAINER 调用 ASSIGN 一律 403'
-      x-scope-policy: '事务内 FOR UPDATE 锁工单后校验工单 org、设备 org、关联 fault_id/hazard_id 的 org 均在调用者数据范围；任一越界 403 且不写状态/健康分/档案/审计'
+      x-permission-rules: ASSIGN 额外要求 workorder:write；START/COMPLETE/CLOSE 要求 workorder:handle 且 assigneeId=当前用户（持有 workorder:write 者不受 assignee 限制）；MAINTAINER 调用 ASSIGN 一律 403
+      x-scope-policy: 事务内 FOR UPDATE 锁工单后校验工单 org、设备 org、关联 fault_id/hazard_id 的 org 均在调用者数据范围；任一越界 403 且不写状态/健康分/档案/审计
       parameters:
       - $ref: '#/components/parameters/P1WorkOrderId'
       requestBody:
@@ -2573,12 +2615,731 @@ paths:
           $ref: '#/components/responses/NotFound'
         '503':
           $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/version:
+    get:
+      tags:
+      - Ops
+      summary: 构建与镜像版本（证据对齐用）
+      operationId: getVersion
+      security: []
+      responses:
+        '200':
+          description: 版本信息；imageDigest 必须与部署证据一致
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VersionResponse'
+  /api/v1/auth/sso/callback:
+    get:
+      tags:
+      - Auth
+      summary: SSO 授权码回调（浏览器重定向）
+      operationId: ssoCallback
+      description: 校验 state 一次性、code 一次性、nonce 一致；成功签发一次性 ticket 并 302 到前端；失败 401 SSO_STATE_INVALID/SSO_CODE_INVALID，不建会话、不写 LOGIN_SUCCESS。
+      security: []
+      parameters:
+      - name: code
+        in: query
+        required: true
+        schema:
+          type: string
+          maxLength: 512
+      - name: state
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+      responses:
+        '302':
+          description: 重定向到前端 /sso/callback?ticket=...（ticket 一次性，TTL 60s）
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+        '401':
+          description: state/nonce/code 无效或已使用；不建会话
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: SSO_STATE_INVALID
+                message: 授权状态无效或已过期
+                requestId: <REQUEST_ID>
+        '429':
+          description: 回调过于频繁
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: IdP 不可用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/auth/sso/exchange:
+    post:
+      tags:
+      - Auth
+      summary: 一次性 ticket 兑换会话
+      operationId: ssoExchange
+      description: ticket 通过 Redis GETDEL 一次性消费；未知/过期/重放 401，不建会话。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SsoExchangeRequest'
+            example:
+              ticket: <ONE_TIME_TICKET>
+      responses:
+        '200':
+          description: 会话创建成功；用户/角色/组织为平台映射结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: ticket 无效/过期/重放
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: SSO_TICKET_INVALID
+                message: 登录票据无效
+                requestId: <REQUEST_ID>
+        '403':
+          description: 平台用户未同步/组织未知
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 兑换过于频繁
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/auth/break-glass:
+    post:
+      tags:
+      - Auth
+      summary: Break-glass 应急登录（默认关闭）
+      operationId: breakGlass
+      description: PDM_BREAK_GLASS_ENABLED=true 才可用；仅 ADMIN、必须填原因、限流并写审计。审计写失败返回 503 AUDIT_UNAVAILABLE。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BreakGlassRequest'
+            example:
+              username: admin
+              password: <PDM_SEED_PASSWORD>
+              reason: 生产事故应急排查
+      responses:
+        '200':
+          description: 应急会话
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: 未启用或非 ADMIN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: BREAK_GLASS_DISABLED
+                message: break-glass 未启用
+                requestId: <REQUEST_ID>
+        '429':
+          description: 尝试过于频繁
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 审计写入失败，fail-closed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/integration/menus/sync:
+    post:
+      tags:
+      - Integration
+      summary: 从平台拉取菜单树并幂等挂载
+      operationId: syncMenus
+      description: 按 platformCode upsert integration_menu_mappings；重复同步 0 新增；mock 模式 source=mock 且 mock=true。
+      security:
+      - platformToken: []
+      parameters: &id001
+      - &id002
+        name: X-Platform-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]{10}$
+        description: Unix 秒；与服务器差 ≤300s
+      - &id003
+        name: X-Platform-Nonce
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 16
+          maxLength: 64
+        description: Redis 一次性 nonce，TTL 600s
+      - &id004
+        name: X-Platform-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        description: HMAC-SHA256(timestamp + "." + rawBody)
+      responses:
+        '200':
+          description: 同步结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MenuSyncResponse'
+        '401':
+          description: 平台令牌/验签/时间窗/nonce 失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          description: 平台菜单接口不可用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/integration/sync/org-users:
+    post:
+      tags:
+      - Integration
+      summary: 组织/用户/角色整批同步（平台推送）
+      operationId: syncOrgUsers
+      description: batch_id 唯一；单批 ≤20000 行、body ≤2MB；整批一个事务：组织 upsert→闭包重建→用户/角色 upsert→缺失用户禁用。同 batchId 重放返回 duplicate:true，不重复应用。父引用缺失/环 422，externalId 冲突 409。
+      security:
+      - platformToken: []
+      parameters: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncOrgUsersRequest'
+            example:
+              batchId: sync-20261206-0001
+              mode: FULL
+              source: energy-platform
+              orgs:
+              - externalId: E-HQ
+                parentExternalId: null
+                name: 集团总部
+                sort: 1
+              - externalId: E-EAST
+                parentExternalId: E-HQ
+                name: 华东工厂
+                sort: 1
+              users:
+              - externalId: platform-uid-0001
+                username: admin
+                displayName: 管理员
+                orgExternalId: E-HQ
+                roles:
+                - ADMIN
+                status: ACTIVE
+      responses:
+        '200':
+          description: 已应用或幂等重放
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncOrgUsersResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: 令牌/验签/nonce/时间窗失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: externalId 或批次冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: 超过 2MB 或 20000 行
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: 组织父引用缺失/成环，或未知角色
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 审计写入失败，整批回滚
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/integration/sync/org-users/{batchId}:
+    get:
+      tags:
+      - Integration
+      summary: 查询同步批次结果
+      operationId: getSyncBatch
+      security:
+      - platformToken: []
+      parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 64
+      - *id002
+      - *id003
+      - *id004
+      responses:
+        '200':
+          description: 批次状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncOrgUsersResponse'
+        '401':
+          description: 令牌/验签失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/integration/status:
+    get:
+      tags:
+      - Integration
+      summary: 集成状态（模式/mock/同步/outbox/熔断）
+      operationId: integrationStatus
+      responses:
+        '200':
+          description: 集成状态；mock 模式必须 mock=true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrationStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/integration/alarms/stream:
+    get:
+      tags:
+      - Integration
+      summary: 告警 SSE 订阅（平台大屏）
+      operationId: alarmStream
+      description: text/event-stream；事件 id=<alarmId>:<version>，event=alarm；每 15s 心跳注释；Last-Event-ID 从 alarm_changes 续传；最多 50 并发，慢消费者断开。
+      security:
+      - platformToken: []
+      parameters:
+      - name: Last-Event-ID
+        in: header
+        required: false
+        schema:
+          type: string
+          pattern: ^[0-9]+:[0-9]+$
+      - *id002
+      - *id003
+      - *id004
+      responses:
+        '200':
+          description: SSE 流
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          description: 平台令牌/验签失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 超过 50 并发
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/integration/alarms/push:
+    post:
+      tags:
+      - Integration
+      summary: 告警出站入队（幂等）
+      operationId: pushAlarms
+      description: 唯一键 (batch_key,alarm_id)；重复批次 duplicate:true 且不新增 outbox 行；worker 以 event_id 作 Idempotency-Key 发送。
+      security:
+      - platformToken: []
+      parameters: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlarmPushRequest'
+            example:
+              batchKey: batch-20261206-0001
+              alarmIds:
+              - '101'
+              - '102'
+      responses:
+        '200':
+          description: 入队结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlarmPushResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: 平台令牌/验签失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: 告警不存在或无权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/integration/alarms/outbox/{batchKey}:
+    get:
+      tags:
+      - Integration
+      summary: 查询出站批次状态
+      operationId: getOutbox
+      parameters:
+      - name: batchKey
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 64
+      responses:
+        '200':
+          description: 批次明细
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutboxStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/integration/alarms/outbox/{batchKey}/retry:
+    post:
+      tags:
+      - Integration
+      summary: 手动重试出站批次（复用 eventId）
+      operationId: retryOutbox
+      parameters:
+      - name: batchKey
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 64
+      responses:
+        '200':
+          description: 已重新入队
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutboxStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 批次没有 FAILED 项，无需重试
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/integration/model/status:
+    get:
+      tags:
+      - Integration
+      summary: 模型服务心跳/熔断状态
+      operationId: modelStatus
+      responses:
+        '200':
+          description: 模型状态；stub 模式 mock=true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/integration/model/probe:
+    post:
+      tags:
+      - Integration
+      summary: 手动探活一次（ADMIN）
+      operationId: modelProbe
+      description: 立即执行一次心跳；连续 3 次失败置 OPEN 60s，自动建议 worker 暂停；成功后 CLOSED。
+      responses:
+        '200':
+          description: 探活后状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          description: 模型服务不可用（已计数，不伪造成功）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/ai/advices/{id}/compensate:
+    post:
+      tags:
+      - AI
+      - Integration
+      summary: 模型补偿（稳定 requestId 幂等）
+      operationId: compensateAdvice
+      description: requestId 固定为 cmp:<adviceId> 并持久化唯一；重试复用，不生成新键；模型侧按 requestId 幂等；审计仅元数据。
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      responses:
+        '200':
+          description: 补偿结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompensateResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 建议状态不允许补偿
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 模型不可用，已记录失败次数
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/_mock/sso/authorize:
+    get:
+      tags:
+      - Mock
+      summary: mock OIDC 授权端点（仅 mock 模式）
+      operationId: mockSsoAuthorize
+      description: 本地 mock IdP：校验 state/nonce 后 302 到 PDM callback 并附一次性 code；用于 D-01 授权码流程。real/oidc 模式返回 404，禁止把 mock 当真实 IdP。
+      security: []
+      parameters:
+      - name: state
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+      - name: nonce
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+      - name: redirect_uri
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 512
+      - name: uid
+        in: query
+        required: false
+        schema:
+          type: string
+          default: platform-uid-0001
+        description: mock 平台用户；默认映射到 admin/ADMIN/总部
+      responses:
+        '302':
+          description: 重定向到 /api/v1/auth/sso/callback?code=<mock-code>&state=<state>
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: 非 mock 模式不提供
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/_mock/platform/alarms:
+    get:
+      tags:
+      - Mock
+      summary: mock 平台已收告警（仅 mock 模式）
+      operationId: mockPlatformAlarms
+      description: 返回 mock sink 收到的出站事件；按 eventId 去重。real 模式返回 404。D-05 用它证明同批只收 1 次。
+      security: []
+      responses:
+        '200':
+          description: mock 收件箱
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MockAlarmsResponse'
+        '404':
+          description: 非 mock 模式不提供
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/_mock/platform/alarms/reset:
+    post:
+      tags:
+      - Mock
+      summary: 重置 mock 平台收件箱（测试）
+      operationId: mockPlatformReset
+      security: []
+      responses:
+        '200':
+          description: 已清空
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reset:
+                    type: boolean
+                  mock:
+                    type: boolean
+        '404':
+          description: 非 mock 模式不提供
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/_mock/model/failures:
+    post:
+      tags:
+      - Mock
+      summary: 注入模型失败次数（测试）
+      operationId: mockModelFailures
+      description: 仅 PDM_MODEL_MODE=stub 且 mock 开关开启；用于 D-06 证明 3 次失败熔断。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MockModelFailureRequest'
+            example:
+              count: 3
+      responses:
+        '200':
+          description: 注入后的模型状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelStatus'
+        '404':
+          description: 非 mock 模式不提供
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/_mock/model/recover:
+    post:
+      tags:
+      - Mock
+      summary: 重置模型 mock 失败计数（测试）
+      operationId: mockModelRecover
+      security: []
+      responses:
+        '200':
+          description: 恢复后的模型状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelStatus'
+        '404':
+          description: 非 mock 模式不提供
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
+    platformToken:
+      type: apiKey
+      in: header
+      name: X-Platform-Token
+      description: 能源平台集成服务账号令牌，仅可访问 /api/v1/integration/*；不得替代人类 JWT。
+    platformSignature:
+      type: apiKey
+      in: header
+      name: X-Platform-Signature
+      description: HMAC-SHA256(timestamp + "." + rawBody)，密钥 PDM_PLATFORM_SIGNING_SECRET；与 X-Platform-Timestamp/X-Platform-Nonce 一起校验。
   parameters:
     Page:
       name: page
@@ -2877,9 +3638,13 @@ components:
           type: string
         phase:
           type: string
+          example: P2
         time:
           type: string
           format: date-time
+        imageDigest:
+          type: string
+          pattern: ^sha256:[0-9a-f]{64}$
         components:
           type: object
           required:
@@ -2896,6 +3661,27 @@ components:
               enum:
               - UP
               - DOWN
+            ai:
+              type: string
+              enum:
+              - UP
+              - DOWN
+              - DISABLED
+              - UNKNOWN
+            model:
+              type: string
+              enum:
+              - UP
+              - DOWN
+              - MOCK
+              - UNKNOWN
+            platform:
+              type: string
+              enum:
+              - UP
+              - DOWN
+              - MOCK
+              - UNKNOWN
     LoginRequest:
       type: object
       required:
@@ -2956,14 +3742,28 @@ components:
       properties:
         id:
           type: string
+        code:
+          type: string
+          example: monitor
+        parentCode:
+          type: string
+          nullable: true
         title:
           type: string
         path:
           type: string
         icon:
           type: string
+        sort:
+          type: integer
+          minimum: 0
         permission:
           type: string
+        platformCode:
+          type: string
+          example: pdm.monitor
+        visible:
+          type: boolean
         children:
           type: array
           items:
@@ -3014,16 +3814,41 @@ components:
       required:
       - mode
       - authorizeUrl
+      - state
+      - nonce
+      - expiresAt
+      - mock
       properties:
         mode:
           type: string
           enum:
           - mock
+          - oidc
         authorizeUrl:
           type: string
           format: uri
         state:
           type: string
+          pattern: ^[0-9a-f]{32}$
+        nonce:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+        expiresAt:
+          type: string
+          format: date-time
+        mock:
+          type: boolean
+        mockVersion:
+          type: string
+          example: mock-sso-v1
+      example:
+        mode: mock
+        authorizeUrl: http://127.0.0.1:30030/api/v1/_mock/sso/authorize?state=0123456789abcdef0123456789abcdef&nonce=fedcba9876543210fedcba9876543210
+        state: 0123456789abcdef0123456789abcdef
+        nonce: fedcba9876543210fedcba9876543210
+        expiresAt: '2026-12-06T00:00:00Z'
+        mock: true
+        mockVersion: mock-sso-v1
     OrgNode:
       type: object
       required:
@@ -5715,3 +6540,503 @@ components:
           type: string
           enum:
           - DISABLED
+    VersionResponse:
+      type: object
+      required:
+      - service
+      - version
+      - commit
+      - builtAt
+      - imageDigest
+      - phase
+      properties:
+        service:
+          type: string
+          example: pdm-backend
+        version:
+          type: string
+          example: 0.3.0-p2
+        commit:
+          type: string
+          example: <GIT_COMMIT>
+        builtAt:
+          type: string
+          format: date-time
+        imageDigest:
+          type: string
+          pattern: ^sha256:[0-9a-f]{64}$
+        phase:
+          type: string
+          example: P2
+        integration:
+          type: object
+          properties:
+            ssoMode:
+              type: string
+              enum:
+              - mock
+              - oidc
+            platformMode:
+              type: string
+              enum:
+              - mock
+              - real
+            modelMode:
+              type: string
+              enum:
+              - stub
+              - remote
+            mock:
+              type: boolean
+    SsoExchangeRequest:
+      type: object
+      required:
+      - ticket
+      properties:
+        ticket:
+          type: string
+          minLength: 16
+          maxLength: 128
+    BreakGlassRequest:
+      type: object
+      required:
+      - username
+      - password
+      - reason
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 64
+        password:
+          type: string
+          format: password
+          minLength: 12
+          maxLength: 128
+        reason:
+          type: string
+          minLength: 8
+          maxLength: 500
+    MenuSyncResponse:
+      type: object
+      required:
+      - synced
+      - source
+      - mock
+      properties:
+        synced:
+          type: integer
+          minimum: 0
+        created:
+          type: integer
+          minimum: 0
+        updated:
+          type: integer
+          minimum: 0
+        source:
+          type: string
+          enum:
+          - platform
+          - mock
+        mock:
+          type: boolean
+        mockVersion:
+          type: string
+        syncedAt:
+          type: string
+          format: date-time
+    SyncOrgItem:
+      type: object
+      required:
+      - externalId
+      - name
+      properties:
+        externalId:
+          type: string
+          maxLength: 64
+        parentExternalId:
+          type: string
+          nullable: true
+          maxLength: 64
+        name:
+          type: string
+          maxLength: 128
+        code:
+          type: string
+          maxLength: 64
+        sort:
+          type: integer
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - DISABLED
+          default: ACTIVE
+    SyncUserItem:
+      type: object
+      required:
+      - externalId
+      - username
+      - displayName
+      - orgExternalId
+      - roles
+      properties:
+        externalId:
+          type: string
+          maxLength: 64
+        username:
+          type: string
+          maxLength: 64
+        displayName:
+          type: string
+          maxLength: 128
+        orgExternalId:
+          type: string
+          maxLength: 64
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoleCode'
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - DISABLED
+          default: ACTIVE
+        email:
+          type: string
+          format: email
+          nullable: true
+    SyncOrgUsersRequest:
+      type: object
+      required:
+      - batchId
+      - mode
+      - orgs
+      - users
+      properties:
+        batchId:
+          type: string
+          pattern: ^[A-Za-z0-9._:-]{8,64}$
+        mode:
+          type: string
+          enum:
+          - FULL
+          - DELTA
+        orgs:
+          type: array
+          maxItems: 20000
+          items:
+            $ref: '#/components/schemas/SyncOrgItem'
+        users:
+          type: array
+          maxItems: 20000
+          items:
+            $ref: '#/components/schemas/SyncUserItem'
+        source:
+          type: string
+          example: energy-platform
+    SyncOrgUsersResponse:
+      type: object
+      required:
+      - batchId
+      - status
+      - duplicate
+      - mock
+      properties:
+        batchId:
+          type: string
+        status:
+          type: string
+          enum:
+          - APPLIED
+          - FAILED
+        duplicate:
+          type: boolean
+        mock:
+          type: boolean
+        mockVersion:
+          type: string
+        orgsUpserted:
+          type: integer
+        usersUpserted:
+          type: integer
+        usersDisabled:
+          type: integer
+        closureRows:
+          type: integer
+        appliedAt:
+          type: string
+          format: date-time
+        requestId:
+          type: string
+    ModelStatus:
+      type: object
+      required:
+      - mode
+      - circuit
+      - consecutiveFailures
+      - mock
+      properties:
+        mode:
+          type: string
+          enum:
+          - stub
+          - remote
+        circuit:
+          type: string
+          enum:
+          - CLOSED
+          - OPEN
+          - HALF_OPEN
+        consecutiveFailures:
+          type: integer
+          minimum: 0
+        lastProbeAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastSuccessAt:
+          type: string
+          format: date-time
+          nullable: true
+        modelVersion:
+          type: string
+        mock:
+          type: boolean
+        mockVersion:
+          type: string
+        cooldownUntil:
+          type: string
+          format: date-time
+          nullable: true
+    IntegrationStatus:
+      type: object
+      required:
+      - env
+      - sso
+      - platform
+      - model
+      - build
+      properties:
+        env:
+          type: string
+          enum:
+          - dev
+          - prod
+        sso:
+          type: object
+          required:
+          - mode
+          - mock
+          properties:
+            mode:
+              type: string
+              enum:
+              - mock
+              - oidc
+            mock:
+              type: boolean
+            lastLoginAt:
+              type: string
+              format: date-time
+              nullable: true
+        platform:
+          type: object
+          required:
+          - mode
+          - mock
+          - outboxPending
+          - outboxFailed
+          properties:
+            mode:
+              type: string
+              enum:
+              - mock
+              - real
+            mock:
+              type: boolean
+            lastSyncBatchId:
+              type: string
+              nullable: true
+            lastSyncAt:
+              type: string
+              format: date-time
+              nullable: true
+            outboxPending:
+              type: integer
+            outboxFailed:
+              type: integer
+            streamClients:
+              type: integer
+        model:
+          $ref: '#/components/schemas/ModelStatus'
+        build:
+          $ref: '#/components/schemas/VersionResponse'
+    AlarmPushRequest:
+      type: object
+      required:
+      - batchKey
+      - alarmIds
+      properties:
+        batchKey:
+          type: string
+          pattern: ^[A-Za-z0-9._:-]{8,64}$
+        alarmIds:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            type: string
+            pattern: ^[0-9]+$
+    AlarmPushResponse:
+      type: object
+      required:
+      - batchKey
+      - accepted
+      - duplicate
+      - pending
+      - mock
+      properties:
+        batchKey:
+          type: string
+        accepted:
+          type: integer
+        duplicate:
+          type: boolean
+        pending:
+          type: integer
+        sent:
+          type: integer
+        failed:
+          type: integer
+        mock:
+          type: boolean
+        mockVersion:
+          type: string
+    OutboxItem:
+      type: object
+      required:
+      - alarmId
+      - eventId
+      - status
+      - attempts
+      properties:
+        alarmId:
+          type: string
+        eventId:
+          type: string
+        status:
+          type: string
+          enum:
+          - PENDING
+          - SENDING
+          - SENT
+          - FAILED
+        attempts:
+          type: integer
+        lastError:
+          type: string
+          nullable: true
+        nextRetryAt:
+          type: string
+          format: date-time
+          nullable: true
+        receipt:
+          type: object
+          nullable: true
+          additionalProperties: true
+    OutboxStatus:
+      type: object
+      required:
+      - batchKey
+      - items
+      - total
+      properties:
+        batchKey:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OutboxItem'
+        total:
+          type: integer
+        sent:
+          type: integer
+        failed:
+          type: integer
+        pending:
+          type: integer
+        mock:
+          type: boolean
+    CompensateResponse:
+      type: object
+      required:
+      - adviceId
+      - requestId
+      - status
+      - attempts
+      - mock
+      properties:
+        adviceId:
+          type: string
+        requestId:
+          type: string
+          pattern: ^cmp:[0-9]+$
+        status:
+          type: string
+          enum:
+          - PENDING
+          - SENT
+          - FAILED
+        attempts:
+          type: integer
+        mock:
+          type: boolean
+        updatedAt:
+          type: string
+          format: date-time
+    MockAlarmItem:
+      type: object
+      required:
+      - batchKey
+      - eventId
+      - alarmId
+      properties:
+        batchKey:
+          type: string
+        eventId:
+          type: string
+        alarmId:
+          type: string
+        idempotencyKey:
+          type: string
+        receivedAt:
+          type: string
+          format: date-time
+    MockAlarmsResponse:
+      type: object
+      required:
+      - items
+      - total
+      - mock
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MockAlarmItem'
+        total:
+          type: integer
+        mock:
+          type: boolean
+        mockVersion:
+          type: string
+    MockModelFailureRequest:
+      type: object
+      required:
+      - count
+      properties:
+        count:
+          type: integer
+          minimum: 1
+          maximum: 10
