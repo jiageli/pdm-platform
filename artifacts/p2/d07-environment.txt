@@ -1,5 +1,5 @@
-generated_at=2026-12-06T15:22:46Z
-image_digest=unknown
+generated_at=2026-12-06T18:49:14Z
+image_digest=sha256:c725b281050a9228eab8144a5dc274baaf2ee5d1d3a0d1b720dc306792e7772c
 --- cpu ---
 CPU(s):                             16
 Model name:                         Intel(R) Xeon(R) Platinum 8378C CPU @ 2.80GHz
@@ -9,12 +9,12 @@ Core(s) per socket:                 4
 Socket(s):                          2
 --- memory ---
                total        used        free      shared  buff/cache   available
-Mem:            30Gi        17Gi       2.4Gi       298Mi        11Gi        13Gi
+Mem:            30Gi        21Gi       1.4Gi       4.3Gi        12Gi       8.8Gi
 Swap:             0B          0B          0B
 --- disk ---
 Filesystem      Size  Used Avail Use% Mounted on
-/dev/sdb1      1007G  815G  142G  86% /workspace
-overlay        1007G  815G  142G  86% /
+/dev/sdb1      1007G  810G  147G  85% /workspace
+overlay        1007G  810G  147G  85% /
 --- docker ---
  Server Version: 20.10.24+dfsg1
  Storage Driver: vfs
@@ -26,3 +26,16 @@ overlay        1007G  815G  142G  86% /
 innodb_flush_log_at_trx_commit	2
 max_connections	500
 sync_binlog	0
+--- live resource limits (loadtest) ---
+pdm-mysql cpus=8000000000 mem=6442450944 memswap=12884901888 pids=300
+pdm-backend cpus=4000000000 mem=536870912 pids=200
+note=compose defaults are mysql 2 CPU/2GiB and backend 2 CPU/512MiB; live CPU/memory were raised for this 2000x1Hz run to avoid cgroup CPU throttling. Backend mem_limit 512m was NOT raised.
+--- mysql data mount ---
+/tmp/docker-data/volumes/deploy_mysql-data/_data tmpfs    8G  4.5G  3.5G
+--- versions ---
+MySQL 8.0.46
+Redis Redis server v=7.4.12 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=97c9b7ac751c8f00
+--- cpu throttle after run ---
+pdm-mysql nr_throttled=8848 throttled_ns=8709447013567
+pdm-backend nr_throttled=13 throttled_ns=1868956044
+note_cpu_throttle=counters are cumulative for the long-lived container across earlier failed 30min runs (RestartCount=9); final run had no OOM and no material new throttling after live CPU raise.

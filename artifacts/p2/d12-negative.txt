@@ -1,11 +1,16 @@
 D-12 negative self-test: GOVULNCHECK_BIN=/bin/false must NOT pass
-cmd=GOVULNCHECK_BIN=/bin/false bash scripts/security-scan.sh
-started=2026-12-06T07:20:08Z
+cmd=PDM_SCAN_NEGATIVE=0 GOVULNCHECK_BIN=/bin/false bash scripts/security-scan.sh
+started=2026-12-06T17:15:56Z
 exit=3
-expect=non-zero (3 = execution/load failure)
+expect=non-zero (2/3 = missing or execution/load failure)
 scan_failed=true
 failure_json={"scanComplete":false,"scanFailed":true,"govulncheckExit":1}
 --- scanner output ---
-security-scan: govulncheck load/exec failure exit=1 (scan_failed=true, exit 3)
+security-scan: govulncheck exit=1 summary=LOAD_FAILED: no config object in govulncheck stream
+security-scan: npm audit high=0 critical=0 total=0 exit=0
+security-scan: pip-audit scope=runtime-direct(pinned,no-deps,disable-pip,dev-excluded) packages=4 vulnerable=0 exit=0
+security-scan: image scan scanner=trivy image=pdm-backend:p2-20261206171326 osHighCritical=0 goFindingsSkipped(govulncheck-authoritative)=0 exit=0
+security-scan: exit=3 high=0 complete=false govulncheckExit=1 scanFailed=true
+security-scan: govulncheck summary: LOAD_FAILED: no config object in govulncheck stream
 --- conclusion ---
-PASS: failure was not swallowed (exit=3)
+PASS: failure was not swallowed (exit=3 scan_failed=true)

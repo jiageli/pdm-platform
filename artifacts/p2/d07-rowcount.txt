@@ -1,7 +1,7 @@
 D-07 independent rowcount artifact
-generated_at=2026-12-06T14:52:59Z
-window_start=2026-12-06 14:21:53
-window_end=2026-12-06 14:52:52
+generated_at=2026-12-06T19:19:22Z
+window_start=2026-12-06 18:49:14
+window_end=2026-12-06 19:19:25
 expected=3600000
-sql=SELECT COUNT(*) FROM telemetry_raw WHERE equipment_id IN (SELECT id FROM equipments WHERE code LIKE 'LOAD-%') AND ts >= '2026-12-06 14:21:53' AND ts <= '2026-12-06 14:52:52'
-telemetry_raw_count=3213145
+sql=SELECT COUNT(*) FROM telemetry_raw WHERE equipment_id IN (SELECT id FROM equipments WHERE code LIKE 'LOAD-%') AND ts >= '2026-12-06 18:49:14' AND ts <= '2026-12-06 19:19:25'
+telemetry_raw_count=3600000
