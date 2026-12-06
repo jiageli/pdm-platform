@@ -16,6 +16,9 @@ DB_ROOT="${PDM_DB_ROOT_PASSWORD:?PDM_DB_ROOT_PASSWORD is required}"
 DB_NAME="${PDM_DB_NAME:-pdm}"
 CONTAINER="${PDM_MYSQL_CONTAINER:-pdm-mysql}"
 mkdir -p "$OUT"
+EV="${PDM_EVIDENCE_DIR:-artifacts/p2}"
+mkdir -p "$EV"
+rm -f "$EV/d08.exit"
 TS=$(date -u +%Y%m%dT%H%M%SZ)
 DUMP="$OUT/pdm-$TS.sql.gz"
 LOG="$OUT/backup-$TS.log"
@@ -34,6 +37,7 @@ gzip -t "$DUMP"
 HASH=$(sha256sum "$DUMP" | awk '{print $1}')
 echo "$HASH  $(basename "$DUMP")" > "$OUT/SHA256SUMS"
 ( cd "$OUT" && sha256sum -c SHA256SUMS )
+echo "backup: checksum=OK"
 
 mysql_q() {
   if [ "${PDM_MYSQL_CMD:-docker}" = "host" ]; then
@@ -66,8 +70,5 @@ mv /tmp/pdm_backup_manifest.json "$OUT/manifest.json"
 echo "backup: dump=$DUMP sha256=$HASH"
 echo "backup: manifest=$OUT/manifest.json"
 echo "backup: done $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-if [ -n "${PDM_EVIDENCE_DIR:-}" ]; then
-  mkdir -p "$PDM_EVIDENCE_DIR"
-  cp "$LOG" "$PDM_EVIDENCE_DIR/d08-backup.txt"
-  echo 0 > "$PDM_EVIDENCE_DIR/d08.exit"
-fi
+cp "$LOG" "$EV/d08-backup.txt"
+echo 0 > "$EV/d08.exit"

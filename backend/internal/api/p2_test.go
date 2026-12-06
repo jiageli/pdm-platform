@@ -463,3 +463,70 @@ func TestP2CompensationStableRequestIDAndVersion(t *testing.T) {
 		t.Fatalf("version must label mock integration: %v", body)
 	}
 }
+
+func TestP2ModelStatusAllRolesAndOutboxReadAudit(t *testing.T) {
+	e := newTestEnv(t)
+	// P1-9: every authenticated role can read the trimmed circuit status so
+	// the banner is visible to VIEWER, not only ADMIN. Probe stays privileged.
+	code, body := e.request(t, http.MethodGet, "/api/v1/integration/model/status", e.tokens["viewer"], nil)
+	if code != 200 {
+		t.Fatalf("viewer model status: %d %v", code, body)
+	}
+	if body["circuit"] == "" || body["mode"] == "" {
+		t.Fatalf("model status missing circuit/mode: %v", body)
+	}
+	code, _ = e.request(t, http.MethodPost, "/api/v1/integration/model/probe", e.tokens["viewer"], nil)
+	if code != 403 {
+		t.Fatalf("viewer model probe must be forbidden, got %d", code)
+	}
+	// P1-2: outbox reads are access-audited (metadata only) without blocking
+	// the business read if the audit write fails.
+	row := model.AlarmOutbox{BatchKey: "audit-batch-0001", AlarmID: 1, EventID: "audit-evt-0001",
+		PayloadJSON: `{}`, Status: model.OutboxPending, CreatedAt: time.Now().UTC()}
+	if err := e.store.DB.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	code, body = e.request(t, http.MethodGet, "/api/v1/integration/alarms/outbox/audit-batch-0001", e.tokens["admin"], nil)
+	if code != 200 {
+		t.Fatalf("outbox read: %d %v", code, body)
+	}
+	var audit model.AuditLog
+	if err := e.store.DB.Where("action = ?", "INTEGRATION_OUTBOX_READ").Order("id desc").First(&audit).Error; err != nil {
+		t.Fatalf("outbox read was not audited: %v", err)
+	}
+	if audit.TargetID != "audit-batch-0001" {
+		t.Fatalf("audit target=%q", audit.TargetID)
+	}
+}
+
+func TestP2LoginFailureAuditedAndBreakGlassValidation(t *testing.T) {
+	e := newTestEnv(t)
+	code, _ := e.request(t, http.MethodPost, "/api/v1/auth/login", "", map[string]any{
+		"username": "admin", "password": "wrong-password-123",
+	})
+	if code != 401 {
+		t.Fatalf("bad login status=%d", code)
+	}
+	var n int64
+	if err := e.store.DB.Model(&model.AuditLog{}).Where("action = ?", "LOGIN_FAILURE").Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n == 0 {
+		t.Fatalf("failed local login was not audited")
+	}
+	// Server-side break-glass policy is 12..128 password and reason >= 8,
+	// matching the frontend contract. Validation fails before any session.
+	e.api.svc.Cfg.BreakGlassEnabled = true
+	code, body := e.request(t, http.MethodPost, "/api/v1/auth/break-glass", "", map[string]any{
+		"username": "admin", "password": "short-pass", "reason": "at least eight",
+	})
+	if code != 400 || body["code"] != model.CodeValidationFailed {
+		t.Fatalf("short break-glass password accepted: %d %v", code, body)
+	}
+	code, body = e.request(t, http.MethodPost, "/api/v1/auth/break-glass", "", map[string]any{
+		"username": "admin", "password": testPassword, "reason": "short",
+	})
+	if code != 400 || body["code"] != model.CodeValidationFailed {
+		t.Fatalf("short break-glass reason accepted: %d %v", code, body)
+	}
+}

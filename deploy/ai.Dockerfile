@@ -1,8 +1,9 @@
 # AI 服务镜像：Python 3.11 + FastAPI/uvicorn
 FROM python:3.11-slim
+ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple
 WORKDIR /app
 COPY ai/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -i "${PIP_INDEX_URL}" -r requirements.txt
 COPY ai/ ./
 EXPOSE 8090
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \

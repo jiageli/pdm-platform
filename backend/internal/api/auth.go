@@ -13,7 +13,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request, _ *auth.Principal) {
 		writeError(w, r, aerr)
 		return
 	}
-	session, aerr := a.svc.Login(r.Context(), req, a.clientIP(r))
+	session, aerr := a.svc.Login(r.Context(), req, a.clientIP(r), requestIDFrom(r.Context()), r.UserAgent())
 	if aerr != nil {
 		writeError(w, r, aerr)
 		return

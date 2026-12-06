@@ -82,6 +82,20 @@ func (s *Service) auditBestEffort(ctx context.Context, m Meta, action, targetTyp
 	s.noteAuditFailure(action, m, err)
 }
 
+// AuditAccess records a read/access event (SSE connect/disconnect, outbox
+// read/retry). It is best-effort: an audit write failure increments the
+// failure counter and is logged, but never blocks the data-plane read.
+// Platform callers pass a nil actor; they are recorded as the integration
+// service account rather than dropping the event.
+func (s *Service) AuditAccess(ctx context.Context, m Meta, action, targetType, targetID string, after any) {
+	if m.Actor == nil {
+		sys := s.systemMeta(ctx)
+		sys.RequestID, sys.IP, sys.UserAgent = m.RequestID, m.IP, m.UserAgent
+		m = sys
+	}
+	s.auditBestEffort(ctx, m, action, targetType, targetID, nil, nil, after)
+}
+
 func (s *Service) noteAuditFailure(action string, m Meta, err error) {
 	s.auditFails.Add(1)
 	if s.Metrics != nil {
