@@ -26,6 +26,11 @@ verdict_for() {
   if ! echo "$base" | grep -qE '^d[0-9]+'; then
     echo "PRESENT"; return
   fi
+  if [ "$base" = "d07-loadtest.json" ]; then
+    if jq -e '.result == "PASS" and .devices == 2000 and .hz == 1 and .minutes == 30 and .expectedPoints == 3600000 and .lost == 0 and .accepted == .dbRowCount and .dbRowCount == .expectedPoints and .cpuHeadroomPct >= 30 and .ioHeadroomPct >= 30' "$f" >/dev/null 2>&1; then
+      echo "PASS"; else echo "FAIL（非 2000x1Hzx30min 或行数/余量不达标）"; fi
+    return
+  fi
   case "$base" in
     d10-compose-ps.txt|d07-rowcount.txt)
       if [ -f "$exit_file" ] && [ "$(tr -d ' \n' < "$exit_file")" = "0" ]; then echo "PRESENT（主证据 exit=0）"; else echo "UNVERIFIED（主证据 exit 缺失/非 0）"; fi
@@ -45,8 +50,7 @@ verdict_for() {
     echo "FAIL（JSON 未通过）"; return
   fi
   case "$item" in
-    d07) jq -e '.result == "PASS" and .devices == 2000 and .hz == 1 and .minutes == 30 and .expectedPoints == 3600000 and .lost == 0 and .accepted == .dbRowCount and .dbRowCount == .expectedPoints and .cpuHeadroomPct >= 30 and .ioHeadroomPct >= 30' "$f" >/dev/null 2>&1 \
-           && echo PASS || echo "FAIL（非 2000x1Hzx30min 或行数/余量不达标）" ;;
+    d07) echo "PRESENT（D-07 辅助证据，结果以 d07-loadtest.json 为准）" ;;
     d08) grep -qx 'backup: checksum=OK' "$f" && echo PASS || echo "FAIL（无 checksum 标记）" ;;
     d09) grep -q 'rowcounts_match=yes' "$f" && grep -q 'health=UP' "$f" && echo PASS || echo "FAIL（行数/健康标记缺失）" ;;
     d10)
