@@ -1,26 +1,103 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { getMonitorOverview } from '../api/monitor'
-  import { getHealth, getStatsOverview } from '../api/stats'
-  import type { HealthResponse, MonitorOverview, StatsOverview } from '../api/types'
+  import { listAlarms } from '../api/alarms'
+  import { getMonitorOverview, listMonitorDevices } from '../api/monitor'
+  import { getHealthTrend, getStatsOverview } from '../api/stats'
+  import type {
+    Alarm,
+    HealthTrendResponse,
+    MonitorDevice,
+    MonitorOverview,
+    StatsOverview
+  } from '../api/types'
+  import ChartPanel from '../components/ChartPanel.svelte'
   import EmptyState from '../components/EmptyState.svelte'
   import ErrorState from '../components/ErrorState.svelte'
   import LoadingState from '../components/LoadingState.svelte'
   import PageHeader from '../components/PageHeader.svelte'
-  import TrendChart from '../components/TrendChart.svelte'
+  import Sparkline from '../components/Sparkline.svelte'
   import { navigate } from '../router'
   import { auth, can } from '../stores/auth'
-  import { formatDateTime, formatRelativeTime } from '../utils/format'
+  import {
+    ALARM_LEVELS,
+    alarmLevelDistribution,
+    alarmTrendHasData,
+    buildAlarmTrend,
+    healthTrendPoints,
+    healthTrendSummary,
+    topAbnormalDevices,
+    trendStats
+  } from '../utils/chartData'
+  import { alarmLevelLabels, formatDateTime, formatRelativeTime } from '../utils/format'
 
   const POLL_MS = 3000
+  const TREND_HOURS = 24
+
   let stats = $state<StatsOverview | null>(null)
-  let health = $state<HealthResponse | null>(null)
   let overview = $state<MonitorOverview | null>(null)
-  let healthSamples = $state<Array<{ time: string; value: number }>>([])
+  let healthTrend = $state<HealthTrendResponse | null>(null)
+  let trendError = $state<unknown>(null)
+  let alarmWindow = $state<Alarm[]>([])
+  let alarmError = $state<unknown>(null)
+  let devices = $state<MonitorDevice[]>([])
+  let devicesError = $state<unknown>(null)
   let loading = $state(true)
   let error = $state<unknown>(null)
   let monitorError = $state<unknown>(null)
+  let chartsLoading = $state(false)
   let pollId: ReturnType<typeof setInterval> | null = null
+
+  async function loadAlarmWindow(): Promise<Alarm[]> {
+    const to = new Date()
+    const from = new Date(to.getTime() - TREND_HOURS * 3600 * 1000)
+    const items: Alarm[] = []
+    for (let page = 1; page <= 3; page += 1) {
+      const result = await listAlarms({
+        from: from.toISOString(),
+        to: to.toISOString(),
+        page,
+        size: 200
+      })
+      items.push(...result.items)
+      if (items.length >= result.total || result.items.length === 0) break
+    }
+    return items
+  }
+
+  async function loadCharts(): Promise<void> {
+    if (!can('monitor:read')) return
+    chartsLoading = true
+    await Promise.all([
+      getHealthTrend('24h')
+        .then((value) => {
+          healthTrend = value
+          trendError = null
+        })
+        .catch((err) => {
+          healthTrend = null
+          trendError = err
+        }),
+      loadAlarmWindow()
+        .then((value) => {
+          alarmWindow = value
+          alarmError = null
+        })
+        .catch((err) => {
+          alarmWindow = []
+          alarmError = err
+        }),
+      listMonitorDevices({ page: 1, size: 200 })
+        .then((value) => {
+          devices = value.items
+          devicesError = null
+        })
+        .catch((err) => {
+          devices = []
+          devicesError = err
+        })
+    ])
+    chartsLoading = false
+  }
 
   async function load(): Promise<void> {
     loading = true
@@ -32,12 +109,10 @@
     } finally {
       loading = false
     }
-    try {
-      health = await getHealth()
-    } catch {
-      health = null
+    if (can('monitor:read')) {
+      await refreshMonitor()
+      await loadCharts()
     }
-    if (can('monitor:read')) await refreshMonitor()
   }
 
   async function refreshMonitor(): Promise<void> {
@@ -45,8 +120,6 @@
       const next = await getMonitorOverview()
       overview = next
       monitorError = null
-      const point = { time: next.generatedAt, value: next.healthAvg }
-      healthSamples = [...healthSamples.slice(-59), point]
     } catch (err) {
       monitorError = err
     }
@@ -66,18 +139,18 @@
 
   const quickLinks = $derived(
     [
-      { path: '/monitor', icon: '◉', title: '在线监测', desc: '在线/离线、健康分、告警标识与最后更新时间', permission: 'monitor:read' },
-      { path: '/alarms', icon: '⚠', title: '告警中心', desc: '阈值/离线/恒值告警，按 dedupKey 去重与幂等处理', permission: 'alarm:read' },
-      { path: '/faults', icon: '⚑', title: '故障清单', desc: '告警转故障、置信度落点与状态机', permission: 'fault:read' },
+      { path: '/monitor', icon: '◉', title: '在线监测', desc: '在线状态、健康分与告警标识', permission: 'monitor:read' },
+      { path: '/alarms', icon: '⚠', title: '告警中心', desc: '四级告警筛选、趋势与处理', permission: 'alarm:read' },
+      { path: '/faults', icon: '⚑', title: '故障清单', desc: '告警转故障、置信度与状态机', permission: 'fault:read' },
       { path: '/hazards', icon: '⚐', title: '隐患清单', desc: '上报、整改与关闭', permission: 'hazard:read' },
-      { path: '/workorders', icon: '☑', title: '工单中心', desc: '派工/开始/完成/关闭，关闭回补健康分', permission: 'workorder:read' },
-      { path: '/ai/qa', icon: '✦', title: '智能问答', desc: '知识库多选、引用回原文、反馈与重生成', permission: 'ai:ask' },
-      { path: '/knowledge', icon: '▤', title: '知识库', desc: '最小 CRUD + Top5 检索', permission: 'knowledge:read' },
+      { path: '/workorders', icon: '☑', title: '工单中心', desc: '派工、处理、完成与关闭', permission: 'workorder:read' },
+      { path: '/ai/qa', icon: '✦', title: '智能问答', desc: '知识库引用、反馈与重生成', permission: 'ai:ask' },
+      { path: '/knowledge', icon: '▤', title: '知识库', desc: '文档入库与检索', permission: 'knowledge:read' },
       { path: '/equipments', icon: '⚙', title: '设备台账', desc: '按组织范围查看与维护设备', permission: 'equipment:read' },
       { path: '/parameters', icon: '≡', title: '参数库', desc: '参数、单位与关联型号', permission: 'parameter:read' },
-      { path: '/sensors', icon: '◎', title: '传感器', desc: '唯一绑定测点与参数多选', permission: 'sensor:read' },
-      { path: '/audits', icon: '☰', title: '审计日志', desc: '写操作前后值与 requestId', permission: 'audit:read' },
-      { path: '/integration', icon: '⇄', title: '集成状态', desc: 'SSO/同步/出站/模型熔断与 imageDigest', permission: 'integration:read' }
+      { path: '/sensors', icon: '◎', title: '传感器', desc: '绑定测点与参数', permission: 'sensor:read' },
+      { path: '/audits', icon: '☰', title: '审计日志', desc: '操作留痕与前后值', permission: 'audit:read' },
+      { path: '/integration', icon: '⇄', title: '系统管理', desc: '集成与运行环境', permission: 'integration:read' }
     ].filter((item) => can(item.permission))
   )
 
@@ -86,14 +159,135 @@
       ? `${formatDateTime(overview.generatedAt)} · ${formatRelativeTime(overview.generatedAt)}`
       : '—'
   )
+
+  const trendPoints = $derived(healthTrendPoints(healthTrend))
+  const trend = $derived(trendStats(trendPoints))
+  const summaryText = $derived(healthTrendSummary(healthTrend))
+  const healthSpark = $derived(trendPoints.map((point) => ({ time: point.ts, value: point.score })))
+
+  const alarmBuckets = $derived(buildAlarmTrend(alarmWindow))
+  const alarmHasData = $derived(alarmTrendHasData(alarmBuckets))
+  const alarmDistribution = $derived(alarmLevelDistribution(alarmWindow))
+  const alarmSpark = $derived(
+    alarmBuckets.length >= 2 ? alarmBuckets.map((bucket) => ({ time: bucket.key, value: bucket.total })) : []
+  )
+
+  const abnormal = $derived(topAbnormalDevices(devices))
+
+  const healthOption = $derived(
+    trendPoints.length === 0
+      ? null
+      : {
+          grid: { left: 42, right: 20, top: 18, bottom: 28 },
+          tooltip: { trigger: 'axis' },
+          xAxis: {
+            type: 'category',
+            boundaryGap: false,
+            data: trendPoints.map((point) =>
+              new Date(point.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+            ),
+            axisLabel: { color: '#6b7280', fontSize: 12 },
+            axisLine: { lineStyle: { color: '#e5e7eb' } }
+          },
+          yAxis: {
+            type: 'value',
+            min: 0,
+            max: 100,
+            axisLabel: { color: '#6b7280', fontSize: 12 },
+            splitLine: { lineStyle: { color: '#e5e7eb', type: 'dashed' } }
+          },
+          series: [
+            {
+              name: '健康均值',
+              type: 'line',
+              smooth: true,
+              showSymbol: false,
+              data: trendPoints.map((point) => point.score),
+              lineStyle: { width: 2, color: '#2563eb' },
+              areaStyle: { color: 'rgba(37, 99, 235, 0.12)' }
+            }
+          ]
+        }
+  )
+
+  const alarmOption = $derived(
+    !alarmHasData
+      ? null
+      : {
+          grid: { left: 42, right: 16, top: 40, bottom: 28 },
+          tooltip: { trigger: 'axis' },
+          legend: { top: 0, right: 0, textStyle: { fontSize: 12, color: '#6b7280' } },
+          xAxis: {
+            type: 'category',
+            data: alarmBuckets.map((bucket) => bucket.label),
+            axisLabel: { color: '#6b7280', fontSize: 12, interval: 3 },
+            axisLine: { lineStyle: { color: '#e5e7eb' } }
+          },
+          yAxis: {
+            type: 'value',
+            minInterval: 1,
+            axisLabel: { color: '#6b7280', fontSize: 12 },
+            splitLine: { lineStyle: { color: '#e5e7eb', type: 'dashed' } }
+          },
+          series: ALARM_LEVELS.map((level) => ({
+            name: alarmLevelLabels[level],
+            type: 'bar',
+            stack: 'alarm',
+            barMaxWidth: 18,
+            data: alarmBuckets.map((bucket) => bucket[level]),
+            itemStyle: {
+              color:
+                level === 'WARNING'
+                  ? '#d97706'
+                  : level === 'ALARM'
+                    ? '#dc2626'
+                    : level === 'CRITICAL'
+                      ? '#7c3aed'
+                      : '#6b7280'
+            }
+          }))
+        }
+  )
+
+  const abnormalOption = $derived(
+    abnormal.length === 0
+      ? null
+      : {
+          grid: { left: 84, right: 32, top: 12, bottom: 24 },
+          tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+          xAxis: {
+            type: 'value',
+            minInterval: 1,
+            axisLabel: { color: '#6b7280', fontSize: 12 },
+            splitLine: { lineStyle: { color: '#e5e7eb', type: 'dashed' } }
+          },
+          yAxis: {
+            type: 'category',
+            inverse: true,
+            data: abnormal.map((device) => device.name),
+            axisLabel: { color: '#374151', fontSize: 12 },
+            axisLine: { show: false }
+          },
+          series: [
+            {
+              name: '未处理告警',
+              type: 'bar',
+              barMaxWidth: 16,
+              data: abnormal.map((device) => device.openAlarmCount),
+              label: { show: true, position: 'right', fontSize: 12, color: '#374151' },
+              itemStyle: { color: '#dc2626', borderRadius: [0, 6, 6, 0] }
+            }
+          ]
+        }
+  )
 </script>
 
 <PageHeader
   title="运行总览"
-  subtitle={`欢迎，${$auth.user?.displayName || '用户'}。设备在线状态、健康度与 OPEN 告警每 3 s 刷新；统计数据按当前账号的数据范围计算。`}
-  eyebrow="P0-B / 概览"
+  subtitle={`欢迎，${$auth.user?.displayName || '用户'}。设备在线状态、健康度与告警按当前账号的数据范围实时汇总。`}
+  eyebrow="总览"
 >
-  <span class="live-chip" class:live-on={Boolean(overview && !monitorError)}><span class="live-dot" aria-hidden="true"></span>3 s 自动刷新</span>
+  <span class="live-chip" class:live-on={Boolean(overview && !monitorError)}><span class="live-dot" aria-hidden="true"></span>实时刷新</span>
   <button type="button" class="btn btn-sm" onclick={load} disabled={loading}>刷新</button>
   {#if can('equipment:write')}
     <button type="button" class="btn btn-sm btn-primary" onclick={() => navigate('/equipments/new')}>新增设备</button>
@@ -113,22 +307,24 @@
         <div class="stat-foot">在线 {overview.onlineCount} · 离线 {overview.offlineCount}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label"><span aria-hidden="true">⚠</span> OPEN 告警</div>
+        <div class="stat-label"><span aria-hidden="true">⚠</span> 待处理告警</div>
         <div class="stat-value">{overview.openAlarmCount}</div>
         <div class="stat-foot">
           严重/停机 {overview.criticalAlarmCount} 条
-          {#if overview.openAlarmCount > 0}<span class="badge badge-red" style="margin-left:4px">告警中</span>{/if}
+          {#if overview.openAlarmCount > 0}<span class="badge badge-red" style="margin-left:4px">需关注</span>{/if}
         </div>
+        <Sparkline points={alarmSpark} label="近 24 小时告警走势" />
       </div>
       <div class="stat-card">
         <div class="stat-label"><span aria-hidden="true">♡</span> 健康均值</div>
         <div class="stat-value">{overview.healthAvg.toFixed(1)}</div>
-        <div class="stat-foot">处理告警后按 scoreDelta 回补</div>
+        <div class="stat-foot">处理告警后按规则回补</div>
+        <Sparkline points={healthSpark} label="近 24 小时健康度走势" />
       </div>
       <div class="stat-card">
         <div class="stat-label"><span aria-hidden="true">⌁</span> 采集测点</div>
         <div class="stat-value">{overview.pointsTotal}</div>
-        <div class="stat-foot">最新数据 {freshness}</div>
+        <div class="stat-foot">数据更新 {freshness}</div>
       </div>
     </div>
   {:else if stats}
@@ -137,7 +333,7 @@
         <div class="stat-card">
           <div class="stat-label"><span aria-hidden="true">⚙</span> 设备总数</div>
           <div class="stat-value">{stats.equipmentTotal}</div>
-          <div class="stat-foot">当前组织范围（含下级闭包）</div>
+          <div class="stat-foot">当前组织范围（含下级）</div>
         </div>
       {/if}
       <div class="stat-card">
@@ -160,19 +356,54 @@
 
   {#if monitorError}
     <div class="warn-banner" role="status" style="margin-bottom:14px" data-testid="dashboard-monitor-error">
-      监测概览暂不可用：设备列表与告警页面仍可独立访问；请确认 /api/v1/monitor/overview 已由后端提供。
+      监测概览暂不可用，设备列表与告警页面仍可独立访问；恢复后本页自动刷新。
     </div>
   {/if}
 
   <div class="detail-grid">
     <div class="detail-main">
-      <TrendChart
-        title="健康度均值趋势"
-        subtitle="本次会话按 3 s 轮询 /monitor/overview 采样；服务端健康快照落库后可替换为历史趋势"
-        series={healthSamples.length >= 2 ? [{ name: '健康均值', data: healthSamples }] : []}
-        emptyTitle="健康度样本不足"
-        emptyHint="首页每 3 s 采集一次健康均值；至少 2 个样本后展示趋势。处理告警后的回补会体现在下一次采样。"
+      <ChartPanel
+        title="健康度趋势"
+        subtitle="按小时聚合健康度历史账本，空桶不补造"
+        option={healthOption}
+        loading={chartsLoading}
+        error={trendError}
+        empty={!chartsLoading && !trendError && trendPoints.length === 0}
+        emptyTitle="暂无历史数据"
+        emptyHint="健康度账本写入后自动展示近 24 小时趋势；不使用当前值补点。"
+        ariaLabel="健康度趋势图"
+        summary={summaryText}
+        onretry={loadCharts}
       />
+
+      <div class="chart-row">
+        <ChartPanel
+          title="告警趋势"
+          subtitle="近 24 小时按小时堆叠"
+          option={alarmOption}
+          loading={chartsLoading}
+          error={alarmError}
+          empty={!chartsLoading && !alarmError && !alarmHasData}
+          emptyTitle="暂无历史数据"
+          emptyHint="当前时间窗内没有告警记录。"
+          ariaLabel="近 24 小时告警趋势图"
+          summary={alarmHasData ? `近 24 小时告警 ${alarmWindow.length} 条` : '暂无告警'}
+          onretry={loadCharts}
+        />
+        <ChartPanel
+          title="Top 异常设备"
+          subtitle="按未处理告警数排序"
+          option={abnormalOption}
+          loading={chartsLoading}
+          error={devicesError}
+          empty={!chartsLoading && !devicesError && abnormal.length === 0}
+          emptyTitle="当前无异常设备"
+          emptyHint="所有设备均无未处理告警。"
+          ariaLabel="异常设备排行图"
+          summary={abnormal.length ? `共 ${abnormal.length} 台设备需关注` : '运行平稳'}
+          onretry={loadCharts}
+        />
+      </div>
 
       <section class="card">
         <header class="card-header">
@@ -209,7 +440,7 @@
         <section class="card">
           <header class="card-header">
             <div class="card-title">主数据统计</div>
-            <span class="card-subtle">P0-A 基线</span>
+            <span class="card-subtle">参数与传感器资产</span>
           </header>
           <div class="card-pad">
             <div class="health-row"><span class="health-label">已配置传感器</span><span>{stats.configuredSensors}</span></div>
@@ -223,62 +454,53 @@
     <div class="detail-side">
       <section class="card">
         <header class="card-header">
-          <div class="card-title">服务健康</div>
-          {#if health}
-            <span class="badge {health.status === 'UP' ? 'badge-green' : 'badge-red'}">{health.status}</span>
-          {:else}
-            <span class="badge badge-gray">未知</span>
-          {/if}
+          <div class="card-title">告警等级分布</div>
+          <span class="card-subtle">近 24 小时</span>
         </header>
         <div class="card-pad">
-          {#if health}
-            <div class="health-row">
-              <span class="health-label">服务</span>
-              <span class="cell-mono">{health.service}</span>
-            </div>
-            <div class="health-row">
-              <span class="health-label">MySQL</span>
-              <span class="badge {health.components.db === 'UP' ? 'badge-green' : 'badge-red'}">{health.components.db}</span>
-            </div>
-            <div class="health-row">
-              <span class="health-label">Redis</span>
-              <span class="badge {health.components.redis === 'UP' ? 'badge-green' : health.components.redis === 'MEMORY' ? 'badge-amber' : 'badge-red'}">{health.components.redis}</span>
-            </div>
-            {#if health.components.timeseries}
+          {#if alarmHasData}
+            {#each alarmDistribution as item (item.level)}
               <div class="health-row">
-                <span class="health-label">TimeSeriesStore</span>
-                <span class="badge {health.components.timeseries === 'UP' ? 'badge-green' : health.components.timeseries === 'MEMORY' ? 'badge-amber' : 'badge-red'}">{health.components.timeseries}</span>
+                <span class="health-label">{alarmLevelLabels[item.level]}</span>
+                <span class="cell-strong">{item.count}</span>
               </div>
-            {/if}
-            {#if health.components.redis === 'MEMORY'}
-              <div class="field-hint" style="margin-top:6px">
-                非 prod 开发模式未配置 Redis，使用内存缓存；健康响应必须显示 MEMORY 而不是 UP。
-              </div>
-            {/if}
-            <div class="health-row">
-              <span class="health-label">采集时间</span>
-              <span class="cell-muted">{formatDateTime(health.time)}</span>
-            </div>
+            {/each}
           {:else}
-            <EmptyState icon="!" title="健康检查不可达" description="请确认后端已启动，或检查 /api/v1/health 代理配置。" />
+            <EmptyState icon="⚠" title="暂无告警" description="近 24 小时没有告警记录。" />
           {/if}
         </div>
       </section>
 
       <section class="card">
-        <header class="card-header"><div class="card-title">阶段边界</div></header>
+        <header class="card-header"><div class="card-title">最近告警</div></header>
         <div class="card-pad">
-          <div class="timeline-note">
-            <span aria-hidden="true">ⓘ</span>
-            <span>
-              P0-B 交付 1 Hz 接入、趋势、在线监测与四级告警；P1 交付故障/隐患/工单闭环与 AI；P2 增加 SSO、同步、菜单挂载、告警出站与模型熔断状态。mock 模式在本页与集成状态页显式标注。
-            </span>
-          </div>
-          <div style="margin-top:12px">
-            <div class="health-row"><span class="health-label">P0-A 基座</span><span class="badge badge-green">已交付</span></div>
-            <div class="health-row"><span class="health-label">P0-B 时序/告警</span><span class="badge badge-green">已接入</span></div>
-            <div class="health-row"><span class="health-label">P1 健康度/AI</span><span class="badge badge-green">已交付</span></div>
-          </div>
+          {#if alarmWindow.length === 0}
+            <EmptyState icon="✓" title="运行平稳" description="近 24 小时没有需要展示的告警。" />
+          {:else}
+            <ul class="alarm-live-list">
+              {#each alarmWindow.slice(0, 5) as alarm (alarm.dedupKey)}
+                <li>
+                  <span class="badge {alarm.level === 'WARNING' ? 'badge-amber' : alarm.level === 'ALARM' ? 'badge-red' : alarm.level === 'CRITICAL' ? 'badge-purple' : 'badge-gray'}">
+                    {alarmLevelLabels[alarm.level]}
+                  </span>
+                  <div>
+                    <div class="cell-strong">设备 #{alarm.deviceId} · {alarm.paramCode}</div>
+                    <div class="cell-muted">{formatDateTime(alarm.lastTs)}</div>
+                  </div>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </div>
+      </section>
+
+      <section class="card">
+        <header class="card-header"><div class="card-title">运行摘要</div></header>
+        <div class="card-pad">
+          <div class="health-row"><span class="health-label">数据更新</span><span class="cell-muted">{freshness}</span></div>
+          <div class="health-row"><span class="health-label">健康趋势</span><span class="cell-strong">{trend.count ? trend.avg.toFixed(1) : '—'}</span></div>
+          <div class="health-row"><span class="health-label">最低 / 最高</span><span>{trend.count ? `${trend.min} / ${trend.max}` : '—'}</span></div>
+          <div class="health-row"><span class="health-label">异常设备</span><span>{abnormal.length} 台</span></div>
         </div>
       </section>
     </div>

@@ -116,6 +116,33 @@ export interface OrgNode {
   children?: OrgNode[]
 }
 
+export interface HealthTrendPoint {
+  ts: string
+  score: number
+  samples: number
+  delta: number
+}
+
+export interface HealthTrendSummary {
+  avgScore: number
+  minScore: number
+  maxScore: number
+  change: number
+  sampleCount: number
+  equipmentCount: number
+}
+
+export type HealthTrendRange = '6h' | '24h' | '7d'
+
+export interface HealthTrendResponse {
+  range: HealthTrendRange
+  bucket: string
+  generatedAt: string
+  hasData: boolean
+  points: HealthTrendPoint[]
+  summary: HealthTrendSummary
+}
+
 export interface HealthResponse {
   status: 'UP' | 'DOWN'
   service: string

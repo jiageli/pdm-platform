@@ -1,0 +1,42 @@
+{
+  "tag": "before",
+  "base": "http://127.0.0.1:5176",
+  "capturedAt": "2026-12-07T12:06:46.209Z",
+  "pages": [
+    {
+      "name": "dashboard",
+      "path": "/dashboard",
+      "file": "before/dashboard.png",
+      "url": "http://127.0.0.1:5176/dashboard",
+      "capturedAt": "2026-12-07T12:06:38.715Z"
+    },
+    {
+      "name": "monitor",
+      "path": "/monitor",
+      "file": "before/monitor.png",
+      "url": "http://127.0.0.1:5176/monitor",
+      "capturedAt": "2026-12-07T12:06:40.580Z"
+    },
+    {
+      "name": "alarms",
+      "path": "/alarms",
+      "file": "before/alarms.png",
+      "url": "http://127.0.0.1:5176/alarms",
+      "capturedAt": "2026-12-07T12:06:42.483Z"
+    },
+    {
+      "name": "faults",
+      "path": "/faults",
+      "file": "before/faults.png",
+      "url": "http://127.0.0.1:5176/faults",
+      "capturedAt": "2026-12-07T12:06:44.344Z"
+    },
+    {
+      "name": "qa",
+      "path": "/ai/qa",
+      "file": "before/qa.png",
+      "url": "http://127.0.0.1:5176/ai/qa",
+      "capturedAt": "2026-12-07T12:06:46.209Z"
+    }
+  ]
+}

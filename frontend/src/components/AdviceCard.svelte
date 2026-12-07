@@ -77,7 +77,7 @@
   <header class="card-header">
     <div>
       <div class="card-title">
-        检修建议 <span class="cell-mono" style="font-size:11px">#{view.adviceNo || view.id}</span>
+        检修建议 <span class="cell-mono" style="font-size: var(--font-size-xs)">#{view.adviceNo || view.id}</span>
       </div>
       <div class="card-subtle">
         {view.source ? aiSourceLabels[view.source] || view.source : '—'}
@@ -191,9 +191,9 @@
       <div class="info-banner" style="margin-top:10px" data-testid="advice-compensation">
         <span aria-hidden="true">ⓘ</span>
         <div>
-          模型补偿 requestId：<span class="cell-mono">{compensation.requestId}</span> · 状态
-          <span class="badge badge-gray">{compensation.status}</span> · 尝试 {compensation.attempts} 次
-          {#if compensation.mock}<span class="badge badge-amber">mock</span>{/if}
+          建议补偿已提交 · 状态
+          <span class="badge badge-gray">{compensation.status === 'SENT' ? '已完成' : compensation.status === 'FAILED' ? '失败' : '待处理'}</span>
+          · 尝试 {compensation.attempts} 次
           <div class="field-hint">同一 advice 固定复用该 requestId，重试不会生成新键。</div>
         </div>
       </div>

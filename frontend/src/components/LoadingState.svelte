@@ -3,7 +3,7 @@
 </script>
 
 <div class="card-pad" data-testid="loading-state" aria-busy="true" aria-live="polite">
-  <div style="display:flex;align-items:center;gap:9px;margin-bottom:14px;color:var(--ink-muted);font-size:12px">
+  <div style="display:flex;align-items:center;gap:9px;margin-bottom:14px;color:var(--ink-muted);font-size: var(--font-size-xs)">
     <span class="spinner dark" aria-hidden="true"></span>
     {label}
   </div>

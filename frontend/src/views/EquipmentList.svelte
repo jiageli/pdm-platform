@@ -192,7 +192,7 @@
 <PageHeader
   title="设备台账"
   subtitle="覆盖设备四组字段；编号创建后禁改，健康状态只读。列表、导出与详情均受组织闭包约束。"
-  eyebrow="P0-A / 主数据"
+  eyebrow="主数据"
 >
   {#if can('equipment:import')}
     <button type="button" class="btn btn-sm" onclick={() => navigate('/equipments/import')}>批量导入</button>
@@ -336,7 +336,7 @@
               <td>{equipment.orgName || equipment.orgId}</td>
               <td><span class="badge {statusClass(equipment.status)}">{equipmentStatusLabels[equipment.status] || equipment.status}</span></td>
               <td>
-                <span class="badge {healthClass(equipment.healthStatus)}" title="健康状态由 P1 健康度服务写入，本页只读">
+                <span class="badge {healthClass(equipment.healthStatus)}" title="健康状态由诊断服务写入，本页只读">
                   {healthStatusLabels[equipment.healthStatus] || equipment.healthStatus}
                 </span>
               </td>

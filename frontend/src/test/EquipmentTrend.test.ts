@@ -102,7 +102,7 @@ describe('设备详情 P0-B 趋势与 Token', () => {
     vi.mocked(getEquipment).mockResolvedValue(equipment)
     vi.mocked(listPoints).mockResolvedValue({ items: [point], total: 1, page: 1, size: 200 })
     vi.mocked(getThresholds).mockResolvedValue({ pointId: '10', version: 2, levels: thresholds })
-    vi.mocked(getSeries).mockImplementation(async (_id, query) => series(query.range || '1h'))
+    vi.mocked(getSeries).mockImplementation(async (_id, query) => series(query.range || '24h'))
     vi.mocked(getLatestValues).mockResolvedValue({
       items: [
         {
@@ -121,23 +121,24 @@ describe('设备详情 P0-B 趋势与 Token', () => {
     })
   })
 
-  it('默认 1h 查询趋势、空态可见，切换 24h 重新请求', async () => {
+  it('默认 24h 且仅看异常开启；空态可见，切换 1h 重新请求', async () => {
     const user = userEvent.setup()
     render(EquipmentDetail, { props: { id: '1' } })
 
     const trend = await screen.findByTestId('equipment-trend')
-    await waitFor(() => expect(getSeries).toHaveBeenCalledWith('1', { point: '10', range: '1h', maxPoints: 1200 }))
-    expect(within(trend).getByTestId('trend-empty')).toHaveTextContent('该时间范围暂无时序数据')
-
-    await user.click(screen.getByTestId('trend-range-24h'))
     await waitFor(() => expect(getSeries).toHaveBeenCalledWith('1', { point: '10', range: '24h', maxPoints: 1500 }))
+    expect(within(trend).getByTestId('trend-empty')).toHaveTextContent('暂无历史数据')
+    expect((screen.getByTestId('trend-abnormal-only') as HTMLInputElement).checked).toBe(true)
+
+    await user.click(screen.getByTestId('trend-range-1h'))
+    await waitFor(() => expect(getSeries).toHaveBeenCalledWith('1', { point: '10', range: '1h', maxPoints: 1200 }))
   })
 
-  it('最新值表格展示 3 s 轮询结果', async () => {
+  it('最新值表格展示自动刷新结果', async () => {
     render(EquipmentDetail, { props: { id: '1' } })
     const table = await screen.findByTestId('latest-table')
     expect(table).toHaveTextContent('85 mm/s')
-    expect(table).toHaveTextContent('GOOD')
+    expect(table).toHaveTextContent('正常')
     expect(getLatestValues).toHaveBeenCalledWith('1')
   })
 
@@ -176,10 +177,6 @@ describe('设备详情 P0-B 趋势与 Token', () => {
     render(EquipmentDetail, { props: { id: '1' } })
     await screen.findByTestId('equipment-trend')
 
-    await user.click(screen.getByTestId('trend-range-24h'))
-    await waitFor(() =>
-      expect(getSeries).toHaveBeenCalledWith('1', { point: '10', range: '24h', maxPoints: 1500 })
-    )
     expect(await screen.findByTestId('trend-sample-count')).toHaveTextContent('1440 点')
 
     await user.click(screen.getByTestId('trend-range-7d'))
@@ -205,6 +202,19 @@ describe('设备详情 P0-B 趋势与 Token', () => {
     }))
     render(EquipmentDetail, { props: { id: '1' } })
     await screen.findByTestId('equipment-trend')
+    await waitFor(() => expect(getSeries).toHaveBeenCalledWith('1', { point: '10', range: '24h', maxPoints: 1500 }))
+    vi.mocked(getSeries).mockImplementation(async (_id, query) => ({
+      ...series(query.range || '24h'),
+      samples: Array.from({ length: 3 }, (_, index) => ({
+        ts: new Date(Date.UTC(2026, 0, 2, 8, 0, index)).toISOString(),
+        value: 80,
+        min: 80,
+        max: 80,
+        count: 1
+      })),
+      truncated: true
+    }))
+    await user.click(screen.getByTestId('trend-range-7d'))
     await user.click(screen.getByTestId('trend-range-24h'))
 
     const badge = await screen.findByTestId('trend-truncated')

@@ -290,7 +290,7 @@
 <PageHeader
   title="知识库"
   subtitle="最小 CRUD + Top5 检索：只检索选中库，webEnabled 固定 false；软删文档/切片不可再检索，引用可回原文。"
-  eyebrow="P1 / 知识库"
+  eyebrow="AI 助手"
 >
   <button type="button" class="btn btn-sm" onclick={() => loadKbs()} disabled={kbLoading}>刷新</button>
   {#if can('knowledge:write')}
@@ -320,7 +320,7 @@
               <button type="button" class="kb-select" onclick={() => selectKb(kb.id)}>
                 <span class="cell-strong">{kb.name}</span>
                 <span class="cell-mono cell-muted">{kb.code}</span>
-                <span class="cell-muted" style="font-size:10.5px">{kb.documentCount ?? 0} 文档 · {kb.chunkCount ?? 0} 切片</span>
+                <span class="cell-muted" style="font-size: var(--font-size-xs)">{kb.documentCount ?? 0} 文档 · {kb.chunkCount ?? 0} 切片</span>
               </button>
               {#if can('knowledge:write')}
                 <div class="cell-actions">

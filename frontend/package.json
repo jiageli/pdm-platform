@@ -13,6 +13,8 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "mock": "node scripts/mock-api.mjs",
     "smoke": "node scripts/flow-smoke.mjs",
+    "ui:flow": "node scripts/ui-flow-smoke.mjs",
+    "ui:shots": "node scripts/ui-screenshots.mjs",
     "check:seed": "node scripts/check-seed.mjs",
     "test:e2e": "node scripts/test.mjs src/test/e2e-real.test.ts"
   },

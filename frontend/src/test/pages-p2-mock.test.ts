@@ -100,23 +100,23 @@ describe('P2 页面流程（真实 HTTP mock）', () => {
 
     const banner = await screen.findByTestId('integration-mock-banner')
     expect(banner).toHaveTextContent('mock，未对接真实系统')
-    await waitFor(() => expect(screen.getByTestId('integration-circuit')).toHaveTextContent('OPEN'))
+    await waitFor(() => expect(screen.getByTestId('integration-circuit')).toHaveTextContent('熔断中'))
 
     const user = userEvent.setup()
     await user.click(screen.getByTestId('integration-probe'))
-    await waitFor(() => expect(screen.getByTestId('integration-circuit')).toHaveTextContent('CLOSED'))
+    await waitFor(() => expect(screen.getByTestId('integration-circuit')).toHaveTextContent('正常'))
     expect(screen.getByTestId('integration-digest')).toHaveTextContent(/^sha256:[0-9a-f]{64}$/)
   })
 
-  it('流程 3：/ai/qa 模型熔断 banner → 跳转集成状态页', async () => {
+  it('流程 3：/ai/qa 智能建议熔断提示 → 跳转系统管理页', async () => {
     await injectCircuitOpen()
     setSession(admin)
     window.history.replaceState({}, '', '/ai/qa')
     render(App)
 
     const banner = await screen.findByTestId('model-circuit-banner')
-    expect(banner).toHaveTextContent('OPEN')
-    expect(banner).toHaveTextContent('PENDING')
+    expect(banner).toHaveTextContent('熔断中')
+    expect(banner).toHaveTextContent('任务保留待处理')
 
     const user = userEvent.setup()
     await user.click(screen.getByTestId('model-circuit-detail'))

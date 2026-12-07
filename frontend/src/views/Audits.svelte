@@ -9,6 +9,7 @@
   import Modal from '../components/Modal.svelte'
   import PageHeader from '../components/PageHeader.svelte'
   import Pagination from '../components/Pagination.svelte'
+  import { auditActionLabel, auditTargetTypeLabel, auditTargetTypeLabels, auditTargetTypes } from '../utils/labels'
   import { formatDateTime, prettyJson } from '../utils/format'
 
   let data = $state<Page<AuditLog> | null>(null)
@@ -30,26 +31,6 @@
   let detailError = $state<unknown>(null)
   let requestSeq = 0
 
-  // requirement §4/F7：targetType 合法集合 17 类（P0 六类 + P1 十一类）。
-  const targetTypes: AuditTargetType[] = [
-    'equipment',
-    'parameter',
-    'sensor',
-    'point',
-    'threshold',
-    'import',
-    'fault',
-    'hazard',
-    'workorder',
-    'ai_diagnosis',
-    'ai_advice',
-    'qa_session',
-    'qa_message',
-    'knowledge_base',
-    'knowledge_document',
-    'alarm',
-    'device_token'
-  ]
   const quickActions = [
     'EQUIPMENT_CREATE',
     'EQUIPMENT_UPDATE',
@@ -147,8 +128,8 @@
 
 <PageHeader
   title="审计日志"
-  subtitle="所有写操作在同一事务写入只追加审计；记录 action、target、before/after、操作人、IP 与 requestId。ADMIN 可查全部，DEVICE_MANAGER 限本组织闭包。"
-  eyebrow="P0-A / 治理"
+  subtitle="所有写操作在同一事务写入只追加审计；记录操作、对象、前后值、操作人与时间。管理员可查全部，设备管理员限本组织范围。"
+  eyebrow="治理"
 >
   <button type="button" class="btn btn-sm" onclick={load} disabled={loading}>刷新</button>
 </PageHeader>
@@ -156,22 +137,22 @@
 <section class="card">
   <form class="filter-bar" onsubmit={search}>
     <div class="field" style="min-width:140px">
-      <label for="audit-action">Action</label>
-      <input id="audit-action" class="input" bind:value={action} list="audit-actions" placeholder="EQUIPMENT_DELETE" />
+      <label for="audit-action">操作</label>
+      <input id="audit-action" class="input" bind:value={action} list="audit-actions" placeholder="如：删除设备" />
       <datalist id="audit-actions">
-        {#each quickActions as item}<option value={item}></option>{/each}
+        {#each quickActions as item}<option value={item}>{auditActionLabel(item)}</option>{/each}
       </datalist>
     </div>
     <div class="field" style="min-width:130px">
-      <label for="audit-target-type">Target type</label>
+      <label for="audit-target-type">对象类型</label>
       <select id="audit-target-type" class="select" bind:value={targetType}>
         <option value="">全部</option>
-        {#each targetTypes as item}<option value={item}>{item}</option>{/each}
+        {#each auditTargetTypes as item}<option value={item}>{auditTargetTypeLabels[item]}</option>{/each}
       </select>
     </div>
     <div class="field" style="min-width:120px">
-      <label for="audit-target-id">Target ID</label>
-      <input id="audit-target-id" class="input" bind:value={targetId} placeholder="123 或导入批次 hex" />
+      <label for="audit-target-id">对象编号</label>
+      <input id="audit-target-id" class="input" bind:value={targetId} placeholder="对象编号或导入批次" />
     </div>
     <div class="field" style="min-width:140px">
       <label for="audit-actor">操作人</label>
@@ -202,10 +183,9 @@
           <tr>
             <th>时间</th>
             <th>操作人</th>
-            <th>Action</th>
-            <th>Target</th>
+            <th>操作</th>
+            <th>对象</th>
             <th>IP</th>
-            <th>requestId</th>
             <th style="width:80px">详情</th>
           </tr>
         </thead>
@@ -217,13 +197,12 @@
                 <div class="cell-strong">{log.actorName}</div>
                 <div class="cell-muted cell-mono">#{log.actorId}</div>
               </td>
-              <td><span class="badge {actionClass(log.action)}">{log.action}</span></td>
+              <td><span class="badge {actionClass(log.action)}">{auditActionLabel(log.action)}</span></td>
               <td>
-                <div>{log.targetType}</div>
+                <div>{auditTargetTypeLabel(log.targetType)}</div>
                 <div class="cell-muted cell-mono">#{log.targetId}</div>
               </td>
               <td class="cell-mono">{log.ip}</td>
-              <td class="cell-mono" style="max-width:210px;overflow:hidden;text-overflow:ellipsis" title={log.requestId}>{log.requestId}</td>
               <td><button type="button" class="btn-link" onclick={() => openDetail(log)}>查看</button></td>
             </tr>
           {/each}
@@ -241,20 +220,20 @@
     <ErrorState error={detailError} title="审计详情加载失败" />
   {:else if detail}
     <div class="kv-grid" style="margin-bottom:14px">
-      <div class="kv"><div class="kv-label">Action</div><div class="kv-value"><span class="badge {actionClass(detail.action)}">{detail.action}</span></div></div>
+      <div class="kv"><div class="kv-label">操作</div><div class="kv-value"><span class="badge {actionClass(detail.action)}">{auditActionLabel(detail.action)}</span></div></div>
       <div class="kv"><div class="kv-label">操作人</div><div class="kv-value">{detail.actorName}（#{detail.actorId}）</div></div>
-      <div class="kv"><div class="kv-label">Target</div><div class="kv-value cell-mono">{detail.targetType} / {detail.targetId}</div></div>
+      <div class="kv"><div class="kv-label">对象</div><div class="kv-value">{auditTargetTypeLabel(detail.targetType)} / {detail.targetId}</div></div>
       <div class="kv"><div class="kv-label">时间</div><div class="kv-value">{formatDateTime(detail.createdAt)}</div></div>
       <div class="kv"><div class="kv-label">IP</div><div class="kv-value cell-mono">{detail.ip}</div></div>
-      <div class="kv"><div class="kv-label">requestId</div><div class="kv-value cell-mono" style="word-break:break-all">{detail.requestId}</div></div>
-      <div class="kv"><div class="kv-label">User-Agent</div><div class="kv-value cell-muted" style="word-break:break-all">{detail.userAgent || '—'}</div></div>
+      <div class="kv"><div class="kv-label">追踪编号</div><div class="kv-value cell-mono" style="word-break:break-all">{detail.requestId}</div></div>
+      <div class="kv"><div class="kv-label">客户端</div><div class="kv-value cell-muted" style="word-break:break-all">{detail.userAgent || '—'}</div></div>
     </div>
 
     <h3 class="card-title" style="margin-bottom:8px">前后值 diff</h3>
     <AuditDiff before={detail.before} after={detail.after} />
 
     <details style="margin-top:16px">
-      <summary class="cell-muted" style="cursor:pointer;font-size:12px">查看原始 JSON</summary>
+      <summary class="cell-muted" style="cursor:pointer;font-size: var(--font-size-xs)">查看原始 JSON</summary>
       <pre class="mono-block" style="margin-top:8px">{prettyJson({ before: detail.before, after: detail.after })}</pre>
     </details>
   {/if}

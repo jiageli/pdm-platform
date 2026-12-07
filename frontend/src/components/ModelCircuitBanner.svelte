@@ -15,6 +15,7 @@
   const open = $derived(status?.circuit === 'OPEN')
   const halfOpen = $derived(status?.circuit === 'HALF_OPEN')
   const visible = $derived(Boolean(status) && (open || halfOpen))
+  const circuitLabel = $derived(open ? '熔断中' : halfOpen ? '恢复探测' : '正常')
 
   async function load(): Promise<void> {
     unavailable = false
@@ -62,27 +63,25 @@
     <span aria-hidden="true">⛔</span>
     <div style="flex:1">
       <strong data-testid="model-circuit-title">
-        模型服务熔断（{status?.circuit}）
-        {#if status?.mock}<span class="badge badge-gray" style="margin-left:6px">mock</span>{/if}
+        智能建议服务暂不可用（{circuitLabel}）
       </strong>
       <div style="margin-top:3px">
-        自动建议已暂停，任务保持 PENDING，不会调用 LLM 或伪造建议。
+        自动建议已暂停，任务保留待处理，不会生成未经确认的建议。
         {#if halfOpen}
-          冷却期结束，正在半开单探；成功一次即恢复 CLOSED。
+          冷却期结束，正在自动探测；成功后恢复。
         {:else}
-          连续失败 {status?.consecutiveFailures ?? 0} 次，冷却 60s 后自动半开探活。
+          已连续失败 {status?.consecutiveFailures ?? 0} 次，冷却 60 秒后自动探测。
         {/if}
       </div>
-      <div class="cell-muted" style="font-size:11px;margin-top:4px">
+      <div class="cell-muted" style="font-size: var(--font-size-xs);margin-top:4px">
         最近探活：{formatDateTime(status?.lastProbeAt)}
         {#if status?.lastSuccessAt}· 最近成功：{formatDateTime(status.lastSuccessAt)}{/if}
         {#if status?.modelVersion}· 模型版本：{status.modelVersion}{/if}
-        {#if status?.mode === 'stub'}· 当前为 stub 模式（未接真实模型服务）{/if}
       </div>
     </div>
     {#if can('integration:read')}
       <button type="button" class="btn btn-sm" onclick={() => navigate('/integration')} data-testid="model-circuit-detail">
-        查看集成状态
+        查看系统管理
       </button>
     {/if}
   </div>
@@ -95,10 +94,10 @@
   >
     <span aria-hidden="true">ⓘ</span>
     <div style="flex:1">
-      <strong>模型服务熔断状态当前不可读</strong>
+      <strong>智能建议服务状态当前不可读</strong>
       <div style="margin-top:3px">
-        当前角色无权读取模型熔断状态。若模型服务熔断，自动建议会暂停并保持 PENDING，不会调用 LLM 或伪造建议；
-        如需确认，请联系管理员查看集成状态。
+        当前角色无权读取智能建议服务状态。若服务不可用，自动建议会暂停并保留待处理状态；
+        如需确认，请联系管理员查看系统管理。
       </div>
     </div>
   </div>

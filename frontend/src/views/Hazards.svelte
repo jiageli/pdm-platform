@@ -217,8 +217,8 @@
 
 <PageHeader
   title="隐患清单"
-  subtitle="隐患可由故障、巡检或人工上报；OPEN → HANDLING → CLOSED 状态机，未关闭隐患扣 15 分，关闭幂等回补。"
-  eyebrow="P1 / 隐患"
+  subtitle="隐患可由故障、巡检或人工上报；待处理 → 整改中 → 已关闭，未关闭隐患扣分，关闭后只回补一次。"
+  eyebrow="业务闭环"
 >
   <button type="button" class="btn btn-sm" onclick={() => load()} disabled={loading}>刷新</button>
   {#if can('hazard:write')}
@@ -368,7 +368,7 @@
         <button type="button" class="btn btn-sm btn-primary" onclick={() => applyStatus('HANDLING')} disabled={busy} data-testid="hazard-handle">开始整改</button>
         <button type="button" class="btn btn-sm btn-ghost" onclick={() => applyStatus('IGNORED')} disabled={busy} data-testid="hazard-ignore">忽略</button>
       </div>
-      <div class="field-hint" style="margin-top:8px">OPEN 隐患需先「开始整改」进入 HANDLING，才允许关闭。</div>
+      <div class="field-hint" style="margin-top:8px">待处理隐患需先「开始整改」进入整改中，才允许关闭。</div>
     {/if}
 
     {#if selected.status === 'HANDLING' && can('hazard:write')}

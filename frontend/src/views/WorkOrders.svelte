@@ -289,8 +289,8 @@
 
 <PageHeader
   title="工单中心"
-  subtitle="PENDING → ASSIGNED → IN_PROGRESS → DONE → CLOSED；ASSIGN/CANCEL 需 workorder:write，START/COMPLETE/CLOSE 需 workorder:handle 且为本人被派工单。"
-  eyebrow="P1 / 工单"
+  subtitle="待派工 → 已派工 → 处理中 → 已完成 → 已关闭；派工与取消需工单写权限，开始/完成/关闭需处理权限且为本人被派工单。"
+  eyebrow="业务闭环"
 >
   <button type="button" class="btn btn-sm" onclick={() => load()} disabled={loading}>刷新</button>
   {#if can('workorder:write')}

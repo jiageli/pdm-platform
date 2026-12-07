@@ -230,7 +230,7 @@
 <PageHeader
   title="参数库"
   subtitle="参数编码全局唯一；引用数来自测点、传感器参数与关联型号，引用数 > 0 时删除返回 409 REFERENCED。"
-  eyebrow="P0-A / 主数据"
+  eyebrow="主数据"
 >
   {#if can('parameter:write')}
     <button type="button" class="btn btn-sm btn-primary" onclick={openCreate} data-testid="create-parameter">新增参数</button>

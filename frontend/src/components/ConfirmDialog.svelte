@@ -29,7 +29,7 @@
         <h2 class="modal-title">{title}</h2>
       </header>
       <div class="modal-body">
-        <p style="font-size:12.5px;line-height:1.7;color:var(--ink-soft)">{message}</p>
+        <p style="font-size: var(--font-size-xs);line-height:1.7;color:var(--ink-soft)">{message}</p>
       </div>
       <footer class="modal-foot">
         <button type="button" class="btn" onclick={oncancel} disabled={loading}>{cancelText}</button>

@@ -8,7 +8,12 @@ const proxyTarget = process.env.PDM_API_PROXY || process.env.VITE_API_PROXY || '
 export default defineConfig({
   plugins: [svelte()],
   resolve: {
-    conditions: ['browser']
+    conditions: ['browser'],
+    alias: {
+      // tslib 2.x 的 exports.import 指向 modules/index.js，Vite 开发预构建会丢失
+      // 具名导出（ECharts 报 __extends undefined）；显式指向 ESM 构建。
+      tslib: 'tslib/tslib.es6.js'
+    }
   },
   server: {
     port: devPort,
@@ -23,6 +28,9 @@ export default defineConfig({
   preview: {
     port: previewPort,
     strictPort: true
+  },
+  optimizeDeps: {
+    include: ['echarts', 'zrender', 'tslib']
   },
   build: {
     outDir: 'dist',

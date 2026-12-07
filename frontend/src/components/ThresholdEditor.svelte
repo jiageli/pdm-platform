@@ -61,7 +61,7 @@
     </div>
     <p class="field-hint" style="max-width:520px">
       HIGH：预警 &lt; 报警 &lt; 严重 &lt; 停机；LOW：预警 &gt; 报警 &gt; 严重 &gt; 停机；BOTH 同时校验上下限。
-      持续点数 1–60，与 P0-B 告警引擎一致。
+      持续点数 1–60，与告警引擎规则一致。
     </p>
   </div>
 

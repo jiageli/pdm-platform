@@ -1,0 +1,64 @@
+{
+  "pages": {
+    "dashboard": {
+      "path": "/dashboard",
+      "title": "PDM · 设备预测性维护平台",
+      "navCount": 15,
+      "sidebarOverflow": [],
+      "canvasCount": 3,
+      "forbiddenHits": [],
+      "mockHits": [],
+      "canvasOk": true
+    },
+    "monitor": {
+      "path": "/monitor",
+      "title": "PDM · 设备预测性维护平台",
+      "navCount": 15,
+      "sidebarOverflow": [],
+      "canvasCount": 0,
+      "forbiddenHits": [],
+      "mockHits": [],
+      "canvasOk": true
+    },
+    "alarms": {
+      "path": "/alarms",
+      "title": "PDM · 设备预测性维护平台",
+      "navCount": 15,
+      "sidebarOverflow": [],
+      "canvasCount": 2,
+      "forbiddenHits": [],
+      "mockHits": [],
+      "canvasOk": true
+    },
+    "faults": {
+      "path": "/faults",
+      "title": "PDM · 设备预测性维护平台",
+      "navCount": 15,
+      "sidebarOverflow": [],
+      "canvasCount": 0,
+      "forbiddenHits": [],
+      "mockHits": [],
+      "canvasOk": true
+    },
+    "qa": {
+      "path": "/ai/qa",
+      "title": "PDM · 设备预测性维护平台",
+      "navCount": 15,
+      "sidebarOverflow": [],
+      "canvasCount": 0,
+      "forbiddenHits": [],
+      "mockHits": [],
+      "canvasOk": true
+    },
+    "integration": {
+      "path": "/integration",
+      "title": "PDM · 设备预测性维护平台",
+      "navCount": 15,
+      "sidebarOverflow": [],
+      "canvasCount": 0,
+      "forbiddenHits": [],
+      "mockHits": [],
+      "canvasOk": true
+    }
+  }
+}

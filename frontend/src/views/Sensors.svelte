@@ -221,7 +221,7 @@
 <PageHeader
   title="传感器"
   subtitle={'传感器 SN 全局唯一，多选参数至少 1 个；最多绑定一台设备（equipmentCount ∈ {0,1}），被有效测点引用时禁止删除。'}
-  eyebrow="P0-A / 主数据"
+  eyebrow="主数据"
 >
   {#if can('sensor:write')}
     <button type="button" class="btn btn-sm btn-primary" onclick={openCreate} data-testid="create-sensor">新增传感器</button>

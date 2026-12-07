@@ -20,7 +20,7 @@
     {parsed?.message || (error instanceof Error ? error.message : String(error || '未知错误'))}
   </p>
   {#if code || requestId}
-    <div class="cell-mono" style="font-size:10.5px;color:var(--ink-muted);word-break:break-all">
+    <div class="cell-mono" style="font-size: var(--font-size-xs);color:var(--ink-muted);word-break:break-all">
       {#if code}错误码：{code}{/if}{#if code && requestId} · {/if}{#if requestId}requestId：{requestId}{/if}
     </div>
   {/if}

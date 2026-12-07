@@ -73,7 +73,7 @@
     qa: '智能问答',
     knowledge: '知识库',
     audits: '审计日志',
-    integration: '集成状态',
+    integration: '系统管理',
     'sso-callback': '平台登录',
     forbidden: '无权限',
     'not-found': '页面不存在'

@@ -154,6 +154,7 @@ function createState() {
     workorders: [],
     archive: [],
     healthChanges: [],
+    healthTrend: [],
     alarmHealth: [],
     diagnoses: [],
     advices: [],
@@ -1330,8 +1331,204 @@ function buildAdvice(state, diagnosis, input) {
   return advice
 }
 
+/**
+ * 演示数据：仅在 PDM_MOCK_DEMO=1 时注入，默认种子仍与 backend seed.go 一致（空业务表）。
+ * 用于本地三页联调（总览 / 在线监测 / 告警）与视觉走查，不进入真实后端。
+ */
+export function seedDemoState(state) {
+  const stamp = (minutesAgo) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
+  const eqs = [
+    ['1', 'DEMO-PUMP-001', '一号循环泵', 'PUMP', 78],
+    ['2', 'DEMO-MOTOR-002', '二号给水泵电机', 'MOTOR', 64],
+    ['3', 'DEMO-FAN-003', '三号冷却风机', 'FAN', 91],
+    ['4', 'DEMO-COMP-004', '四号空压机', 'COMPRESSOR', 96]
+  ]
+  for (const [id, code, name, type, healthScore] of eqs) {
+    state.equipments.push({
+      id,
+      orgId: '2',
+      code,
+      name,
+      type,
+      status: 'RUNNING',
+      healthStatus: healthScore >= 90 ? 'HEALTHY' : healthScore >= 70 ? 'SUB_HEALTHY' : 'FAULT',
+      version: 1,
+      createdAt: stamp(60 * 24 * 30),
+      updatedAt: stamp(1)
+    })
+    state.health.set(id, healthScore)
+    const pointId = String(100 + Number(id))
+    state.points.push({
+      id: pointId,
+      equipmentId: id,
+      pointCode: `PT-${code}`,
+      name: '振动',
+      sensorId: String(200 + Number(id)),
+      paramCode: 'VIB',
+      unit: 'mm/s',
+      speedHz: 20,
+      diagnosisEligible: true,
+      status: 'ENABLED',
+      version: 1,
+      createdAt: stamp(60 * 24 * 10)
+    })
+    state.latest.set(`${id}:${pointId}`, {
+      deviceId: id,
+      pointId,
+      paramCode: 'VIB',
+      unit: 'mm/s',
+      value: healthScore < 70 ? 88 : 61,
+      ts: stamp(0),
+      quality: 'GOOD',
+      online: true,
+      lastSeenAt: stamp(0),
+      updatedAt: stamp(0)
+    })
+  }
+  state.thresholds['102'] = {
+    pointId: '102',
+    version: 1,
+    levels: [
+      { level: 'WARNING', direction: 'HIGH', op: 'GT', value: 70, durationPoints: 3, enabled: true },
+      { level: 'ALARM', direction: 'HIGH', op: 'GT', value: 80, durationPoints: 3, enabled: true },
+      { level: 'CRITICAL', direction: 'HIGH', op: 'GT', value: 90, durationPoints: 3, enabled: true },
+      { level: 'STOP', direction: 'HIGH', op: 'GT', value: 95, durationPoints: 3, enabled: true }
+    ]
+  }
+  // 24h 趋势：常态 61，8~10 小时前进入 88~94 越限区间，供设备详情「仅看异常」与阈值线验证。
+  for (let index = 0; index < 145; index += 1) {
+    const ts = new Date(Date.now() - (144 - index) * 10 * 60_000).toISOString()
+    const abnormal = index >= 80 && index <= 92
+    state.telemetry.set(`2:102:${ts}`, {
+      equipmentId: '2',
+      pointId: '102',
+      paramCode: 'VIB',
+      ts,
+      value: abnormal ? 88 + (index % 5) : 61,
+      quality: 'GOOD',
+      qualityFlag: 'OK',
+      mode: 'BACKFILL',
+      batchId: 'demo-seed',
+      createdAt: now()
+    })
+  }
+  const levels = ['CRITICAL', 'ALARM', 'WARNING', 'ALARM', 'STOP', 'WARNING', 'ALARM']
+  levels.forEach((level, index) => {
+    state.counters.alarm += 1
+    const id = String(state.counters.alarm)
+    const ts = stamp(20 + index * 95)
+    state.alarms.unshift({
+      id,
+      dedupKey: `demo-${id}`,
+      deviceId: String((index % 4) + 1),
+      pointId: String(100 + ((index % 4) + 1)),
+      paramCode: 'VIB',
+      type: 'THRESHOLD',
+      level,
+      status: index === 0 ? 'OPEN' : index === 1 ? 'HANDLED' : 'OPEN',
+      value: level === 'CRITICAL' || level === 'STOP' ? 92 : 82,
+      thresholdValue: 80,
+      firstTs: ts,
+      lastTs: ts,
+      occurrenceCount: 3 + index,
+      scoreDelta: level === 'WARNING' ? -3 : level === 'ALARM' ? -10 : level === 'CRITICAL' ? -15 : -20,
+      restored: false,
+      createdAt: ts,
+      updatedAt: ts
+    })
+  })
+  const nowMs = Date.now()
+  state.healthTrend = Array.from({ length: 24 }, (_, index) => {
+    const score = index < 8 ? 94 : index < 16 ? 72 + (index % 3) : 88 + (index % 4)
+    return { ts: new Date(nowMs - (23 - index) * 3600_000).toISOString(), score, samples: 2, delta: 0 }
+  })
+  state.faults.unshift({
+    id: '1',
+    faultNo: 'DEMO-F-0001',
+    orgId: '2',
+    equipmentId: '2',
+    source: 'MECHANISM',
+    sourceId: 'demo',
+    alarmId: '1',
+    faultCode: 'BEARING_OVERHEAT',
+    faultName: '轴承过热',
+    confidence: 0.86,
+    confidenceLabel: 'CONFIRMED',
+    severity: 'MAJOR',
+    status: 'HANDLING',
+    description: '振动与温度同时升高，停机检查润滑油位与轴承磨损。',
+    evidence: ['振动 88 mm/s，超过严重阈值', '轴承温度连续 3 点升高'],
+    mechanismMode: 'MODEL',
+    modelVersion: 'demo-model-v1',
+    occurredAt: stamp(45),
+    closedAt: null,
+    version: 1,
+    createdAt: stamp(45),
+    updatedAt: stamp(10)
+  })
+  state.hazards.unshift({
+    id: '1',
+    hazardNo: 'DEMO-H-0001',
+    orgId: '2',
+    equipmentId: '1',
+    sourceType: 'MANUAL',
+    sourceId: 'demo',
+    title: '循环泵底座渗油',
+    description: '巡检发现底座渗油，需安排检修。',
+    severity: 'MINOR',
+    status: 'HANDLING',
+    discoveredAt: stamp(120),
+    dueAt: null,
+    closedAt: null,
+    closeNote: '',
+    version: 1,
+    createdAt: stamp(120),
+    updatedAt: stamp(30)
+  })
+  state.workorders.unshift({
+    id: '1',
+    orderNo: 'DEMO-W-0001',
+    orgId: '2',
+    equipmentId: '2',
+    faultId: '1',
+    hazardId: null,
+    type: 'REPAIR',
+    priority: 'HIGH',
+    title: '更换二号给水泵电机轴承',
+    description: '停机挂牌后更换轴承并复测振动。',
+    status: 'IN_PROGRESS',
+    assigneeId: '5',
+    dueAt: null,
+    startedAt: stamp(20),
+    doneAt: null,
+    closedAt: null,
+    closeNote: '',
+    version: 1,
+    createdAt: stamp(30),
+    updatedAt: stamp(5)
+  })
+  state.counters.fault = 1
+  state.counters.hazard = 1
+  state.counters.workorder = 1
+  state.counters.session += 1
+  state.qaSessions.unshift({
+    id: String(state.counters.session),
+    orgId: '2',
+    userId: '1',
+    title: '轴承温度高如何处理',
+    status: 'ACTIVE',
+    messageCount: 0,
+    lastMessageAt: stamp(3),
+    createdAt: stamp(4),
+    updatedAt: stamp(3)
+  })
+  state.counters.equipment = 4
+  state.counters.point = 4
+}
+
 export function createMockServer() {
   const state = createState()
+  if (process.env.PDM_MOCK_DEMO === '1') seedDemoState(state)
   const sessions = new Map()
   const ssoStates = new Map()
   const ssoTickets = new Map()
@@ -1352,6 +1549,27 @@ export function createMockServer() {
     try {
       if (path === '/api/v1/health' && method === 'GET') {
         return send(res, 200, { status: 'UP', service: 'pdm-mock', phase: 'P2', time: now(), components: { db: 'UP', redis: 'UP', timeseries: 'MEMORY' } })
+      }
+      if (path === '/api/v1/health/trend' && method === 'GET') {
+        if (!user) return fail(res, 401, 'UNAUTHORIZED', '未登录或 token 已失效')
+        if (!hasPerm(user, 'monitor:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
+        const points = state.healthTrend || []
+        const scores = points.map((point) => point.score)
+        return send(res, 200, {
+          range: url.searchParams.get('range') || '24h',
+          bucket: '1h',
+          generatedAt: now(),
+          hasData: points.length > 0,
+          points,
+          summary: {
+            avgScore: scores.length ? Number((scores.reduce((sum, value) => sum + value, 0) / scores.length).toFixed(1)) : 0,
+            minScore: scores.length ? Math.min(...scores) : 0,
+            maxScore: scores.length ? Math.max(...scores) : 0,
+            change: scores.length ? Number((scores[scores.length - 1] - scores[0]).toFixed(1)) : 0,
+            sampleCount: points.reduce((sum, point) => sum + (point.samples || 0), 0),
+            equipmentCount: 4
+          }
+        })
       }
       if (path === '/api/v1/version' && method === 'GET') {
         return send(res, 200, buildVersion())

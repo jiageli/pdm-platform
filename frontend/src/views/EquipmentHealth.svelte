@@ -117,7 +117,7 @@
 <PageHeader
   title="设备健康度"
   subtitle={`设备 #${id} 当前快照、近 ${windowDays} 日扣分明细与 Top3 故障；健康诊断报告由规则聚合生成，不调用 LLM。`}
-  eyebrow="P1 / 健康诊断"
+  eyebrow="业务闭环"
 >
   <button type="button" class="btn btn-sm" onclick={() => navigate(`/equipments/${id}`)}>返回设备</button>
   {#if can('archive:read')}
@@ -139,7 +139,7 @@
     </div>
     <div class="stat-card">
       <div class="stat-label">健康等级</div>
-      <div class="stat-value"><span class="badge {levelClass}" style="font-size:13px">{healthStatusLabels[snapshot.level] || snapshot.level}</span></div>
+      <div class="stat-value"><span class="badge {levelClass}" style="font-size: var(--font-size-xs)">{healthStatusLabels[snapshot.level] || snapshot.level}</span></div>
       <div class="stat-foot">同 dedupKey 同日只扣一次</div>
     </div>
     <div class="stat-card">
@@ -218,18 +218,18 @@
         </header>
         <div class="card-pad">
           {#if !report?.deductions?.length}
-            <div class="field-hint">窗口内没有扣分/回补记录（已合并 P0-B 告警扣分）。</div>
+            <div class="field-hint">窗口内没有扣分或回补记录。</div>
           {:else}
             {#each report.deductions.slice(0, 10) as item, index (`${item.sourceType}-${item.sourceId || item.reasonId || item.ruleCode}-${index}`)}
               <div class="health-row" data-testid="health-deduction-row">
                 <span>
                   <span class="badge {sourceTypeClass[item.sourceType] || 'badge-gray'}">{sourceTypeLabels[item.sourceType] || item.sourceType}</span>
                   {item.reason || item.ruleCode}
-                  <div class="cell-muted" style="font-size:10.5px">{kindLabels[item.kind] || item.kind}{#if item.restored} · 已回补{/if} · {item.sourceId || item.reasonId || '—'}</div>
+                  <div class="cell-muted" style="font-size: var(--font-size-xs)">{kindLabels[item.kind] || item.kind}{#if item.restored} · 已回补{/if} · {item.sourceId || item.reasonId || '—'}</div>
                 </span>
                 <span class="badge {item.delta >= 0 ? 'badge-green' : 'badge-red'}" data-testid="health-deduction-delta">{item.delta >= 0 ? '+' : ''}{item.delta}</span>
               </div>
-              <div class="cell-muted" style="font-size:10.5px;margin:-4px 0 6px">{formatDateTime(item.occurredAt)} · {item.ruleCode}</div>
+              <div class="cell-muted" style="font-size: var(--font-size-xs);margin:-4px 0 6px">{formatDateTime(item.occurredAt)} · {item.ruleCode}</div>
             {/each}
             {#if report.deductions.length > 10}
               <div class="field-hint">共 {report.deductions.length} 条，仅展示最近 10 条；完整明细见 /health 与 /health-history。</div>
@@ -285,7 +285,7 @@
             <span>
               <span class="badge {sourceTypeClass[item.sourceType] || 'badge-gray'}">{sourceTypeLabels[item.sourceType] || item.sourceType}</span>
               {item.reason || item.ruleCode}
-              <div class="cell-muted" style="font-size:10.5px">{kindLabels[item.kind] || item.kind}{#if item.restored} · 已回补{/if} · {item.sourceId || item.reasonId || '—'}</div>
+              <div class="cell-muted" style="font-size: var(--font-size-xs)">{kindLabels[item.kind] || item.kind}{#if item.restored} · 已回补{/if} · {item.sourceId || item.reasonId || '—'}</div>
             </span>
             <span class="badge {item.delta >= 0 ? 'badge-green' : 'badge-red'}">{item.delta >= 0 ? '+' : ''}{item.delta}</span>
           </div>

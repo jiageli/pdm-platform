@@ -65,7 +65,7 @@ describe('集成状态页', () => {
     expect(await screen.findByTestId('integration-mock-banner')).toHaveTextContent('mock，未对接真实系统')
     const summary = screen.getByTestId('integration-summary')
     expect(summary).toHaveTextContent('mock')
-    expect(summary).toHaveTextContent('OPEN')
+    expect(summary).toHaveTextContent('熔断中')
 
     const platform = screen.getByTestId('integration-platform-card')
     expect(platform).toHaveTextContent('batch-1000')
@@ -95,7 +95,7 @@ describe('集成状态页', () => {
     button.click()
 
     await waitFor(() => expect(vi.mocked(probeModel)).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(screen.getByTestId('integration-circuit')).toHaveTextContent('CLOSED'))
+    await waitFor(() => expect(screen.getByTestId('integration-circuit')).toHaveTextContent('正常'))
   })
 
   it('只读角色隐藏探活按钮（按钮级权限）', async () => {
