@@ -248,6 +248,17 @@ func (s *Service) callQA(ctx context.Context, question string, kbCodes []string,
 				for _, c := range res.Citations {
 					if hit, ok := allowedChunks[c.ChunkID]; ok {
 						cites = append(cites, hit)
+						continue
+					}
+					// 兼容：AI 服务只回 sourceId（它不认识后端生成的 chunkId）时，
+					// 按 sourceId 映射回本次检索命中的 chunk，避免误判引用越界而降级。
+					if c.SourceID != "" {
+						for _, h := range hits {
+							if h.Citation.SourceID == c.SourceID {
+								cites = append(cites, h.Citation)
+								break
+							}
+						}
 					}
 				}
 				if len(cites) == 0 {

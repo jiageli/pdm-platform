@@ -131,3 +131,25 @@ curl -fsS http://127.0.0.1:30030/api/v1/integration/alarms/outbox/<batchKey> -H 
 
 clone/fetch/push 只走内网 `git://172.17.0.1:9418/pdm-platform.git`；GitHub 同步与
 PR 由平台外部任务完成。不要直连 GitHub，也不要在节点内向 GitHub push。
+
+## 10. 本机真实栈运行参数（实机验证）
+
+| 项 | 值 |
+| --- | --- |
+| compose 项目名 | `pdmp2`（避免复用宿主其它 `deploy` 项目的数据卷） |
+| 子网 | `172.40.240.0/24`（默认 172.31.240 与宿主 bookrag 网络冲突） |
+| 对外入口 | `30022`（nginx） |
+| 后端 | `127.0.0.1:18081`（绕过 nginx 60 r/m 限流用于灌数/压测） |
+| AI 服务 | `127.0.0.1:18090` |
+| 模型 | 主 `DeepSeek-V4.1-Flash-1017`，备 `Qwen/Qwen3.8-27B`，端点 `/v1/chat/completions` |
+| 工作区内存 | 沙箱 `memoryMiB=8192`（4 GiB 时 D-07 压测会 OOM） |
+
+### 常见故障
+
+| 现象 | 原因 | 处置 |
+| --- | --- | --- |
+| `invalid pool request: Pool overlaps` | 子网冲突 | 换空闲网段后重建网络 |
+| `Access denied for user 'pdm'` | 复用了别人的 `deploy_mysql-data` 卷 | 用独立项目名 `-p pdmp2` 重建 |
+| 镜像拉取 `403 免费节点当前繁忙` | 加速站限流 | 从 `docker.m.daocloud.io` 拉取后本地打标签 |
+| `PDM_MODEL_MODE must be stub or remote` | 环境变量取值错误 | 改为 `stub` 或 `remote` |
+| 问答返回 `CITATION_OUT_OF_SCOPE` 降级 | AI 侧只回 sourceId，后端按 chunkId 校验 | 已在 `p1_qa.go` 增加 sourceId 兜底映射 |
