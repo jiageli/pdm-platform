@@ -1,14 +1,14 @@
 # PDM P2 测试门禁报告（D-01～D-15 证据矩阵）
 
-- 生成时间：2026-12-06T23:53:54Z
+- 生成时间：2026-12-07T05:21:01Z
 - 分支：p2-platform-integration-release-01010000
-- 代码提交（codeCommit）：f0d81e9a28ccd89b187192fe29c28de9bb55fe93
-- 生成时 HEAD：f0d81e9a28ccd89b187192fe29c28de9bb55fe93（证据提交只追加本报告/证据，代码内容等于 codeCommit）
+- 代码提交（codeCommit）：f808e44854e0e95b309c11ce908dec9be2700141
+- 生成时 HEAD：f808e44854e0e95b309c11ce908dec9be2700141（证据提交只追加本报告/证据，代码内容等于 codeCommit）
 - 镜像 digest：`sha256:c725b281050a9228eab8144a5dc274baaf2ee5d1d3a0d1b720dc306792e7772c`
 - deploy-state tag：`p2-20261206171326`
 - 证据目录：`artifacts/p2`
-- 环境：PDM_ENV=prod；MySQL：MySQL 8.0.46；Redis：Redis 7.4.12
-- 迁移：25 applied (000001..000025; P2 000022-000025)（000022～000025 为 P2 追加；历史迁移未修改）
+- 环境：PDM_ENV=unknown；MySQL：UNVERIFIED；Redis：UNVERIFIED
+- 迁移：see artifacts/p2/compose-ps.txt + schema_migrations（000022～000025 为 P2 追加；历史迁移未修改）
 - 结论（不含 D-14，D-14 由门禁判定）：PASS
 
 | 项号 | 命令 | 退出码 | 证据文件 | 结论 |
