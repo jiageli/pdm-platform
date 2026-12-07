@@ -47,6 +47,13 @@ if [ -f "$STATE" ]; then
   PREV_KIND=$(jq -r '.digestKind // empty' "$STATE")
 fi
 echo "deploy: start $(date -u +%Y-%m-%dT%H:%M:%SZ) tag=$TAG previous=${PREV_TAG:-none}"
+# D-10 negative gate: an empty JWT secret must make compose interpolation fail
+# before any container is rebuilt. Record the marker in the deploy evidence.
+if PDM_JWT_SECRET= $COMPOSE -f "$COMPOSE_FILE" config >/dev/null 2>&1; then
+  echo "deploy: missing PDM_JWT_SECRET was accepted by compose config" >&2
+  exit 1
+fi
+echo "deploy: config-prod-guard=OK (empty PDM_JWT_SECRET rejected)"
 
 # $1 image ref -> prints "<digest> <kind> <imageId>" or fails on all-zero.
 digest_of() {
@@ -115,7 +122,6 @@ wait_healthy() {
 HEALTHY=0
 if wait_healthy; then HEALTHY=1; fi
 $COMPOSE -f "$COMPOSE_FILE" ps > artifacts/p2/d10-compose-ps.txt 2>&1 || true
-$COMPOSE -f "$COMPOSE_FILE" ps >> artifacts/p2/d10-compose-ps.txt 2>&1 || true
 URL="http://127.0.0.1:${PDM_FRONTEND_PORT:-30030}/api/v1/health"
 HTTP=$(curl -s -o /tmp/pdm_deploy_health.json -w '%{http_code}' -m 10 "$URL" || true)
 VERSION=$(curl -sf -m 5 "http://127.0.0.1:${PDM_FRONTEND_PORT:-30030}/api/v1/version" || true)

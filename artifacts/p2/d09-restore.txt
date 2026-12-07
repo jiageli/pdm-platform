@@ -1,15 +1,15 @@
-restore: start 2026-12-06T12:59:51Z target=pdm_restore_d13_1796561991 dump=artifacts/p2/backup/pdm-20261206T125946Z.sql.gz
-pdm-20261206T125946Z.sql.gz: OK
+restore: start 2026-12-06T17:27:35Z target=pdm_restore_1796578055 dump=artifacts/p2/backup/pdm-20261206T172735Z.sql.gz
+pdm-20261206T172735Z.sql.gz: OK
 restore: table=org_nodes source=50 target=50
 restore: table=users source=1000 target=1000
 restore: table=equipments source=3 target=3
 restore: table=points source=0 target=0
 restore: table=telemetry_raw source=0 target=0
 restore: table=alarms source=2 target=2
-restore: table=audit_logs source=16 target=16
+restore: table=audit_logs source=17 target=17
 restore: table=integration_sync_batches source=1 target=1
 restore: table=alarm_outbox source=1 target=1
 restore: table=advice_compensations source=0 target=0
 restore: table=device_credentials source=1 target=1
-restore: source health={"status":"UP","service":"pdm-backend","phase":"P2","time":"2026-12-06T12:59:56Z","components":{"db":"UP","mock":"true","model":"STUB","platform":"MOCK","redis":"UP","sso":"MOCK","timeseries":"UP"}}
-restore: done 2026-12-06T12:59:56Z rowcounts_match=yes health=UP target_dropped=yes
+restore: source health={"status":"UP","service":"pdm-backend","phase":"P2","time":"2026-12-06T17:27:37Z","components":{"db":"UP","mock":"true","model":"STUB","platform":"MOCK","redis":"UP","sso":"MOCK","timeseries":"UP"}}
+restore: done 2026-12-06T17:27:37Z rowcounts_match=yes health=UP target_dropped=yes

@@ -22,3 +22,5 @@ bin/
 
 # P2 large backup dump (manifest/SHA256SUMS stay tracked)
 artifacts/p2/backup/*.sql.gz
+# D-11 rollback evidence is a required text artifact despite the *.log rule.
+!artifacts/p2/d11-rollback.log

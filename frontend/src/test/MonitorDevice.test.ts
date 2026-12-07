@@ -1,15 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/svelte'
 import MonitorDevice from '../views/MonitorDevice.svelte'
+import { getIntegrationStatus, getModelStatus } from '../api/integration'
 import { getMonitorDevice } from '../api/monitor'
 import { listQualityEvents } from '../api/telemetry'
-import type { MonitorDevice as MonitorDeviceModel } from '../api/types'
+import type { ModelStatus, MonitorDevice as MonitorDeviceModel } from '../api/types'
 import { setTestAuth } from './helpers'
 
 vi.mock('../api/monitor', () => ({
   getMonitorOverview: vi.fn(),
   listMonitorDevices: vi.fn(),
   getMonitorDevice: vi.fn()
+}))
+
+vi.mock('../api/integration', () => ({
+  getModelStatus: vi.fn(),
+  getIntegrationStatus: vi.fn(),
+  probeModel: vi.fn(),
+  compensateAdvice: vi.fn(),
+  getVersion: vi.fn(),
+  getMenus: vi.fn()
 }))
 
 vi.mock('../api/telemetry', () => ({
@@ -22,6 +32,17 @@ vi.mock('../api/telemetry', () => ({
   ingestTelemetry: vi.fn(),
   sendHeartbeat: vi.fn()
 }))
+
+const modelClosed: ModelStatus = {
+  mode: 'stub',
+  circuit: 'CLOSED',
+  consecutiveFailures: 0,
+  lastProbeAt: '2026-01-01T00:00:00Z',
+  lastSuccessAt: '2026-01-01T00:00:00Z',
+  modelVersion: 'rules-stub-v1',
+  mock: true,
+  mockVersion: 'mock-model-v1'
+}
 
 const device: MonitorDeviceModel = {
   id: '2',
@@ -60,7 +81,10 @@ describe('设备监测详情', () => {
     setTestAuth({ permissions: ['monitor:read', 'telemetry:read', 'alarm:read', 'point:read'] })
     vi.mocked(getMonitorDevice).mockReset()
     vi.mocked(listQualityEvents).mockReset()
+    vi.mocked(getModelStatus).mockReset()
+    vi.mocked(getIntegrationStatus).mockReset()
     vi.mocked(getMonitorDevice).mockResolvedValue(device)
+    vi.mocked(getModelStatus).mockResolvedValue(modelClosed)
     vi.mocked(listQualityEvents).mockResolvedValue({
       items: [
         {
@@ -90,5 +114,15 @@ describe('设备监测详情', () => {
     expect(within(row).getByText('—（已置灰）')).toBeInTheDocument()
     expect(screen.getByTestId('quality-table')).toHaveTextContent('离线')
     expect(screen.getByTestId('quality-table')).toHaveTextContent('req-q-1')
+  })
+
+  it('监测详情同样展示全员可见的模型熔断 banner', async () => {
+    setTestAuth({ roles: ['VIEWER'], permissions: ['monitor:read'] })
+    vi.mocked(getModelStatus).mockResolvedValue({ ...modelClosed, circuit: 'HALF_OPEN', consecutiveFailures: 3 })
+    render(MonitorDevice, { props: { id: '2' } })
+
+    const banner = await screen.findByTestId('model-circuit-banner')
+    expect(banner).toHaveTextContent('HALF_OPEN')
+    expect(banner).toHaveTextContent('半开单探')
   })
 })

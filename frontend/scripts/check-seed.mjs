@@ -19,7 +19,7 @@ function section(name) {
 const orgLines = section('seedOrgs').match(/\{ID:[^\n]+\},/g) || []
 const seedOrgs = orgLines.map((line) => {
   const m = line.match(
-    /\{ID:\s*(\d+)(?:,\s*ParentID:\s*idPtr\((\d+)\))?,\s*Name:\s*"([^"]+)",\s*Code:\s*"([^"]+)",\s*Path:\s*"([^"]+)",\s*Level:\s*(\d+)/
+    /\{ID:\s*(\d+)(?:,\s*ParentID:\s*idPtr\((\d+)\))?,\s*Name:\s*"([^"]+)",\s*Code:\s*"([^"]+)",(?:\s*ExternalID:\s*[^,]+,\s*)?Path:\s*"([^"]+)",\s*Level:\s*(\d+)/
   )
   if (!m) throw new Error(`无法解析 seedOrgs 行：${line}`)
   return { id: m[1], parentId: m[2] || null, name: m[3], code: m[4], path: m[5], level: Number(m[6]) }
@@ -35,7 +35,7 @@ const roleMap = {
 }
 const seedUsers = userLines.map((line) => {
   const m = line.match(
-    /\{Username:\s*"([^"]+)",\s*DisplayName:\s*"([^"]+)",\s*OrgID:\s*(\d+),\s*Role:\s*model\.(Role\w+)\}/
+    /\{Username:\s*"([^"]+)",\s*DisplayName:\s*"([^"]+)",\s*OrgID:\s*(\d+),\s*Role:\s*model\.(Role\w+)(?:,\s*ExternalID:\s*"[^"]*")?\}/
   )
   if (!m) throw new Error(`无法解析 seedUsers 行：${line}`)
   if (!roleMap[m[4]]) throw new Error(`未知角色：${m[4]}`)

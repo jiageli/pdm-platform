@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import Monitor from '../views/Monitor.svelte'
+import { getIntegrationStatus, getModelStatus } from '../api/integration'
 import { getMonitorOverview, listMonitorDevices } from '../api/monitor'
-import type { MonitorDevice, MonitorDevicePage, MonitorOverview } from '../api/types'
+import type { ModelStatus, MonitorDevice, MonitorDevicePage, MonitorOverview } from '../api/types'
 import { setTestAuth } from './helpers'
 
 vi.mock('../api/monitor', () => ({
@@ -11,6 +12,26 @@ vi.mock('../api/monitor', () => ({
   listMonitorDevices: vi.fn(),
   getMonitorDevice: vi.fn()
 }))
+
+vi.mock('../api/integration', () => ({
+  getModelStatus: vi.fn(),
+  getIntegrationStatus: vi.fn(),
+  probeModel: vi.fn(),
+  compensateAdvice: vi.fn(),
+  getVersion: vi.fn(),
+  getMenus: vi.fn()
+}))
+
+const modelClosed: ModelStatus = {
+  mode: 'stub',
+  circuit: 'CLOSED',
+  consecutiveFailures: 0,
+  lastProbeAt: '2026-01-02T08:00:00Z',
+  lastSuccessAt: '2026-01-02T08:00:00Z',
+  modelVersion: 'rules-stub-v1',
+  mock: true,
+  mockVersion: 'mock-model-v1'
+}
 
 const overview: MonitorOverview = {
   generatedAt: '2026-01-02T08:00:00Z',
@@ -70,8 +91,11 @@ describe('在线监测列表', () => {
     setTestAuth({ permissions: ['monitor:read', 'alarm:read', 'equipment:read'] })
     vi.mocked(getMonitorOverview).mockReset()
     vi.mocked(listMonitorDevices).mockReset()
+    vi.mocked(getModelStatus).mockReset()
+    vi.mocked(getIntegrationStatus).mockReset()
     vi.mocked(getMonitorOverview).mockResolvedValue(overview)
     vi.mocked(listMonitorDevices).mockResolvedValue(page())
+    vi.mocked(getModelStatus).mockResolvedValue(modelClosed)
   })
 
   afterEach(() => {
@@ -112,6 +136,23 @@ describe('在线监测列表', () => {
     await screen.findByTestId('monitor-table')
     expect(spy).toHaveBeenCalledWith(expect.any(Function), 3000)
     spy.mockRestore()
+  })
+
+  it('模型熔断 OPEN 时监测页对 VIEWER 也展示 banner（P2-F5）', async () => {
+    setTestAuth({ roles: ['VIEWER'], permissions: ['monitor:read'] })
+    vi.mocked(getModelStatus).mockResolvedValue({
+      ...modelClosed,
+      circuit: 'OPEN',
+      consecutiveFailures: 3
+    })
+    render(Monitor)
+
+    const banner = await screen.findByTestId('model-circuit-banner')
+    expect(banner).toHaveTextContent('OPEN')
+    expect(banner).toHaveTextContent('PENDING')
+    expect(banner).toHaveTextContent('mock')
+    // VIEWER 无 integration:read，banner 不展示跳转按钮，但熔断提示本身必须可见。
+    expect(screen.queryByTestId('model-circuit-detail')).not.toBeInTheDocument()
   })
 
   it('列表接口失败展示可重试错误态', async () => {

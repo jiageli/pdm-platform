@@ -118,11 +118,52 @@ func TestLoadProdRequiresExplicitRedis(t *testing.T) {
 		t.Fatalf("prod placeholder PDM_REDIS_PASSWORD accepted: %v", err)
 	}
 	t.Setenv("PDM_REDIS_PASSWORD", "long-redis-password")
+	t.Setenv("PDM_PLATFORM_TOKEN", "platform-token-0123456789")
+	t.Setenv("PDM_PLATFORM_SIGNING_SECRET", "signing-secret-0123456789")
+	t.Setenv("PDM_PLATFORM_STREAM_TOKEN", "stream-token-0123456789")
 	c, err := Load()
 	if err != nil {
 		t.Fatalf("valid prod redis rejected: %v", err)
 	}
 	if c.RedisMode != "redis" {
 		t.Fatalf("prod must use redis mode, got %q", c.RedisMode)
+	}
+}
+
+func TestLoadRejectsWeakOrPlaceholderDBPassword(t *testing.T) {
+	baseEnv(t)
+	t.Setenv("PDM_DB_DRIVER", "mysql")
+	t.Setenv("PDM_DB_DSN", "pdm:short@tcp(127.0.0.1:3306)/pdm?parseTime=true")
+	t.Setenv("PDM_DB_PASSWORD", "short")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PDM_DB_PASSWORD") {
+		t.Fatalf("short db password accepted: %v", err)
+	}
+	t.Setenv("PDM_DB_PASSWORD", "change-me-db-password")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PDM_DB_PASSWORD") {
+		t.Fatalf("placeholder db password accepted: %v", err)
+	}
+	t.Setenv("PDM_DB_PASSWORD", "long-db-password-123")
+	if _, err := Load(); err != nil {
+		t.Fatalf("valid db password rejected: %v", err)
+	}
+}
+
+func TestLoadProdRequiresSeedPasswordEvenWhenSeedingDisabled(t *testing.T) {
+	baseEnv(t)
+	t.Setenv("PDM_ENV", "prod")
+	t.Setenv("PDM_DB_DRIVER", "mysql")
+	t.Setenv("PDM_DB_PASSWORD", "longpassword")
+	t.Setenv("PDM_DB_DSN", "pdm:longpassword@tcp(127.0.0.1:3306)/pdm?parseTime=true")
+	t.Setenv("PDM_REDIS_ADDR", "redis:6379")
+	t.Setenv("PDM_REDIS_PASSWORD", "long-redis-password")
+	setProdPlatformSecrets(t)
+	t.Setenv("PDM_SEED_ENABLED", "false")
+	t.Setenv("PDM_SEED_PASSWORD", "")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PDM_SEED_PASSWORD") {
+		t.Fatalf("prod with seeding disabled accepted an empty seed password: %v", err)
+	}
+	t.Setenv("PDM_SEED_PASSWORD", "seed-password-123")
+	if _, err := Load(); err != nil {
+		t.Fatalf("prod with a valid seed password rejected: %v", err)
 	}
 }
