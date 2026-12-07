@@ -46,7 +46,7 @@ services:
     pids_limit: 300
     networks:
       pdm-internal:
-        ipv4_address: 172.31.240.12
+        ipv4_address: 172.40.240.12
 
   redis:
     container_name: pdm-redis
@@ -67,7 +67,7 @@ services:
     pids_limit: 100
     networks:
       pdm-internal:
-        ipv4_address: 172.31.240.13
+        ipv4_address: 172.40.240.13
 
   migrate:
     container_name: pdm-migrate
@@ -184,7 +184,7 @@ services:
       PDM_MODEL_TIMEOUT_SECONDS: "${PDM_MODEL_TIMEOUT_SECONDS:-10}"
       PDM_P1_WORKER_ENABLED: "${PDM_P1_WORKER_ENABLED:-true}"
       # Only nginx's fixed container address may supply forwarding headers.
-      PDM_TRUSTED_PROXIES: "${PDM_TRUSTED_PROXIES:-172.31.240.10/32}"
+      PDM_TRUSTED_PROXIES: "${PDM_TRUSTED_PROXIES:-172.40.240.10/32}"
     ports:
       - "127.0.0.1:${PDM_BACKEND_PORT:-8080}:8080"
     volumes:
@@ -209,7 +209,7 @@ services:
     pids_limit: 200
     networks:
       pdm-internal:
-        ipv4_address: 172.31.240.11
+        ipv4_address: 172.40.240.11
 
   ai:
     container_name: pdm-ai
@@ -249,7 +249,7 @@ services:
     pids_limit: 100
     networks:
       pdm-internal:
-        ipv4_address: 172.31.240.14
+        ipv4_address: 172.40.240.14
 
   frontend:
     container_name: pdm-frontend
@@ -274,7 +274,7 @@ services:
     pids_limit: 100
     networks:
       pdm-internal:
-        ipv4_address: 172.31.240.10
+        ipv4_address: 172.40.240.10
 
 volumes:
   mysql-data:
@@ -284,9 +284,9 @@ volumes:
 
 networks:
   # Dedicated bridge with a fixed nginx address. The backend trusts only
-  # 172.31.240.10/32, never the whole private range or the host gateway.
+  # 172.40.240.10/32, never the whole private range or the host gateway.
   pdm-internal:
     driver: bridge
     ipam:
       config:
-        - subnet: 172.31.240.0/24
+        - subnet: 172.40.240.0/24
