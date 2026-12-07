@@ -141,7 +141,8 @@
 
 | 项 | 规则 |
 |---|---|
-| `analysis` | ≤300 字；说明工况、机理证据、置信度、stub/模型版本 |
+| `analysis` | ≤300 字；面向用户的正文，说明工况、机理证据、置信度；不出现 `stub/mock/规则桩` 等工程术语 |
+| 机理标注 | 技术模式/版本保留在结构化 `mechanism.mode/modelVersion/mock`，供「系统管理」页与审计使用，不写进 `analysis` |
 | `suggestions` / `suggestionText` | 编号建议合计 ≤300 字；每条含动作+对象+频次/时限 |
 | 置信度 | `≥0.75 CONFIRMED/确认`；`0.60~0.75 SUSPECTED/疑似观察`；`<0.60 RECORDED/仅记录` |
 | 调用大模型条件 | 工况已知且有 `probability≥0.60` 的机理候选；否则不调用，返回规则/通用建议 |

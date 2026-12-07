@@ -557,7 +557,6 @@ class AIService:
         probability = float(top.get("probability") or 0.0) if top else 0.0
         condition = str(mechanism.get("condition") or "UNKNOWN")
         mode = str(mechanism.get("mode") or "STUB")
-        mock = bool(mechanism.get("mock", mode in {"STUB", "STUB_FALLBACK"}))
 
         if top and condition != "UNKNOWN":
             analysis = (
@@ -567,13 +566,13 @@ class AIService:
             evidence = top.get("evidence") or []
             if evidence:
                 analysis += "证据：" + str(evidence[0]) + "。"
+            # Product-facing prose stays free of stub/mock jargon (U-02).
+            # Truthful mechanism mode/version/mock remain in the structured
+            # ``mechanism`` object for the 系统管理 page and audit.
             if mode in {"STUB", "STUB_FALLBACK"}:
-                analysis += (
-                    f"结论来自机理规则桩 {mechanism.get('modelVersion')}"
-                    f"{'（mock 夹具）' if mock else ''}，非训练模型。"
-                )
+                analysis += "结论由本地规则推理生成，已按阈值与置信度分级，请结合现场复核。"
             else:
-                analysis += f"结论来自机理模型 {mechanism.get('modelVersion')}。"
+                analysis += "结论由机理模型生成，请结合现场复核。"
         elif condition == "UNKNOWN":
             analysis = (
                 "工况未知或不在 20/30/40Hz ±5% 范围内，仅展示数据，"
