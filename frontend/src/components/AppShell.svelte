@@ -31,6 +31,21 @@
     items: NavItem[]
   }
 
+
+  // 服务端菜单的 icon 是英文标识（dashboard/monitor/alarm…），
+  // 直接当文本渲染会溢出并压住中文标签。统一映射为符号，未知则用圆点。
+  const ICON_GLYPHS: Record<string, string> = {
+    dashboard: '▦', monitor: '◉', alarm: '⚠', equipment: '⚙', parameter: '≡',
+    sensor: '◈', point: '◆', import: '⇄', workorder: '🛠', fault: '✖',
+    hazard: '△', ai: '✦', knowledge: '📖', audit: '📋', integration: '🔗',
+    org: '🏢', user: '👤', menu: '☰'
+  }
+  function iconGlyph(icon?: string | null): string {
+    if (!icon) return '•'
+    const key = String(icon).toLowerCase()
+    return ICON_GLYPHS[key] || '•'
+  }
+
   const staticGroups: NavGroup[] = [
     {
       label: '概览',
@@ -134,7 +149,7 @@
                 go(item.path)
               }}
             >
-              <span class="nav-icon" aria-hidden="true">{item.icon}</span>
+              <span class="nav-icon" aria-hidden="true">{iconGlyph(item.icon)}</span>
               {item.label}
             </a>
           </li>
