@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"io"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -175,7 +176,8 @@ func (c *Client) post(ctx context.Context, path string, in any, out any) error {
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		c.record(false)
-		return fmt.Errorf("ai service status %d", resp.StatusCode)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("ai service status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		c.record(false)
