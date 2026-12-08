@@ -322,7 +322,7 @@
       </div>
       {#if sessions}<span class="badge badge-gray">{sessions.total}</span>{/if}
     </header>
-    <div class="card-pad" style="padding-top:8px">
+    <div class="card-pad qa-sidebar-body" style="padding-top:8px">
       {#if sessionsLoading && !sessions}
         <LoadingState label="加载会话…" rows={3} />
       {:else if sessionsError && !sessions}
