@@ -1,44 +1,44 @@
 {
   "tag": "after",
   "base": "http://localhost:5174",
-  "codeCommit": "3c5fb0cdd2b7e8448caeeadc81766eaab0a171d8",
+  "codeCommit": "2c17ba3823c963df6a8877dbbbdde69b7dce46e4",
   "codeBranch": "p2-productization-ui-spec-01151430",
-  "capturedAt": "2026-12-08T07:02:23.797Z",
+  "capturedAt": "2026-12-08T07:08:08.234Z",
   "pages": [
     {
       "name": "dashboard",
       "path": "/dashboard",
       "file": "after/dashboard.png",
       "url": "http://localhost:5174/dashboard",
-      "capturedAt": "2026-12-08T07:02:16.127Z"
+      "capturedAt": "2026-12-08T07:08:00.606Z"
     },
     {
       "name": "monitor",
       "path": "/monitor",
       "file": "after/monitor.png",
       "url": "http://localhost:5174/monitor",
-      "capturedAt": "2026-12-08T07:02:18.052Z"
+      "capturedAt": "2026-12-08T07:08:02.521Z"
     },
     {
       "name": "alarms",
       "path": "/alarms",
       "file": "after/alarms.png",
       "url": "http://localhost:5174/alarms",
-      "capturedAt": "2026-12-08T07:02:20.066Z"
+      "capturedAt": "2026-12-08T07:08:04.502Z"
     },
     {
       "name": "faults",
       "path": "/faults",
       "file": "after/faults.png",
       "url": "http://localhost:5174/faults",
-      "capturedAt": "2026-12-08T07:02:21.931Z"
+      "capturedAt": "2026-12-08T07:08:06.365Z"
     },
     {
       "name": "qa",
       "path": "/ai/qa",
       "file": "after/qa.png",
       "url": "http://localhost:5174/ai/qa",
-      "capturedAt": "2026-12-08T07:02:23.797Z"
+      "capturedAt": "2026-12-08T07:08:08.234Z"
     }
   ]
 }

@@ -1,7 +1,7 @@
 # PDM 前端产品化交付报告（ui-report）
 
 - 仓库：`pdm-platform`，工作分支 `p2-productization-ui-spec-01151430`
-- 代码提交：`3c5fb0cdd2b7e8448caeeadc81766eaab0a171d8`（本报告截图 after 同提交）
+- 代码提交：`2c17ba3823c963df6a8877dbbbdde69b7dce46e4`（本报告截图 after 同提交）
 - 对照基线：`4457571`（main，产品化评审基线；截图 before 同提交）
 - 设计口径：`docs/ui-spec.md` v1.0（UI-L/UI-C/UI-T/UI-CH/UI-S/UI-V）
 - 本轮边界：仅 `frontend/`、前端脚本、截图与本文档；未改 `backend/`、`ai-service/`、`openapi.yaml`、权限与数据表。
@@ -142,7 +142,7 @@ npx vitest run src/test/pages-mock.test.ts
 | u01 阶段痕迹 | PASS (0) | `frontend/src` 产品源码 0 命中 |
 | u02 mock/stub/规则桩 | PASS (0) | 业务页 0 命中（系统管理页除外） |
 | u03 英文枚举直出 | PASS (0) | 模板无 `>OPEN/ALARM/...<`；DOM 抓取 5 页均无禁用枚举 |
-| u04 图表非平直 | PASS (0) | 24h 趋势 24 点、stddev>0.5；after 首页健康/告警图 canvas 颜色数 231→400、133→197，健康图新增告警红色标记 3,064 像素 |
+| u04 图表非平直 | PASS (0) | 24h 趋势 24 点、stddev>0.5；after 首页健康/告警图 canvas 颜色数 231→401、133→175，健康图新增告警红色标记 3,064 像素 |
 | u05 健康趋势真实接口 | PASS (0) | 对 `http://127.0.0.1:18080` 实测 `/api/v1/health/trend?range=24h` 返回 24 点、hasData=true，日志 `artifacts/ui/u05.log` |
 | u06 设备趋势异常聚焦 | PASS (0) | 详情「仅看异常」默认开 + 阈值线；`EquipmentTrend.test.ts` 断言默认 true |
 | u07 侧栏不重叠 | PASS (0) | DOM 5 页 `.nav-link` overflow=0 |
@@ -152,17 +152,17 @@ npx vitest run src/test/pages-mock.test.ts
 | u11 ui-spec 七章 | PASS (0) | 七章齐备 |
 | u12 报告对齐表 | PASS (0) | 本报告第 3 节「页面 × ui-spec 条款」 |
 | u13 演示数据幂等 | PASS (0) | 上游 `seed-demo` 幂等证据 |
-| u14 改前/改后截图 | PASS (0) | before 5 页 @4457571；after 5 页 @3c5fb0c |
+| u14 改前/改后截图 | PASS (0) | before 5 页 @4457571；after 5 页 @2c17ba3 |
 
 ### 5.4 DOM/画布证据（`artifacts/ui/dom-check.json`）
 
-| 检查 | before @4457571 | after @3c5fb0c |
+| 检查 | before @4457571 | after @2c17ba3 |
 |---|---|---|
 | 首页图表数 | 3 | 3 |
 | 首页 2h/24h 切换 | 无 | 有（`health-range-2h/24h`，aria-pressed 正确） |
 | 首页健康图红色告警标记像素 | 0 | 3,064 |
-| 首页健康图颜色数 | 231 | 400 |
-| 告警页趋势颜色数 | 133 | 197 |
+| 首页健康图颜色数 | 231 | 401 |
+| 告警页趋势颜色数 | 133 | 175 |
 | 阶段字样/英文枚举/mock 词 | 0/0/0 | 0/0/0 |
 | 侧栏文字溢出 | 0 | 0 |
 
@@ -170,13 +170,13 @@ npx vitest run src/test/pages-mock.test.ts
 
 截图目录：`artifacts/ui/before/`、`artifacts/ui/after/`，各 5 页：总览、在线监测、告警、故障、问答。`index.json` 记录 `codeCommit` 与抓取时间。
 
-| 页面 | before @4457571 | after @3c5fb0c | after SHA-256（前 16 位） |
+| 页面 | before @4457571 | after @2c17ba3 | after SHA-256（前 16 位） |
 |---|---|---|---|
-| 运行总览 | `before/dashboard.png` | `after/dashboard.png` | `4f52a6e32f892ecc` |
-| 在线监测 | `before/monitor.png` | `after/monitor.png` | `d0175ea53aabe201` |
-| 告警中心 | `before/alarms.png` | `after/alarms.png` | `74f6323e7e293816` |
-| 故障清单 | `before/faults.png` | `after/faults.png` | `91964979b95cc85c` |
-| 智能问答 | `before/qa.png` | `after/qa.png` | `a00e6dd768042468` |
+| 运行总览 | `before/dashboard.png` | `after/dashboard.png` | `cdb2c8edad052845` |
+| 在线监测 | `before/monitor.png` | `after/monitor.png` | `492207866fe7d881` |
+| 告警中心 | `before/alarms.png` | `after/alarms.png` | `7f72ccb555caf29c` |
+| 故障清单 | `before/faults.png` | `after/faults.png` | `09a1276a3f08f188` |
+| 智能问答 | `before/qa.png` | `after/qa.png` | `9bcec422354b888f` |
 
 截图方式：
 
