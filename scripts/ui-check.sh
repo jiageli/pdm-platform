@@ -51,7 +51,8 @@ if [ "$RUNTIME" = "1" ] && { [ -z "$ONLY" ] || [ "$ONLY" = "u05" ] || [ "$ONLY" 
         step "/api/v1/faults?page=1&size=5"
         step "/api/v1/workorders?page=1&size=5"
         step "/api/v1/knowledge-bases?page=1&size=5"
-        CODE=$(curl -s -m 60 -o "$OUT/u09-advice.json" -w '%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"equipmentId":"1"}' "$BASE/api/v1/ai/advices"); echo "advices -> $CODE" | tee -a "$OUT/u09.log"; [ "$CODE" = "200" ] || ok=0
+        DID=$(curl -s -m 60 -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"equipmentId":"1"}' "$BASE/api/v1/ai/diagnoses" | python3 -c "import json,sys;print(json.load(sys.stdin).get('diagnosisId',''))" 2>/dev/null)
+        CODE=$(curl -s -m 90 -o "$OUT/u09-advice.json" -w '%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "{\"diagnosisId\":\"$DID\"}" "$BASE/api/v1/ai/advices"); echo "advices -> $CODE (diagnosis=$DID)" | tee -a "$OUT/u09.log"; [ "$CODE" = "200" ] || ok=0
         CODE=$(curl -s -m 60 -o "$OUT/u09-qa.json" -w '%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"question":"轴承温度高怎么处理？"}' "$BASE/api/v1/ai/qa"); echo "qa -> $CODE" | tee -a "$OUT/u09.log"; [ "$CODE" = "200" ] || ok=0
         [ "$ok" = "1" ] && pass u09 || fail u09 "动线存在非 200"
       fi
