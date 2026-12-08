@@ -25,8 +25,8 @@ export class ApiError extends Error {
   }
 
   display(): string {
-    const trace = this.requestId ? `（requestId: ${this.requestId}）` : ''
-    return `${this.message}${trace}`
+    // requestId 仅用于排查，不展示给业务用户（评审 V4）
+    return this.message
   }
 }
 

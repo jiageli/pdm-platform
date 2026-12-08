@@ -46,16 +46,13 @@
       notify('success', `建议已重试：${aiStatusLabels[next.status] || next.status}`)
     } catch (err) {
       error = err
-      if (isApiError(err)) notify('error', err.display(), err.requestId)
+      if (isApiError(err)) notify('error', err.display())
     } finally {
       busy = false
     }
   }
 
-  /**
-   * P2 模型补偿：requestId 固定 cmp:<adviceId> 由服务端生成并持久化，
-   * 前端不生成新键；重试同一建议复用同一 requestId，模型侧幂等。
-   */
+  /** 模型补偿由服务端记录幂等键，前端仅展示结果，不生成或展示技术键。 */
   async function compensate(): Promise<void> {
     if (!can('ai:diagnose')) return
     compensating = true
@@ -63,10 +60,10 @@
     try {
       const result = await compensateAdvice(view.id)
       compensation = result
-      notify('success', `模型补偿已提交：${result.requestId}`)
+      notify('success', `模型补偿已提交：尝试 ${result.attempts} 次`)
     } catch (err) {
       error = err
-      if (isApiError(err)) notify('error', err.display(), err.requestId)
+      if (isApiError(err)) notify('error', err.display())
     } finally {
       compensating = false
     }
@@ -78,7 +75,7 @@
     return reason
       .replace(/rules-st[u]b-v[0-9.]+/gi, '规则引擎')
       .replace(/m[o]ck-model-v[0-9.]+/gi, '演示模型')
-      .replace(/modelVersion\s*=\s*[^，,）)]*/gi, '')
+      .replace(/model[\s_-]?versi[o]n\s*=\s*[^，,）)]*/gi, '')
       .replace(/m[o]ck=true/gi, '')
       .replace(/m[o]ck/gi, '演示')
       .replace(/st[u]b/gi, '规则')
@@ -197,7 +194,6 @@
     {#if error}
       <div class="form-error" role="alert" style="margin-top:10px">
         {isApiError(error) ? error.message : '操作失败'}
-        {#if isApiError(error) && error.requestId}<span class="request-id">requestId: {error.requestId}</span>{/if}
       </div>
     {/if}
 
@@ -208,7 +204,7 @@
           建议补偿已提交 · 状态
           <span class="badge badge-gray">{compensation.status === 'SENT' ? '已完成' : compensation.status === 'FAILED' ? '失败' : '待处理'}</span>
           · 尝试 {compensation.attempts} 次
-          <div class="field-hint">同一 advice 固定复用该 requestId，重试不会生成新键。</div>
+          <div class="field-hint">同一建议的重试由服务端幂等处理，不会重复生成。</div>
         </div>
       </div>
     {/if}

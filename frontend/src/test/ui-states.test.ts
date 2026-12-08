@@ -13,7 +13,7 @@ describe('U-08 空 / 错 / 加载态', () => {
     expect(screen.getByTestId('empty-state')).toHaveTextContent('有数据后自动展示')
   })
 
-  it('错误态展示统一错误体、requestId 与重试按钮', () => {
+  it('错误态展示中文原因与重试按钮，不展示请求追踪号', () => {
     const error = new ApiError(
       { code: 'DEPENDENCY_UNAVAILABLE', message: '服务暂不可用，请稍后重试', requestId: 'req-ui-1' },
       503
@@ -21,7 +21,8 @@ describe('U-08 空 / 错 / 加载态', () => {
     render(ErrorState, { props: { error, title: '列表加载失败', onretry: () => {} } })
     const state = screen.getByTestId('error-state')
     expect(state).toHaveTextContent('列表加载失败')
-    expect(state).toHaveTextContent('requestId：req-ui-1')
+    expect(state).not.toHaveTextContent('req-ui-1')
+    expect(state).not.toHaveTextContent('requestId')
     expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
   })
 

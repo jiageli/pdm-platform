@@ -26,8 +26,13 @@ const base = arg('base', 'http://127.0.0.1:5173').replace(/\/$/, '')
 const out = resolve(arg('out', 'artifacts/ui/after'))
 const tag = arg('tag', 'after')
 function gitValue(command) {
+  const env = { ...process.env }
+  delete env.GIT_CONFIG_COUNT
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('GIT_CONFIG_KEY_') || key.startsWith('GIT_CONFIG_VALUE_')) delete env[key]
+  }
   try {
-    return execSync(command, { cwd: dirname(fileURLToPath(import.meta.url)), stdio: ['ignore', 'pipe', 'ignore'] })
+    return execSync(command, { cwd: dirname(fileURLToPath(import.meta.url)), env, stdio: ['ignore', 'pipe', 'ignore'] })
       .toString()
       .trim()
   } catch {
@@ -39,10 +44,15 @@ const codeBranch = process.env.PDM_CODE_BRANCH || gitValue('git rev-parse --abbr
 const password = process.env.PDM_SEED_PASSWORD || 'password123'
 const pages = [
   ['dashboard', '/dashboard'],
-  ['monitor', '/monitor'],
   ['alarms', '/alarms'],
   ['faults', '/faults'],
-  ['qa', '/ai/qa']
+  ['hazards', '/hazards'],
+  ['monitor', '/monitor'],
+  ['equipments', '/equipments'],
+  ['health', '/equipments'],
+  ['qa', '/ai/qa'],
+  ['knowledge', '/knowledge'],
+  ['algorithm', '/algorithms?tab=threshold']
 ]
 
 await mkdir(out, { recursive: true })
@@ -62,6 +72,18 @@ try {
   await page.getByTestId('login-submit').click()
   await page.waitForURL('**/dashboard**', { timeout: 20_000 })
   await page.waitForTimeout(2500)
+
+  const token = await page.evaluate(() => window.localStorage.getItem('pdm_token'))
+  const firstEquipment = await page.evaluate(async (bearer) => {
+    const response = await fetch('/api/v1/equipments?page=1&size=1', { headers: { Authorization: `Bearer ${bearer}` } })
+    if (!response.ok) return ''
+    const body = await response.json()
+    return body.items?.[0]?.id || ''
+  }, token)
+  if (firstEquipment) {
+    const health = pages.find(([name]) => name === 'health')
+    if (health) health[1] = `/equipments/${firstEquipment}/health`
+  }
 
   for (const [name, path] of pages) {
     await page.goto(`${base}${path}`, { waitUntil: 'networkidle' })

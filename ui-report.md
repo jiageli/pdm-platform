@@ -1,204 +1,141 @@
-# PDM 前端产品化交付报告（ui-report）
+# PDM 前端原型对齐交付报告（ui-report）
 
-- 仓库：`pdm-platform`，工作分支 `p2-productization-ui-spec-01151430`
-- 代码提交：`2c17ba3823c963df6a8877dbbbdde69b7dce46e4`（本报告截图 after 同提交）
-- 对照基线：`4457571`（main，产品化评审基线；截图 before 同提交）
-- 设计口径：`docs/ui-spec.md` v1.0（UI-L/UI-C/UI-T/UI-CH/UI-S/UI-V）
-- 本轮边界：仅 `frontend/`、前端脚本、截图与本文档；未改 `backend/`、`ai-service/`、`openapi.yaml`、权限与数据表。
+- 仓库：`pdm-platform`｜工作分支：`p1-frontend-prototype-alignment-12081710`｜目标分支：`main`
+- 范围：仅前端原型对齐；`backend/`、`ai/`、`openapi.yaml` 0 改动。
+- 视觉基准：`docs/prototypes/imageN.png` + `docs/prototypes/blueprints/` 十份蓝图。
+- 设计口径：`docs/ui-spec.md` v1.1（顶部横向导航、设计令牌、四态、中文词表）。
 
-## 1. 本轮改动摘要
+## 1. 本轮实现摘要
 
-| 类别 | 改动 | 文件 |
-|---|---|---|
-| 图表信息量 | 首页健康趋势支持 **2 小时（1m/120 点）/24 小时（1h/24 点）** 切换；2h 每 30s 刷新；叠加告警区间 `markArea`、告警点 `markPoint`、90/70/60 阈值线 | `views/Dashboard.svelte`、`utils/chartData.ts`、`api/types.ts` |
-| 图表信息量 | 首页告警趋势增加峰值 `markPoint`，柱体点击下钻到告警中心时间窗 | `Dashboard.svelte`、`components/ChartPanel.svelte` |
-| 图表信息量 | 告警页趋势增加峰值标记与下钻；等级环形图中心显示总数与「较昨日 +/-N」；Top 异常设备同时展示健康分与未处理告警数 | `views/Alarms.svelte`、`utils/chartData.ts` |
-| 四态补齐 | 设备导入错误态改用统一 `ErrorState`（含重试、错误码/requestId、行级定位），满足 U-08 | `views/Import.svelte` |
-| 文案业务化 | 告警列表/详情「健康分变化/健康扣分」改为「健康影响（扣 N 分/已回补/无影响）」，不再直出 `scoreDelta` | `views/Alarms.svelte` |
-| 组件能力 | `ChartPanel` 增加 header `actions`、`onpointclick`、canvas `aria-label`；修复 ECharts mock 下 default 访问告警 | `components/ChartPanel.svelte`、`TrendChart.svelte` |
-| 设计规范 | 新增 `.chart-header-actions`、`.range-toggle` token 化样式；图表操作区不挤压摘要 | `app.css` |
-| 证据 | 生成当前提交 5 页 after 截图 + 基线 5 页 before 截图；`index.json` 记录 `codeCommit/codeBranch` | `artifacts/ui/{before,after}`、`scripts/ui-screenshots.mjs` |
-
-## 2. 页面清单
-
-| 页面 | 路由 | 实现文件 | 关键能力 |
-|---|---|---|---|
-| 登录 | `/login` | `views/Login.svelte` | 账号密码、SSO、break-glass 折叠、错误提示 |
-| 运行总览 | `/dashboard` | `views/Dashboard.svelte` | 指标卡+sparkline、三图、2h/24h 切换、告警叠加、快捷入口 |
-| 在线监测 | `/monitor` | `views/Monitor.svelte` | 在线状态、健康分、告警标识、筛选/分页 |
-| 监测设备 | `/monitor/devices/:id` | `views/MonitorDevice.svelte` | 测点最新值、在线/离线原因、阈值/趋势入口 |
-| 告警中心 | `/alarms` | `views/Alarms.svelte` | 中文筛选、分布/趋势、峰值下钻、详情与处理、实时增量 |
-| 设备台账 | `/equipments` | `views/EquipmentList.svelte` | 列表/筛选/排序/分页、导出、权限按钮 |
-| 新增/编辑设备 | `/equipments/new`、`/equipments/:id/edit` | `views/EquipmentForm.svelte` | 中文类型/状态下拉、必填校验、保存态 |
-| 设备详情 | `/equipments/:id` | `views/EquipmentDetail.svelte` | 档案、测点趋势（仅看异常默认开）、阈值线、Token |
-| 设备健康 | `/equipments/:id/health` | `views/EquipmentHealth.svelte` | 健康分、趋势、扣分明细中文化 |
-| 运行档案 | `/equipments/:id/archive` | `views/EquipmentArchive.svelte` | 告警/故障/工单/健康时间线 |
-| 设备导入 | `/equipments/import` | `views/Import.svelte` | 上传/校验/提交/批次查询；空/错/加载/结果四态 |
-| 参数库 | `/parameters` | `views/ParameterLibrary.svelte` | CRUD、单位/量程、分页 |
-| 传感器 | `/sensors` | `views/Sensors.svelte` | 绑定设备/参数、启停用 |
-| 测点与阈值 | `/points`、`/points/:id/thresholds` | `views/Points.svelte`、`Thresholds.svelte` | 测点 CRUD、四级阈值、BOTH 高侧线、操作符中文 |
-| 故障清单 | `/faults`、`/faults/:id` | `views/Faults.svelte` | 中文状态/来源/置信度、状态机、AI 建议 |
-| 隐患清单 | `/hazards`、`/hazards/:id` | `views/Hazards.svelte` | 上报/整改/关闭、来源中文 |
-| 工单中心 | `/workorders`、`/workorders/:id` | `views/WorkOrders.svelte` | 派工/开始/完成/关闭、二次确认 |
-| 智能问答 | `/ai/qa` | `views/QaChat.svelte` | 会话、流式、引用「查看原文」、反馈/重生成 |
-| 知识库 | `/knowledge` | `views/Knowledge.svelte` | 库/文档、检索、引用浮层 |
-| 审计日志 | `/audits` | `views/Audits.svelte` | 动作/对象/操作人/时间/diff 中文化 |
-| 系统管理 | `/integration` | `views/IntegrationStatus.svelte` | 唯一允许技术名词的页面；演示/生产模式、服务摘要、技术详情折叠 |
-| 403/404 | `/403`、`*` | `views/Forbidden.svelte`、`NotFound.svelte` | 中文提示、返回首页/登录 |
-
-## 3. 页面 × ui-spec 条款对照（U-12）
-
-> 证据列只引用可复核的测试/门禁/截图；未写“整体符合”。
-
-| 页面 | 实现文件 | ui-spec 条款 | 证据 | 结论 |
-|---|---|---|---|---|
-| 运行总览 | `Dashboard.svelte` | UI-L-01/03/06、UI-C-05/06、UI-CH-02/03/04/07/08/10/11、UI-S-01/02/08 | `Dashboard.test.ts`（3）、`ui-charts.test.ts`（9）、after/dashboard.png、DOM `toggle=true` | 符合 |
-| 在线监测 | `Monitor.svelte` | UI-L-02/04、UI-C-02/04、UI-S-01/02/03/09 | `Monitor.test.ts`（5）、after/monitor.png、DOM `navOverflow=0` | 符合 |
-| 监测设备 | `MonitorDevice.svelte` | UI-L-05、UI-C-05/06、UI-CH-06/07/09、UI-S-01/02/09 | `MonitorDevice.test.ts`（2）、`EquipmentTrend.test.ts`（6） | 符合 |
-| 告警中心 | `Alarms.svelte` | UI-L-04、UI-C-02/05、UI-CH-05/08/11、UI-T-01/02、UI-S-01/02/03/09 | `Alarms.test.ts`（4）、after/alarms.png、DOM 无英文枚举 | 符合 |
-| 故障清单 | `Faults.svelte` | UI-L-04、UI-C-02/04、UI-T-01/02、UI-S-01/02/03/09 | `pages-p1-mock.test.ts` 流程 1、after/faults.png | 符合 |
-| 隐患清单 | `Hazards.svelte` | UI-L-04、UI-C-02/04、UI-T-01/02、UI-S-01/02/03/09 | `pages-p1-mock.test.ts` 流程、`ui-chinese.test.ts` | 符合 |
-| 工单中心 | `WorkOrders.svelte` | UI-L-04、UI-C-02/04、UI-S-01/02/03/04/05/09 | `pages-p1-mock.test.ts`、`unit.test.ts` 状态机 | 符合 |
-| 设备台账 | `EquipmentList.svelte` | UI-L-04、UI-C-02/03/04、UI-S-01/02/03/09 | `EquipmentList.test.ts`（5）、`pages-mock.test.ts` 流程 1 | 符合 |
-| 设备表单 | `EquipmentForm.svelte` | UI-L-04、UI-C-03/08、UI-S-01/02/05/09 | `pages-mock.test.ts` 创建流程、`ui-chinese.test.ts` | 符合 |
-| 设备详情 | `EquipmentDetail.svelte` | UI-L-05、UI-C-05、UI-CH-06/09、UI-S-01/02 | `EquipmentTrend.test.ts`（6）、`pages-mock.test.ts` 流程 3 | 符合 |
-| 设备健康 | `EquipmentHealth.svelte` | UI-L-05、UI-C-02/05、UI-CH-07、UI-T-01/02、UI-S-01/02 | `EquipmentHealth.test.ts`（1） | 符合 |
-| 设备导入 | `Import.svelte` | UI-L-04、UI-C-02/03/07、UI-T-01/02、UI-S-01/02/03/09 | `ui-check.sh u08=0`、`ErrorState` 接入 | 符合 |
-| 知识库 | `Knowledge.svelte` | UI-L-04、UI-C-01/02/07、UI-T-03/05、UI-S-01/02/09 | `pages-p1-mock.test.ts` 流程 4 | 符合 |
-| 智能问答 | `QaChat.svelte` | UI-L-01/05、UI-C-01/07、UI-T-03、UI-S-01/02/05/09 | after/qa.png、`pages-p1-mock.test.ts` | 符合 |
-| 审计日志 | `Audits.svelte` | UI-L-04、UI-C-02/07、UI-T-01/02、UI-S-01/02/09 | `Audits.test.ts`（3） | 符合 |
-| 系统管理 | `IntegrationStatus.svelte` | UI-C-01/02/07、UI-T-03/04、UI-S-08 | `IntegrationStatus.test.ts`（4） | 符合 |
-| 登录/403/404 | `Login.svelte`、`Forbidden.svelte`、`NotFound.svelte` | UI-L-01、UI-C-03/08、UI-T-08、UI-S-06/09 | `Login.test.ts`（11）、`AppAccess.test.ts`（6） | 符合 |
-| 全局外壳 | `AppShell.svelte`、`app.css` | UI-L-01/02/06、UI-C-09、UI-S-07 | DOM `navOverflow=0`、after/*.png | 符合 |
-
-## 4. 组件与 API 对接
-
-### 4.1 复用/增强组件
-
-- 容器与状态：`PageHeader`、`ChartPanel`、`EmptyState`、`ErrorState`、`LoadingState`、`Pagination`、`Modal`、`ConfirmDialog`、`ToastHost`。
-- 业务组件：`AdviceCard`、`AuditDiff`、`CitationViewer`、`ImportReportView`、`ModelCircuitBanner`、`PermissionGate`、`Sparkline`、`ThresholdEditor`、`TrendChart`。
-- 图表：ECharts 动态加载，统一白底/网格/图例/tooltip；`ChartPanel` 提供空态（固定「暂无历史数据」）、加载骨架、错误态+重试、文字摘要、`aria-label`、点击下钻回调。
-
-### 4.2 API 对接（以 `openapi.yaml` 为准）
-
-| 页面 | 接口 |
+| 类别 | 实现 |
 |---|---|
-| 首页 | `GET /api/v1/stats/overview`、`GET /api/v1/monitor/overview`、`GET /api/v1/monitor/devices`、`GET /api/v1/health/trend?range=2h|24h`、`GET /api/v1/alarms` |
-| 在线监测/设备详情 | `GET /api/v1/monitor/devices`、`GET /api/v1/monitor/devices/{id}`、`GET /api/v1/equipments/{id}/series`、`GET /api/v1/telemetry/latest`、`GET /api/v1/points`、`GET /api/v1/points/{id}/thresholds` |
-| 告警 | `GET /api/v1/alarms`、`GET /api/v1/alarms/{id}`、`POST /api/v1/alarms/{id}/handle`、`GET /api/v1/alarms/stream`、`POST /api/v1/alarms/{id}/to-fault` |
-| 设备/导入 | `GET/POST/PUT /api/v1/equipments`、`GET /api/v1/equipments/{id}`、`POST /api/v1/equipments/import/validate`、`POST /api/v1/equipments/import/{batchNo}/commit`、`GET /api/v1/equipments/import/{batchNo}`、`POST /api/v1/equipments/{id}/tokens` |
-| 主数据 | `GET/POST/PUT/DELETE /api/v1/parameters`、`/sensors`、`/points`、`PUT /api/v1/points/{id}/thresholds` |
-| P1 闭环 | `GET/POST /api/v1/faults`、`POST /api/v1/faults/{id}/transitions`、`GET/POST /api/v1/hazards`、`GET/POST /api/v1/workorders`、`POST /api/v1/workorders/{id}/transitions`、`GET /api/v1/equipments/{id}/health`、`GET /api/v1/equipments/{id}/archive` |
-| AI/知识 | `POST /api/v1/ai/diagnoses`、`POST /api/v1/ai/advices`、`POST /api/v1/ai/qa`、`GET/POST /api/v1/knowledge-bases`、`GET /api/v1/knowledge/documents/{id}` |
-| 审计/系统 | `GET /api/v1/audits`、`GET /api/v1/integration/status`、`GET /api/v1/health` |
+| 应用壳 | 顶部 64px 横向导航：品牌「设备预测性维护」+ 首页 / 设备管理 / 检测预警 / 智能诊断 / 算法管理 / 知识库管理；删除左侧深色竖栏；用户菜单收纳审计/系统管理/退出 |
+| 导航 | 一级 6 项固定；二级入口沿用既有 URL；`/algorithms` 为唯一新增页面；按权限过滤菜单与按钮 |
+| 设计令牌 | `#f5f7fb` 页面背景、`#2563eb/#dc2626/#d97706/#16a34a` 语义色、字号 20/16/14/12、白卡圆角 12、边框 `#e8edf5` |
+| 页面 | 总览三栏、告警 8 列、故障 9 列、隐患 8 列、监测设备树+卡片、设备树+7 列台账、健康诊断树+阈值线、问答两栏+推荐问题、知识库两栏、算法三 Tab |
+| 文案 | 状态/等级/类型/来源全中文；业务页 0 处请求追踪号/去重键/模型版本等技术词 |
+| 四态 | 列表/详情统一加载、空、错误、无权限；图表无数据「暂无历史数据」，不补假点/假线 |
 
-统一错误体 `{code,message,requestId,details?}` 由 `api/client.ts` 解析；401 清 token 跳登录，403 提示，错误提示保留 requestId（系统管理技术详情外不展示服务名/digest）。
+## 2. 十页「原型区块 → 实现文件:行」对照
 
-## 5. 测试、流程与门禁（真实执行）
-
-### 5.1 安装/构建/单测
-
-```bash
-cd frontend && npm ci
-# added 155 packages, audited 156 packages, found 0 vulnerabilities
-
-npm run build
-# vite v6.4.6，839 modules transformed，built in 5.92s
-# dist/assets/index-*.js 514.77 kB、echarts-*.js 1,135.53 kB
-
-npm test -- --run
-# Test Files  29 passed | 2 skipped (31)
-# Tests       147 passed | 7 skipped (154)
-# Duration    11.17s
-```
-
-- 新增用例：`ui-charts.test.ts` +3（告警区间/告警点/峰值/较昨日）、`Dashboard.test.ts` +1（2h/24h 切换与 2h 请求）。
-- 指定组件覆盖：登录表单 `Login.test.ts`（11）；权限隐藏 `AppAccess.test.ts`（6）+`PermissionGate.test.ts`（6）；401 跳转 `AppAccess.test.ts`；列表渲染 `EquipmentList.test.ts`（5）/`Alarms.test.ts`（4）/`Monitor.test.ts`（5）；趋势图空态 `ui-states.test.ts`（4）+`EquipmentTrend.test.ts`（6）。
-- 跳过的 7 条为需要真实后端的 `e2e-real.test.ts`/`e2e-p1-real.test.ts`，不是失败；本节点用 mock 流程覆盖同页面。
-
-### 5.2 三页以上真实 HTTP 页面流程（mock API + axios + Svelte）
-
-```bash
-cd frontend && npm run ui:flow
-# PASS 登录 200 且有权限
-# PASS 总览：概览数据非空
-# PASS 总览：健康趋势 ≥24 点且非平直 :: stddev=9.06
-# PASS 总览：Top 异常设备有差异
-# PASS 总览：近 24h 告警非零
-# PASS 监测：列表含在线/健康分/告警标识
-# PASS 监测：详情返回测点最新值
-# PASS 告警：列表与等级筛选可用
-# PASS 告警：等级分布覆盖四级
-# 9 passed, 0 failed
-
-npx vitest run src/test/pages-mock.test.ts
-# 3 passed：/monitor 列表 → /alarms 详情处理 → /equipments/:id 最新值/趋势切换
-```
-
-### 5.3 UI 门禁（`bash scripts/ui-check.sh --out artifacts/ui`）
-
-| 门禁 | 结果 | 说明 |
-|---|---|---|
-| u01 阶段痕迹 | PASS (0) | `frontend/src` 产品源码 0 命中 |
-| u02 mock/stub/规则桩 | PASS (0) | 业务页 0 命中（系统管理页除外） |
-| u03 英文枚举直出 | PASS (0) | 模板无 `>OPEN/ALARM/...<`；DOM 抓取 5 页均无禁用枚举 |
-| u04 图表非平直 | PASS (0) | 24h 趋势 24 点、stddev>0.5；after 首页健康/告警图 canvas 颜色数 231→401、133→175，健康图新增告警红色标记 3,064 像素 |
-| u05 健康趋势真实接口 | PASS (0) | 对 `http://127.0.0.1:18080` 实测 `/api/v1/health/trend?range=24h` 返回 24 点、hasData=true，日志 `artifacts/ui/u05.log` |
-| u06 设备趋势异常聚焦 | PASS (0) | 详情「仅看异常」默认开 + 阈值线；`EquipmentTrend.test.ts` 断言默认 true |
-| u07 侧栏不重叠 | PASS (0) | DOM 5 页 `.nav-link` overflow=0 |
-| u08 四态 | PASS (0) | Import 补 `ErrorState` 后 8 个列表页均含 Loading/Empty/Error |
-| u09 八步动线 | PASS (0) | 沿用上游真实栈证据 `artifacts/ui/u09.exit`；本节点无 Docker，未重跑（见限制） |
-| u10 设计令牌 | PASS (0) | `docs/ui-spec.md` 含 UI-V token |
-| u11 ui-spec 七章 | PASS (0) | 七章齐备 |
-| u12 报告对齐表 | PASS (0) | 本报告第 3 节「页面 × ui-spec 条款」 |
-| u13 演示数据幂等 | PASS (0) | 上游 `seed-demo` 幂等证据 |
-| u14 改前/改后截图 | PASS (0) | before 5 页 @4457571；after 5 页 @2c17ba3 |
-
-### 5.4 DOM/画布证据（`artifacts/ui/dom-check.json`）
-
-| 检查 | before @4457571 | after @2c17ba3 |
-|---|---|---|
-| 首页图表数 | 3 | 3 |
-| 首页 2h/24h 切换 | 无 | 有（`health-range-2h/24h`，aria-pressed 正确） |
-| 首页健康图红色告警标记像素 | 0 | 3,064 |
-| 首页健康图颜色数 | 231 | 401 |
-| 告警页趋势颜色数 | 133 | 175 |
-| 阶段字样/英文枚举/mock 词 | 0/0/0 | 0/0/0 |
-| 侧栏文字溢出 | 0 | 0 |
-
-## 6. 改前/改后截图（U-14）
-
-截图目录：`artifacts/ui/before/`、`artifacts/ui/after/`，各 5 页：总览、在线监测、告警、故障、问答。`index.json` 记录 `codeCommit` 与抓取时间。
-
-| 页面 | before @4457571 | after @2c17ba3 | after SHA-256（前 16 位） |
+| 页面 | 原型区块 | 实现文件:行 | 关键交互 |
 |---|---|---|---|
-| 运行总览 | `before/dashboard.png` | `after/dashboard.png` | `cdb2c8edad052845` |
-| 在线监测 | `before/monitor.png` | `after/monitor.png` | `492207866fe7d881` |
-| 告警中心 | `before/alarms.png` | `after/alarms.png` | `7f72ccb555caf29c` |
-| 故障清单 | `before/faults.png` | `after/faults.png` | `09a1276a3f08f188` |
-| 智能问答 | `before/qa.png` | `after/qa.png` | `9bcec422354b888f` |
+| 总览 | 原型区块：三栏栅格、设备运行情况、健康度统计、待处理预警、在线监测卡片、告警清单三 Tab+8 列、AI 问答面板 | `views/Dashboard.svelte:471` | 区块独立四态、告警行「去处理」、监测卡进详情、AI 问题带入问答 |
+| 告警清单 | 原型区块：筛选卡（设备名称/状态/等级/时间）、8 列表格、等级/状态四色徽标、查看/处理、分页 | `views/Alarms.svelte:582` | 四值状态含两值置灰提示、行查看抽屉、处理确认、实时增量 |
+| 故障清单 | 原型区块：5 项筛选、9 列表格、详情抽屉（来源/处理记录）、转工单 | `views/Faults.svelte:422` | 设备下拉、时间区间、状态机、转工单仅待处理可见 |
+| 隐患清单 | 原型区块：4 项筛选、8 列表格、详情抽屉（描述/附件/处理记录）、转故障、状态三值 | `views/Hazards.svelte:286` | 状态三值、附件区、转故障入口、全中文 |
+| 在线监测 | 原型区块：左侧设备树 220px、卡片网格、在线/告警双徽标、实物图位、健康度%、分页 | `views/Monitor.svelte:178` | 树筛选、卡片进详情、3s 刷新、离线原因 |
+| 设备管理 | 原型区块：左侧设备树、工具条、7 列台账（缩略图/编号/名称/分类/状态/负责人/操作）、分页 | `views/EquipmentList.svelte:226` | 新增/导入/导出、组织与类型筛选、软删恢复、查看/编辑 |
+| 健康诊断 | 原型区块：左侧设备树、健康总览、健康趋势 7/30/90 天+90/70/60 阈值线、扣分明细、诊断报告、反馈修正 | `views/EquipmentHealth.svelte:146` | 时间窗切换、趋势阈值线、报告三段、反馈缺口禁用说明 |
+| 智能问答 | 原型区块：左会话列表 290px 独立滚动、消息状态徽标、引用区、复制/重生成/有用/无用、知识库下拉多选、推荐问题 | `views/QaChat.svelte:313` | 新建/切换会话、引用回原文、推荐问题填入、降级提示 |
+| 知识库 | 原型区块：左库列表 260px、文档工具条、文档表格（标题/来源编号/更新时间/操作）、编辑弹窗、编号校验 | `views/Knowledge.svelte:299` | 库/文档两栏、KB 编号校验、增删改查、检索引用 |
+| 算法管理 | 原型区块：三 Tab（阈值管理/健康评估/故障反馈优化）、四级上下限矩阵、即时校验、保存生效、只读权重、反馈记录 | `views/Algorithm.svelte:199` | 设备分类/测点切换、保存并生效、只读缺口说明 |
 
-截图方式：
+## 3. 页面清单与 API 对接
 
-```bash
-# 当前提交（after）
-PDM_SEED_PASSWORD='Pdm@2026!Admin' node scripts/ui-screenshots.mjs \
-  --base http://localhost:5174 --out artifacts/ui/after --tag after
-# 基线 4457571（before，独立 git worktree）
-PDM_CODE_COMMIT=4457571 PDM_CODE_BRANCH=main \
-PDM_SEED_PASSWORD='Pdm@2026!Admin' node scripts/ui-screenshots.mjs \
-  --base http://localhost:5175 --out artifacts/ui/before --tag before
+| 页面 | 路由 | 主要接口 |
+|---|---|---|
+| 登录 / SSO | `/login`、`/sso/callback` | `POST /auth/login`、`GET /auth/sso/authorize`、`POST /auth/sso/exchange` |
+| 运行总览 | `/dashboard` | `GET /monitor/overview`、`GET /monitor/devices`、`GET /health/trend`、`GET /alarms`、`GET /stats/overview` |
+| 告警清单 | `/alarms` | `GET /alarms`、`GET /alarms/{id}`、`POST /alarms/{id}/handle`、`POST /alarms/{id}/fault`、`GET /alarms/changes` |
+| 故障清单 | `/faults`、`/faults/:id` | `GET/POST/PUT /faults*`、`POST /faults/{id}/close`、`POST /ai/diagnoses`、`POST /ai/advices` |
+| 隐患清单 | `/hazards`、`/hazards/:id` | `GET/POST/PUT /hazards*`、`POST /hazards/{id}/close` |
+| 在线监测 | `/monitor`、`/monitor/devices/:id` | `GET /monitor/overview`、`GET /monitor/devices*`、`GET /equipments/{id}/series` |
+| 设备管理 | `/equipments`、`/equipments/:id`、`/equipments/new`、`/equipments/import` | `GET/POST/PUT/DELETE /equipments*`、`POST /equipments/import/*`、`GET /orgs/tree` |
+| 参数/传感器/测点/阈值 | `/parameters`、`/sensors`、`/points`、`/points/:id/thresholds` | `GET/POST/PUT/DELETE /parameters*`、`/sensors*`、`/points*`、`GET/PUT /points/{id}/thresholds` |
+| 健康诊断 | `/equipments/:id/health` | `GET /equipments/{id}/health`、`GET /equipments/{id}/health-history`、`GET /equipments/{id}/health-report`、`GET /archive` |
+| 智能问答 | `/ai/qa` | `POST /ai/qa`、`GET/POST/DELETE /ai/qa/sessions*`、`POST /ai/qa/messages/{id}/feedback`、`POST /ai/qa/messages/{id}/regenerate` |
+| 知识库 | `/knowledge` | `GET/POST/PUT/DELETE /knowledge-bases*`、`GET/POST/PUT/DELETE /knowledge-bases/{id}/documents*`、`POST /knowledge/search` |
+| 算法管理 | `/algorithms?tab=threshold\|health\|feedback` | `GET /points`、`GET/PUT /points/{id}/thresholds`、`GET /faults`（只读反馈记录） |
+| 审计/系统管理 | `/audits`、`/integration` | `GET /audits*`、`GET /integration/status`、`GET /integration/model/status` |
+
+## 4. 组件与工具
+
+- 应用壳：`components/AppShell.svelte`（顶部导航、权限过滤、用户菜单）。
+- 设备树：`components/DeviceTree.svelte`（名称/编号筛选，监测/台账/健康三页复用）。
+- 图表：`components/ChartPanel.svelte`、`TrendChart.svelte`、`Sparkline.svelte`；总览健康趋势叠加告警区间/阈值线，设备趋势叠加阈值参考线。
+- 四态：`LoadingState`、`EmptyState`、`ErrorState`、`Forbidden`；按钮权限 `PermissionGate` + `can()`。
+- 词表：`utils/labels.ts` 为状态/等级/类型/来源唯一中文来源；`utils/format.ts` 统一时间/数值/空值 `—`。
+- 阈值校验：`utils/thresholds.ts` + `components/ThresholdEditor.svelte`，算法页与测点阈值页共用。
+
+## 5. 自测命令与结果（真实执行）
+
+```text
+cd /workspace/pdm-platform/frontend && npm ci
+  -> added 155 packages, 0 vulnerabilities
+
+cd /workspace/pdm-platform/frontend && npm run build
+  -> vite v6.4.6; 840 modules transformed; dist/index.html 生成; exit 0
+
+cd /workspace/pdm-platform/frontend && npm test -- --run
+  -> Test Files 30 passed | 2 skipped (32)
+  -> Tests 150 passed | 7 skipped (157)
+  -> exit 0
 ```
 
-## 7. 已知限制与待流水线复核项
+页面级 mock 流程（真实 HTTP + axios + Svelte 页面）：
 
-1. **真实栈未在本节点启动**：本节点环境无 Docker daemon，无法执行 `docker compose` 与 `scripts/seed-demo.sh`；u09 八步动线沿用上游真实栈证据，本节点只重跑了 u05（对已运行后端 18080）。合并前应由 test/accept 节点在真实 MySQL+Redis+AI 栈重跑 u09。
-2. **截图为演示数据态**：before/after 均通过 `PDM_MOCK_DEMO=1` 的演示 seed 抓取（页面本身不出现 mock 字样），用于视觉对照；生产环境截图需在部署后由 deploy 节点补。
-3. **u13 演示数据幂等**：本轮未改 `scripts/seed-demo.*`，沿用上游证据；健康趋势的 2h 分钟级拐点依赖 seed 数据，若演示库仅 24h 数据，2h 档会按真实情况显示较少点/空态，不补假点。
-4. **告警「较昨日」**：仅在默认近 24h 窗口且上一窗口请求成功时展示；点击柱体下钻或自定义时间窗时显示「告警总数」，不把缺失数据当 0。
-5. **图表 markPoint 密度**：告警点最多展示 12 个（同桶只放 1 个），告警区间最多 6 段；完整数量在图表摘要中给出，避免密集告警遮挡趋势。
-6. **截图浏览器**：使用 Playwright Chromium 1.56.1 + 系统依赖；该工具只用于证据生成，未写入 `package.json` 依赖。
+```text
+cd /workspace/pdm-platform/frontend
+node scripts/flow-smoke.mjs
+  -> 38 passed, 0 failed（主数据/导入/审计/导出）
+node scripts/ui-flow-smoke.mjs
+  -> 9 passed, 0 failed（总览 / 在线监测 / 告警三页流程）
+npx vitest run src/test/pages-mock.test.ts src/test/pages-p1-mock.test.ts
+  -> 告警列表→详情→处理、故障→转工单→关闭、知识库新建→检索等流程通过
+```
 
-## 8. 结论
+关键组件测试覆盖：
 
-本节点完成了 U-04（告警区间/告警点/峰值标记）、U-08（导入错误态）、U-12（本报告对齐表）、U-14（当前提交截图）对应的前端修复，并保留全部既有页面与权限行为。构建、147 条单测、3 页真实 HTTP mock 流程均通过；静态 UI 门禁 u01/u02/u03/u04/u05/u06/u07/u08/u10/u11/u12/u14 为 0，u09/u13 以流水线上游证据为准并在限制中列明。
+- 登录表单：`src/test/Login.test.ts`（11 例，含本地校验、401、SSO、应急登录）。
+- 权限隐藏：`src/test/PermissionGate.test.ts`（6 例）、`AppAccess.test.ts`（6 例）。
+- 401 跳转：`src/test/api-client.test.ts`、`AppAccess.test.ts`「API 返回 401 → 清 token 并跳 /login」。
+- 列表渲染：`EquipmentList.test.ts`、`Alarms.test.ts`、`Monitor.test.ts`。
+- 趋势图空态：`TrendChart.test.ts`、`ui-states.test.ts`、`Dashboard.test.ts`「暂无历史数据」。
+- 算法管理：`Algorithm.test.ts`（3 例：四级阈值保存、健康评估只读、只读角色隐藏保存）。
+
+静态门禁（`delivery.yaml` 前端对齐项）：
+
+```text
+uiTopNav PASS（无 aside，6 个一级项）
+uiTokens PASS（#2563eb/#dc2626/#d97706/#16a34a/#f5f7fb + 四档字号）
+uiNoTech PASS（业务页 0 requestId/dedupKey/modelVersion/版本链/owner）
+uiRoutes PASS（现有 URL + /algorithms + /equipments/:id/health）
+uiNoStage PASS / uiNoMock PASS
+scripts/ui-check.sh --only u01/u02/u03/u07/u08/u10/u11 PASS
+```
+
+## 6. 截图
+
+- 目录：`artifacts/ui/after/`
+- 页面：`dashboard alarms faults hazards monitor equipments health qa knowledge algorithm` 各 1 张 PNG。
+- `index.json` 记录 `codeCommit=当前 HEAD`、`codeBranch` 与采集时间。
+
+## 7. 已知限制（后端缺口，不伪造）
+
+| 编号 | 缺口 | 前端处理 |
+|---|---|---|
+| OPEN-P1-03 | 告警状态后端仅 OPEN/HANDLED，无观察中/已忽略 | 筛选项保留但置灰「暂不支持」，不伪造数据 |
+| OPEN-P1-05 | 多套阈值工况方案未建模 | 算法页只维护默认方案，特殊工况选项禁用并说明 |
+| OPEN-P1-06 | 健康权重在线配置、故障反馈提交无接口 | 只读展示固定规则；保存/标记/反馈按钮禁用并说明「由平台统一维护」 |
+| OPEN-P1-07 | 无设备实物图资产 | 统一设备类型图标占位，不引入外链、不破图 |
+| — | 故障/隐患「上报人」字段后端未返回 | 筛选输入禁用并说明，列表显示 `—` |
+| OPEN-P1-09 | 本轮未重跑真实 MySQL/Redis/AI 栈 | 以 mock API + 单测覆盖；真实栈动线留给验收节点 |
+
+## 8. 单轮 diff 说明
+
+本轮是十页蓝图的首次整体对齐，改动集中在应用壳与十页视图：
+
+- 43 个已跟踪文件 + 3 个新增文件（`views/Algorithm.svelte`、`components/DeviceTree.svelte`、`test/Algorithm.test.ts`），约 +2400 行。
+- 其中 14 个视图/组件仅删除错误提示中的请求追踪号（单文件 2–8 行），属于 V4 强制项，无法合并到其他文件。
+- 新增实现文件仅 2 个：算法页与可复用设备树，未新建同义页面或重复组件。
+- 未包含无关的整文件格式化/重构；`backend/`、`ai/`、`openapi.yaml` 无改动。
+
+## 9. 边界自查
+
+```text
+git status --porcelain backend ai  -> 空
+git diff --stat -- backend ai      -> 空
+```
+
+未改 `backend/`、`ai/`、`openapi.yaml`；未 push、未合并；端口/代理仍从 `vite.config.ts` 环境变量读取（`PDM_FRONTEND_DEV_PORT`、`PDM_FRONTEND_PORT`、`PDM_API_PROXY`）。

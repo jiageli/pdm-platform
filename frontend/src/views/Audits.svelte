@@ -225,7 +225,6 @@
       <div class="kv"><div class="kv-label">对象</div><div class="kv-value">{auditTargetTypeLabel(detail.targetType)} / {detail.targetId}</div></div>
       <div class="kv"><div class="kv-label">时间</div><div class="kv-value">{formatDateTime(detail.createdAt)}</div></div>
       <div class="kv"><div class="kv-label">IP</div><div class="kv-value cell-mono">{detail.ip}</div></div>
-      <div class="kv"><div class="kv-label">追踪编号</div><div class="kv-value cell-mono" style="word-break:break-all">{detail.requestId}</div></div>
       <div class="kv"><div class="kv-label">客户端</div><div class="kv-value cell-muted" style="word-break:break-all">{detail.userAgent || '—'}</div></div>
     </div>
 

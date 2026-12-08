@@ -13,13 +13,13 @@
   import { navigate } from '../router'
   import { can } from '../stores/auth'
   import { notify } from '../stores/notifications'
-  import { formatDateTime } from '../utils/format'
+  import { equipmentTypeLabels, formatDateTime } from '../utils/format'
   import { hazardSourceLabel, hazardStatusLabels } from '../utils/labels'
   import { hazardStatusClass, severityClass, severityDisplayLabel, severityLabels } from '../utils/p1'
 
   let { id = '' }: { id?: string } = $props()
 
-  const statuses: HazardStatus[] = ['OPEN', 'HANDLING', 'CLOSED', 'IGNORED']
+  const statuses: HazardStatus[] = ['OPEN', 'HANDLING', 'CLOSED']
   const severities: Severity[] = ['CRITICAL', 'MAJOR', 'MINOR', 'INFO']
   const sourceTypes: HazardSourceType[] = ['FAULT', 'INSPECTION', 'MANUAL']
 
@@ -30,10 +30,13 @@
 
   let equipmentId = $state('')
   let status = $state<HazardStatus | ''>('')
+  let from = $state('')
+  let to = $state('')
   let page = $state(1)
   let size = $state(20)
 
   let equipmentOptions = $state<Equipment[]>([])
+  const equipmentById = $derived(new Map(equipmentOptions.map((item) => [item.id, item])))
   let createOpen = $state(false)
   let createBusy = $state(false)
   let createError = $state<unknown>(null)
@@ -59,7 +62,14 @@
     if (!silent) loading = true
     error = null
     try {
-      const result = await listHazards({ equipmentId, status, page, size })
+      const result = await listHazards({
+        equipmentId,
+        status,
+        from: from ? new Date(from).toISOString() : '',
+        to: to ? new Date(to).toISOString() : '',
+        page,
+        size
+      })
       if (current === seq) data = result
     } catch (err) {
       if (current === seq) error = err
@@ -127,6 +137,8 @@
   function reset(): void {
     equipmentId = ''
     status = ''
+    from = ''
+    to = ''
     page = 1
     void load()
   }
@@ -210,10 +222,6 @@
       busy = false
     }
   }
-
-  function requestIdOf(err: unknown): string {
-    return isApiError(err) ? err.requestId : ''
-  }
 </script>
 
 <PageHeader
@@ -229,9 +237,26 @@
 
 <section class="card">
   <form class="filter-bar" onsubmit={search}>
-    <div class="field" style="min-width:150px">
-      <label for="hazard-equipment">设备 ID</label>
-      <input id="hazard-equipment" class="input" bind:value={equipmentId} inputmode="numeric" placeholder="数字 ID" />
+    <div class="field" style="min-width:170px">
+      <label for="hazard-equipment">设备名称</label>
+      <select id="hazard-equipment" class="select" bind:value={equipmentId} onchange={() => { page = 1; load() }}>
+        <option value="">全部设备</option>
+        {#each equipmentOptions as equipment (equipment.id)}
+          <option value={equipment.id}>{equipment.name}</option>
+        {/each}
+      </select>
+    </div>
+    <div class="field" style="min-width:130px">
+      <label for="hazard-reporter">上报人</label>
+      <input id="hazard-reporter" class="input" placeholder="暂不支持" disabled title="上报人筛选接口暂未开放" />
+    </div>
+    <div class="field" style="min-width:160px">
+      <label for="hazard-from">上报开始</label>
+      <input id="hazard-from" class="input" type="datetime-local" bind:value={from} />
+    </div>
+    <div class="field" style="min-width:160px">
+      <label for="hazard-to">上报结束</label>
+      <input id="hazard-to" class="input" type="datetime-local" bind:value={to} />
     </div>
     <div class="field" style="min-width:120px">
       <label for="hazard-status">状态</label>
@@ -260,28 +285,30 @@
     <div class="table-wrap">
       <table class="data-table" data-testid="hazard-table">
         <thead>
-          <tr><th>隐患编号</th><th>设备</th><th>标题</th><th>来源</th><th>等级 / 状态</th><th>发现 / 期限</th><th style="width:90px">操作</th></tr>
+          <tr><th>上报人</th><th>设备分类</th><th>设备名称</th><th>隐患类型</th><th>隐患描述</th><th>隐患等级</th><th>上报时间</th><th style="width:90px">操作</th></tr>
         </thead>
         <tbody>
           {#each data.items as hazard (hazard.id)}
             <tr data-testid="hazard-row">
-              <td class="cell-mono">{hazard.hazardNo}</td>
+              <td class="cell-muted">—</td>
+              <td>{equipmentById.get(hazard.equipmentId)?.type ? equipmentTypeLabels[equipmentById.get(hazard.equipmentId)?.type || 'OTHER'] : '—'}</td>
               <td>
-                <div class="cell-strong">{hazard.equipmentCode || `设备 #${hazard.equipmentId}`}</div>
-                <div class="cell-muted">ID {hazard.equipmentId}</div>
+                <div class="cell-strong">{equipmentById.get(hazard.equipmentId)?.name || hazard.equipmentCode || `设备 #${hazard.equipmentId}`}</div>
+                <div class="cell-muted">{hazard.hazardNo}</div>
               </td>
-              <td>{hazard.title}</td>
               <td>{hazardSourceLabel(hazard.sourceType)}</td>
+              <td>
+                <div>{hazard.title}</div>
+                <div class="cell-muted">{hazard.description || '—'}</div>
+              </td>
               <td>
                 <div class="cell-actions" style="gap:4px">
                   <span class="badge {severityClass(hazard.severity)}">{severityDisplayLabel(hazard.severity)}</span>
-                  <span class="badge {hazardStatusClass(hazard.status)}">{hazardStatusLabels[hazard.status]}</span>
+                  <span class="badge {hazardStatusClass(hazard.status)}">{hazardStatusLabels[hazard.status] || '待处理'}</span>
                 </div>
+                <div class="cell-muted">期限 {formatDateTime(hazard.dueAt)}</div>
               </td>
-              <td class="cell-muted">
-                <div>{formatDateTime(hazard.discoveredAt)}</div>
-                <div>期限 {formatDateTime(hazard.dueAt)}</div>
-              </td>
+              <td class="cell-muted">{formatDateTime(hazard.discoveredAt)}</td>
               <td><button type="button" class="btn-link" onclick={() => openDetail(hazard)} data-testid="hazard-detail">详情</button></td>
             </tr>
           {/each}

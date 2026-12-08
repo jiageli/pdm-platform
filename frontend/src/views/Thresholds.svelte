@@ -82,7 +82,7 @@
     } catch (err) {
       saveError = err
       if (isApiError(err) && err.code === 'VERSION_CONFLICT') {
-        notify('error', '阈值已被其他用户修改，请刷新后重试', err.requestId)
+        notify('error', '阈值已被其他用户修改，请刷新后重试')
       }
     } finally {
       saving = false
@@ -119,7 +119,6 @@
         {#if isApiError(saveError) && saveError.field}
           <div style="margin-top:4px">冲突字段：{saveError.field}</div>
         {/if}
-        {#if isApiError(saveError) && saveError.requestId}<span class="request-id">requestId: {saveError.requestId}</span>{/if}
       </div>
     </div>
   {/if}
@@ -213,7 +212,7 @@
           <div class="timeline-note">
             <span aria-hidden="true">ⓘ</span>
             <span>
-              HIGH：预警 &lt; 报警 &lt; 严重 &lt; 停机；LOW 方向相反；BOTH 低侧沿用 LOW、高侧沿用 HIGH，且每级 value &lt; valueHigh。
+              上限方向：预警 &lt; 报警 &lt; 严重 &lt; 停机；下限方向相反；双向：低侧按下限、高侧按上限，且每级下限值 &lt; 上限值。
               持续点数 1–60，更新携带 version，冲突返回 409 VERSION_CONFLICT。
             </span>
           </div>

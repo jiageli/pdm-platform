@@ -10,6 +10,7 @@
   import { getOrgTree, flattenOrgTree } from '../api/stats'
   import type { Equipment, EquipmentListQuery, EquipmentStatus, EquipmentType, OrgNode, Page } from '../api/types'
   import ConfirmDialog from '../components/ConfirmDialog.svelte'
+  import DeviceTree from '../components/DeviceTree.svelte'
   import EmptyState from '../components/EmptyState.svelte'
   import ErrorState from '../components/ErrorState.svelte'
   import LoadingState from '../components/LoadingState.svelte'
@@ -139,7 +140,7 @@
     } catch (err) {
       pending = null
       actionError = err
-      if (isApiError(err)) notify('error', err.display(), err.requestId)
+      if (isApiError(err)) notify('error', err.display())
     } finally {
       pendingBusy = false
     }
@@ -217,15 +218,25 @@
       {#if referencesText(actionError)}
         <div style="margin-top:4px">引用对象：{referencesText(actionError)}</div>
       {/if}
-      {#if isApiError(actionError) && actionError.requestId}
-        <span class="request-id">requestId: {actionError.requestId}</span>
-      {/if}
     </div>
     <button type="button" class="icon-btn" aria-label="关闭" onclick={() => (actionError = null)}>×</button>
   </div>
 {/if}
 
-<section class="card">
+<div class="equipment-layout">
+  <DeviceTree
+    title="设备树"
+    items={(data?.items || []).map((equipment) => ({ id: equipment.id, name: equipment.name, code: equipment.code, healthStatus: equipment.healthStatus, online: equipment.status === 'RUNNING' }))}
+    onselect={(id) => {
+      const target = data?.items.find((item) => item.id === id)
+      if (target) {
+        keyword = target.code
+        page = 1
+        void load()
+      }
+    }}
+  />
+  <section class="card" style="margin-top:0">
   <form class="filter-bar" onsubmit={applyFilters}>
     <div class="field" style="min-width:180px">
       <label for="eq-keyword">编号 / 名称</label>
@@ -311,39 +322,36 @@
       <table class="data-table" data-testid="equipment-table">
         <thead>
           <tr>
+            <th>设备图片</th>
             <th>设备编号</th>
-            <th>名称</th>
-            <th>类型</th>
-            <th>组织</th>
-            <th>运行状态</th>
-            <th>健康状态</th>
-            <th>更新时间</th>
+            <th>设备名称</th>
+            <th>设备分类</th>
+            <th>使用状态</th>
+            <th>负责人</th>
             <th style="width:190px">操作</th>
           </tr>
         </thead>
         <tbody>
           {#each data.items as equipment (equipment.id)}
             <tr data-testid="equipment-row">
+              <td><span class="equipment-thumb" aria-hidden="true">{equipment.type === 'PUMP' ? '⚙' : equipment.type === 'MOTOR' ? '◉' : equipment.type === 'FAN' ? '✧' : '▣'}</span></td>
               <td>
                 <div class="cell-strong cell-mono">{equipment.code}</div>
                 {#if equipment.deletedAt}<span class="badge badge-gray">已软删</span>{/if}
               </td>
               <td>
                 <div>{equipment.name}</div>
-                {#if equipment.model}<div class="cell-muted">{equipment.model}</div>{/if}
+                <div class="cell-muted">
+                  {#if equipment.model}{equipment.model} · {/if}
+                  <span class="badge {healthClass(equipment.healthStatus)}">{healthStatusLabels[equipment.healthStatus] || equipment.healthStatus}</span>
+                </div>
               </td>
-              <td>{equipmentTypeLabels[equipment.type] || equipment.type}</td>
-              <td>{equipment.orgName || equipment.orgId}</td>
-              <td><span class="badge {statusClass(equipment.status)}">{equipmentStatusLabels[equipment.status] || equipment.status}</span></td>
-              <td>
-                <span class="badge {healthClass(equipment.healthStatus)}" title="健康状态由诊断服务写入，本页只读">
-                  {healthStatusLabels[equipment.healthStatus] || equipment.healthStatus}
-                </span>
-              </td>
-              <td class="cell-muted">{formatDateTime(equipment.updatedAt || equipment.createdAt)}</td>
+              <td>{equipmentTypeLabels[equipment.type] || '其他'}</td>
+              <td><span class="badge {statusClass(equipment.status)}">{equipmentStatusLabels[equipment.status] || '运行'}</span></td>
+              <td class="cell-muted">—</td>
               <td>
                 <div class="cell-actions">
-                  <button type="button" class="btn-link" onclick={() => navigate(`/equipments/${equipment.id}`)}>详情</button>
+                  <button type="button" class="btn-link" onclick={() => navigate(`/equipments/${equipment.id}`)}>查看</button>
                   {#if can('equipment:write') && !equipment.deletedAt}
                     <button type="button" class="btn-link" onclick={() => navigate(`/equipments/${equipment.id}/edit`)}>编辑</button>
                     <button type="button" class="btn-link danger" onclick={() => askDelete(equipment)}>删除</button>
@@ -363,6 +371,8 @@
     <EmptyState icon="◌" title="暂无数据" description="请调整筛选条件后重试。" />
   {/if}
 </section>
+</div>
+
 
 <ConfirmDialog
   open={pending !== null}

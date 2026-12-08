@@ -83,7 +83,7 @@ describe('登录表单', () => {
     expect(vi.mocked(login)).not.toHaveBeenCalled()
   })
 
-  it('401 展示错误信息和 requestId', async () => {
+  it('401 展示中文错误信息，不展示请求追踪号', async () => {
     vi.mocked(login).mockRejectedValue(
       new ApiError({ code: 'INVALID_CREDENTIALS', message: '用户名或密码错误', requestId: 'req-login-1' }, 401)
     )
@@ -96,7 +96,8 @@ describe('登录表单', () => {
 
     const alert = await screen.findByTestId('login-error')
     expect(alert).toHaveTextContent('用户名或密码错误')
-    expect(alert).toHaveTextContent('req-login-1')
+    expect(alert).not.toHaveTextContent('req-login-1')
+    expect(alert).not.toHaveTextContent('requestId')
     expect(window.localStorage.getItem('pdm_token')).toBeNull()
   })
 
@@ -138,7 +139,7 @@ describe('登录表单', () => {
     expect(screen.getByTestId('login-sso-mode')).toHaveTextContent('统一认证入口')
   })
 
-  it('SSO 错误显示 requestId，不写入 token', async () => {
+  it('SSO 错误显示中文原因，不写入 token', async () => {
     vi.mocked(getSsoAuthorizeUrl).mockRejectedValue(
       new ApiError({ code: 'SSO_UNAVAILABLE', message: 'SSO 服务不可用', requestId: 'req-sso-1' }, 503)
     )
@@ -149,12 +150,13 @@ describe('登录表单', () => {
 
     const alert = await screen.findByTestId('login-error')
     expect(alert).toHaveTextContent('SSO 服务不可用')
-    expect(alert).toHaveTextContent('req-sso-1')
+    expect(alert).not.toHaveTextContent('req-sso-1')
+    expect(alert).not.toHaveTextContent('requestId')
     expect(window.localStorage.getItem('pdm_token')).toBeNull()
     expect(assignLocation).not.toHaveBeenCalled()
   })
 
-  it('break-glass 默认关闭：403 BREAK_GLASS_DISABLED 显示原因与 requestId', async () => {
+  it('break-glass 默认关闭：显示原因，不展示请求追踪号', async () => {
     vi.mocked(breakGlassLogin).mockRejectedValue(
       new ApiError({ code: 'BREAK_GLASS_DISABLED', message: 'break-glass 未启用', requestId: 'req-bg-1' }, 403)
     )
@@ -169,7 +171,8 @@ describe('登录表单', () => {
 
     const alert = await screen.findByTestId('break-glass-error')
     expect(alert).toHaveTextContent('break-glass 未启用')
-    expect(alert).toHaveTextContent('req-bg-1')
+    expect(alert).not.toHaveTextContent('req-bg-1')
+    expect(alert).not.toHaveTextContent('requestId')
     expect(vi.mocked(breakGlassLogin)).toHaveBeenCalledWith({
       username: 'admin',
       password: 'password1234',

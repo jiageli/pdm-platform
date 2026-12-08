@@ -62,10 +62,10 @@ describe('设备列表', () => {
     setTestAuth()
     render(EquipmentList)
 
-    expect(await screen.findByText('PUMP-2026-0001')).toBeInTheDocument()
-    expect(screen.getByText('1号给水泵')).toBeInTheDocument()
+    expect((await screen.findAllByText('PUMP-2026-0001')).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('1号给水泵').length).toBeGreaterThan(0)
     expect(screen.getAllByTestId('equipment-row')).toHaveLength(2)
-    expect(screen.getByText('健康')).toBeInTheDocument()
+    expect(screen.getAllByText('健康').length).toBeGreaterThan(0)
     expect(screen.getByText('共 2 条 · 当前 1–2')).toBeInTheDocument()
     expect(vi.mocked(listEquipments)).toHaveBeenCalledWith(
       expect.objectContaining({ page: 1, size: 20, sort: 'createdAt', order: 'desc' })
@@ -79,12 +79,12 @@ describe('设备列表', () => {
     })
     render(EquipmentList)
 
-    await screen.findByText('PUMP-2026-0001')
+    await screen.findAllByText('PUMP-2026-0001')
     expect(screen.queryByTestId('create-equipment')).not.toBeInTheDocument()
     const row = screen.getAllByTestId('equipment-row')[0]
     expect(within(row).queryByText('编辑')).not.toBeInTheDocument()
     expect(within(row).queryByText('删除')).not.toBeInTheDocument()
-    expect(within(row).getByText('详情')).toBeInTheDocument()
+    expect(within(row).getByText('查看')).toBeInTheDocument()
   })
 
   it('MANAGER 渲染写操作与导入导出入口', async () => {
@@ -101,7 +101,7 @@ describe('设备列表', () => {
     })
     render(EquipmentList)
 
-    await screen.findByText('PUMP-2026-0001')
+    await screen.findAllByText('PUMP-2026-0001')
     expect(screen.getByTestId('create-equipment')).toBeInTheDocument()
     expect(screen.getByText('批量导入')).toBeInTheDocument()
     expect(screen.getByText('导出 CSV')).toBeInTheDocument()
@@ -118,7 +118,7 @@ describe('设备列表', () => {
     expect(screen.getByText('当前条件下没有设备')).toBeInTheDocument()
   })
 
-  it('加载失败展示 error state 与 requestId', async () => {
+  it('加载失败展示 error state 与中文原因，不展示请求追踪号', async () => {
     const { ApiError } = await import('../api/client')
     vi.mocked(listEquipments).mockRejectedValue(
       new ApiError({ code: 'INTERNAL', message: '服务器错误', requestId: 'req-list-1' }, 500)
@@ -127,6 +127,7 @@ describe('设备列表', () => {
     render(EquipmentList)
     const errorState = await screen.findByTestId('error-state')
     await waitFor(() => expect(errorState).toHaveTextContent('服务器错误'))
-    expect(errorState).toHaveTextContent('req-list-1')
+    expect(errorState).not.toHaveTextContent('req-list-1')
+    expect(errorState).not.toHaveTextContent('requestId')
   })
 })

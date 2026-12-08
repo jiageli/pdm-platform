@@ -60,7 +60,7 @@
       </select>
     </div>
     <p class="field-hint" style="max-width:520px">
-      HIGH：预警 &lt; 报警 &lt; 严重 &lt; 停机；LOW：预警 &gt; 报警 &gt; 严重 &gt; 停机；BOTH 同时校验上下限。
+      上限方向：预警 &lt; 报警 &lt; 严重 &lt; 停机；下限方向：数值依次递减；双向：同时校验上下限。
       持续点数 1–60，与告警引擎规则一致。
     </p>
   </div>
@@ -99,7 +99,7 @@
         />
       </div>
       <div class="field">
-        <label for={`high-${item.level}`}>{activeDirection === 'BOTH' ? '高侧值' : '高侧值（BOTH 用）'}</label>
+        <label for={`high-${item.level}`}>{activeDirection === 'BOTH' ? '上限值' : '上限值（双向时使用）'}</label>
         <input
           id={`high-${item.level}`}
           class="input"

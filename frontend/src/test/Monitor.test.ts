@@ -110,7 +110,7 @@ describe('在线监测列表', () => {
     expect(screen.getByTestId('monitor-overview')).toHaveTextContent('78.0')
     const rows = screen.getAllByTestId('monitor-row')
     expect(rows).toHaveLength(2)
-    expect(within(rows[0]).getByText('PUMP-001')).toBeInTheDocument()
+    expect(within(rows[0]).getByText(/PUMP-001/)).toBeInTheDocument()
     expect(within(rows[0]).getByTestId('health-score')).toHaveTextContent('90')
     expect(within(rows[0]).getByTestId('alarm-flag')).toHaveTextContent('预警')
     expect(within(rows[1]).getByText('离线')).toBeInTheDocument()

@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { isApiError } from '../api/client'
+  import { listEquipments } from '../api/equipments'
   import { getHealthHistory, getHealthReport, getHealthSnapshot } from '../api/p1'
-  import type { HealthChange, HealthDeduction, HealthReport, HealthSnapshot, Page } from '../api/types'
+  import type { Equipment, HealthChange, HealthDeduction, HealthReport, HealthSnapshot, Page, Threshold } from '../api/types'
+  import DeviceTree from '../components/DeviceTree.svelte'
   import EmptyState from '../components/EmptyState.svelte'
   import ErrorState from '../components/ErrorState.svelte'
   import LoadingState from '../components/LoadingState.svelte'
@@ -26,6 +28,22 @@
   let page = $state(1)
   let size = $state(20)
   let windowDays = $state(30)
+  const eventCounts = $derived.by(() => {
+    const counts = { FAULT: 0, HAZARD: 0, ALARM: 0, REPAIR: 0 } as Record<string, number>
+    for (const item of report?.deductions || []) {
+      const key = String(item.sourceType || '').toUpperCase()
+      if (key in counts) counts[key] += 1
+      if (item.restored) counts.REPAIR += 1
+    }
+    return counts
+  })
+  let equipmentOptions = $state<Equipment[]>([])
+
+  const healthThresholds: Threshold[] = [
+    { level: 'WARNING', direction: 'HIGH', op: 'GT', value: 90, durationPoints: 1, enabled: true },
+    { level: 'ALARM', direction: 'HIGH', op: 'GT', value: 70, durationPoints: 1, enabled: true },
+    { level: 'CRITICAL', direction: 'HIGH', op: 'GT', value: 60, durationPoints: 1, enabled: true }
+  ]
 
   const healthSeries = $derived(
     (history?.items || []).length > 0
@@ -102,15 +120,23 @@
     }
   }
 
-  onMount(load)
+  async function loadEquipments(): Promise<void> {
+    if (!can('equipment:read')) return
+    try {
+      equipmentOptions = (await listEquipments({ page: 1, size: 200 })).items
+    } catch {
+      equipmentOptions = []
+    }
+  }
+
+  onMount(() => {
+    void load()
+    void loadEquipments()
+  })
 
   function changePage(next: number): void {
     page = next
     void loadHistory()
-  }
-
-  function requestIdOf(err: unknown): string {
-    return isApiError(err) ? err.requestId : ''
   }
 </script>
 
@@ -126,6 +152,14 @@
   <button type="button" class="btn btn-sm" onclick={load} disabled={loading}>刷新</button>
 </PageHeader>
 
+<div class="health-layout">
+  <DeviceTree
+    title="设备树"
+    items={equipmentOptions.map((item) => ({ id: item.id, name: item.name, code: item.code, healthStatus: item.healthStatus, online: item.status === 'RUNNING' }))}
+    selectedId={id}
+    onselect={(nextId) => navigate(`/equipments/${nextId}/health`)}
+  />
+  <div>
 {#if loading && !snapshot}
   <LoadingState label="正在聚合健康快照与诊断报告…" rows={5} />
 {:else if error && !snapshot}
@@ -158,12 +192,25 @@
     </div>
   </div>
 
+  <div class="health-counts" data-testid="health-event-counts">
+    <div class="count-item"><span class="dot dot-red"></span>故障 <b>{eventCounts.FAULT}</b></div>
+    <div class="count-item"><span class="dot dot-amber"></span>隐患 <b>{eventCounts.HAZARD}</b></div>
+    <div class="count-item"><span class="dot dot-blue"></span>告警 <b>{eventCounts.ALARM}</b></div>
+    <div class="count-item"><span class="dot dot-green"></span>已处理回补 <b>{eventCounts.REPAIR}</b></div>
+    <div class="range-quick">
+      {#each [7, 30, 90] as days (days)}
+        <button type="button" class="btn btn-sm" class:btn-primary={windowDays === days} onclick={() => { windowDays = days; load() }}>{days} 日</button>
+      {/each}
+    </div>
+  </div>
+
   <div class="detail-grid">
     <div class="detail-main">
       <TrendChart
         title="健康度趋势"
         subtitle="按时间顺序展示健康分变化"
         series={healthSeries}
+        thresholds={healthThresholds}
         emptyTitle="暂无健康分变化"
         emptyHint="故障或隐患扣分、关闭回补后自动展示趋势。"
       />
@@ -220,17 +267,23 @@
           {#if !report?.deductions?.length}
             <div class="field-hint">窗口内没有扣分或回补记录。</div>
           {:else}
-            {#each report.deductions.slice(0, 10) as item, index (`${item.sourceType}-${item.sourceId || item.reasonId || item.ruleCode}-${index}`)}
-              <div class="health-row" data-testid="health-deduction-row">
-                <span>
-                  <span class="badge {sourceTypeClass[item.sourceType] || 'badge-gray'}">{sourceTypeLabels[item.sourceType] || item.sourceType}</span>
-                  {item.reason || '系统自动判定'}
-                  <div class="cell-muted" style="font-size: var(--font-size-xs)">{kindLabels[item.kind] || item.kind}{#if item.restored} · 已回补{/if} · {item.sourceId || item.reasonId || '—'}</div>
-                </span>
-                <span class="badge {item.delta >= 0 ? 'badge-green' : 'badge-red'}" data-testid="health-deduction-delta">{item.delta >= 0 ? '+' : ''}{item.delta}</span>
-              </div>
-              <div class="cell-muted" style="font-size: var(--font-size-xs);margin:-4px 0 6px">{formatDateTime(item.occurredAt)}</div>
-            {/each}
+            <div class="table-wrap">
+              <table class="data-table" data-testid="health-deduction-table">
+                <thead><tr><th>时间</th><th>事件类型</th><th>等级</th><th>扣分</th><th>说明</th><th>关联ID</th></tr></thead>
+                <tbody>
+                  {#each report.deductions.slice(0, 10) as item, index (`${item.sourceType}-${item.sourceId || item.reasonId || item.ruleCode}-${index}`)}
+                    <tr data-testid="health-deduction-row">
+                      <td class="cell-muted">{formatDateTime(item.occurredAt)}</td>
+                      <td><span class="badge {sourceTypeClass[item.sourceType] || 'badge-gray'}">{sourceTypeLabels[item.sourceType] || item.sourceType}</span></td>
+                      <td class="cell-muted">{kindLabels[item.kind] || '—'}</td>
+                      <td><span class="badge {item.delta >= 0 ? 'badge-green' : 'badge-red'}">{item.delta >= 0 ? '+' : ''}{item.delta}</span></td>
+                      <td class="cell-muted">{item.reason || '系统自动判定'}{#if item.restored} · 已回补{/if}</td>
+                      <td class="cell-mono cell-muted">{item.sourceId || item.reasonId || '—'}</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
             {#if report.deductions.length > 10}
               <div class="field-hint">共 {report.deductions.length} 条，仅展示最近 10 条。</div>
             {/if}
@@ -270,6 +323,13 @@
           {#if report?.disclaimer}<div class="timeline-note" style="margin-top:8px"><span>ⓘ</span><span>{report.disclaimer}</span></div>{/if}
         </div>
       </section>
+
+      <section class="card">
+        <header class="card-header"><div class="card-title">反馈修正</div></header>
+        <div class="card-pad">
+          <div class="field-hint">若评估结果与现场情况不符，请在「智能问答」或「诊断建议」中提交修正说明，由管理员在审核流程中处理；本页不提供直接改写入口，避免绕过审计。</div>
+        </div>
+      </section>
     </div>
   </div>
 
@@ -295,8 +355,21 @@
   {/if}
 {:else}
   <div class="card">
-    <EmptyState icon="♡" title="暂无健康数据" description="设备可能尚未建立健康快照。">
-      {#if historyError && requestIdOf(historyError)}<span class="cell-muted">requestId: {requestIdOf(historyError)}</span>{/if}
-    </EmptyState>
+    <EmptyState icon="♡" title="暂无健康数据" description="设备可能尚未建立健康快照。" />
   </div>
 {/if}
+  </div>
+</div>
+<style>
+  .health-counts {
+    display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+    background: #fff; border: 1px solid #e8edf5; border-radius: 12px;
+    padding: 12px 16px; margin-bottom: 14px;
+  }
+  .count-item { font-size: 13px; color: #475569; }
+  .count-item b { color: #0f172a; font-size: 16px; margin-left: 4px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 4px; }
+  .dot-red { background: #dc2626; } .dot-amber { background: #d97706; }
+  .dot-blue { background: #2563eb; } .dot-green { background: #16a34a; }
+  .range-quick { margin-left: auto; display: flex; gap: 6px; }
+</style>

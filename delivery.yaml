@@ -39,7 +39,7 @@ commands:
   ai: 'cd ai && PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v'
   composeUp: 'test -n "$PDM_DB_ROOT_PASSWORD" && test -n "$PDM_DB_PASSWORD" && test -n "$PDM_REDIS_PASSWORD" && test -n "$PDM_JWT_SECRET" && test -n "$PDM_SEED_PASSWORD" && docker compose -f deploy/docker-compose.yml up -d'
   health: "bash scripts/healthcheck.sh http://127.0.0.1:30030/api/v1/health"
-  openapi: "python3 -c \"import yaml; d=yaml.safe_load(open('openapi.yaml')); assert d.get('openapi','').startswith('3.'); assert '/api/v1/health/trend' in d['paths']; assert '2h' in d['paths']['/api/v1/health/trend']['get']['parameters'][0]['schema']['enum']; assert len(d['paths'])==79\""
+  openapi: "python3 -c \"import yaml; d=yaml.safe_load(open('openapi.yaml')); assert d.get('openapi','').startswith('3.'); p=d['paths']; assert len(p)==88; assert '/api/v1/health/trend' in p and '2h' in p['/api/v1/health/trend']['get']['parameters'][0]['schema']['enum']; assert all(x in p for x in ['/api/v1/alarms','/api/v1/alarms/{id}/handle','/api/v1/monitor/overview','/api/v1/monitor/devices','/api/v1/equipments/{id}/series'])\""
   # 产品化门禁：ui-spec 七章齐备；生产源码无阶段痕迹/演示字样（实现前应失败，修复后必须通过）
   uiSpec: "python3 -c \"import pathlib; t=pathlib.Path('docs/ui-spec.md').read_text(); assert all(k in t for k in ['布局栅格','组件清单','文案规范','图表规范','状态与交互','配色与字号','页面级检查清单'])\""
   uiNoStage: "! grep -rnE -e 'P0-A' -e 'P0-B' -e 'P1' -e 'P2' -e '阶段边界' -e 'Integration & Release' frontend/src --exclude='*.test.ts' --exclude-dir=test | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|/[*]|[*])' | grep -q ."
@@ -61,6 +61,13 @@ commands:
   uiCheck: "bash scripts/ui-check.sh --out artifacts/ui"
   healthTrendReconcile: "bash scripts/ui-check.sh --only u05 --out artifacts/ui"
   u09Flow: "bash scripts/ui-check.sh --only u09 --out artifacts/ui"
+  # ---- P1 前端原型对齐门禁（仅前端；以下命令均可离线执行） ----
+  uiTopNav: '! grep -q "<aside" frontend/src/components/AppShell.svelte && for n in 首页 设备管理 检测预警 智能诊断 算法管理 知识库管理; do grep -q "$n" frontend/src/components/AppShell.svelte || exit 1; done'
+  uiBlueprint: 'test "$(grep -c "原型区块" ui-report.md)" -ge 10 && for p in 总览 告警清单 故障清单 隐患清单 在线监测 设备管理 健康诊断 智能问答 知识库 算法管理; do grep -q "$p" ui-report.md || exit 1; done'
+  uiTokens: 'for c in 2563eb dc2626 d97706 16a34a f5f7fb; do grep -qi "$c" frontend/src/app.css || exit 1; done && for s in "--font-size-lg: 20px" "--font-size-md: 16px" "--font-size-sm: 14px" "--font-size-xs: 12px"; do grep -q -- "$s" frontend/src/app.css || exit 1; done'
+  uiShots: 'for p in dashboard alarms faults hazards monitor equipments health qa knowledge algorithm; do test -f "artifacts/ui/after/$p.png" || exit 1; done'
+  uiNoTech: '! grep -rniE "requestId|dedupKey|modelVersion|版本链|owner|>page<" frontend/src/views frontend/src/components --exclude="*.test.ts"'
+  uiRoutes: 'for u in /dashboard /alarms /faults /hazards /monitor /equipments /ai/qa /knowledge; do grep -q "path: .$u" frontend/src/router/index.ts || exit 1; done && grep -q "equipments/:id/health" frontend/src/router/index.ts'
 
 
 # 端口唯一口径：改端口先改这里，脚本/文档/镜像都从本段对齐
