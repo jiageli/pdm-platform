@@ -306,7 +306,7 @@
   subtitle="知识库问答与引用回原文。"
   eyebrow="AI 助手"
 >
-  <span class="badge badge-gray" data-testid="qa-web-disabled">联网检索：已关闭</span>
+
   <button type="button" class="btn btn-sm" onclick={() => loadSessions()} disabled={sessionsLoading}>刷新会话</button>
   {#if can('ai:ask')}
     <button type="button" class="btn btn-sm btn-primary" onclick={newSession} data-testid="qa-new-session">新建会话</button>
@@ -381,7 +381,7 @@
         <EmptyState
           icon="✦"
           title="问点什么吧"
-          description="例如「轴承温度高怎么处理」。仅检索选中知识库，联网检索固定关闭。"
+          description="例如「轴承温度高怎么处理」。仅检索所选知识库；引用来自本次命中片段。"
         />
       {:else if msgLoading && messages.length === 0}
         <LoadingState label="正在加载消息历史…" rows={4} />
@@ -483,28 +483,23 @@
         ></textarea>
       </div>
       <div class="qa-composer-row">
-        <div class="qa-kb-picker">
-          <span class="field-label">知识库多选</span>
-          {#if kbOptions.length === 0}
-            <span class="cell-muted">暂无可见知识库，空选=全部可见库</span>
-          {:else}
-            <div class="kb-grid">
+        <details class="qa-kb-picker kb-dropdown">
+          <summary class="btn btn-sm">
+            知识库{selectedKbs.length ? `（已选 ${selectedKbs.length}）` : '（全部可见）'}
+          </summary>
+          <div class="kb-menu">
+            {#if kbOptions.length === 0}
+              <div class="cell-muted kb-empty">暂无可见知识库，空选=全部可见库</div>
+            {:else}
               {#each kbOptions as kb (kb.id)}
                 <label class="checkbox-row kb-option" title={kb.code}>
                   <input type="checkbox" checked={selectedKbs.includes(kb.code)} onchange={() => toggleKb(kb.code)} />
                   <span class="kb-name">{kb.name || kb.code}</span>
-                  {#if kb.code && kb.code !== kb.name}
-                    <span class="cell-mono cell-muted kb-code">{kb.code}</span>
-                  {/if}
                 </label>
               {/each}
-            </div>
-          {/if}
-        </div>
-        <label class="checkbox-row" title="当前未接入联网检索；开启联网会被服务端拒绝">
-          <input type="checkbox" bind:checked={webEnabled} disabled />
-          联网检索（固定关闭）
-        </label>
+            {/if}
+          </div>
+        </details>
         <button type="submit" class="btn btn-primary" disabled={asking || !question.trim()} data-testid="qa-submit">
           {#if asking}<span class="spinner" aria-hidden="true"></span>{/if}
           {asking ? '检索并生成中…' : '发送'}
@@ -534,6 +529,18 @@
   oncancel={() => (deleteOpen = false)}
 />
 <style>
+  .kb-dropdown { position: relative; }
+  .kb-dropdown > summary { list-style: none; cursor: pointer; user-select: none; }
+  .kb-dropdown > summary::-webkit-details-marker { display: none; }
+  .kb-menu {
+    position: absolute; z-index: 30; left: 0; bottom: calc(100% + 6px);
+    min-width: 260px; max-height: 240px; overflow: auto;
+    background: #fff; border: 1px solid #e6ebf2; border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(15,23,42,.12); padding: 8px 10px;
+  }
+  .kb-empty { padding: 6px 4px; }
+  .kb-option { padding: 4px 2px; }
+
   .kb-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -547,3 +554,4 @@
   .kb-name { font-weight: 500; }
   .kb-code { font-size: var(--font-size-xs); }
 </style>
+
