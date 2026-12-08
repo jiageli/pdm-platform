@@ -411,7 +411,6 @@
     {#if createError}
       <div class="form-error span-2" role="alert">
         {isApiError(createError) ? createError.message : '创建失败'}
-        {#if requestIdOf(createError)}<span class="request-id">requestId: {requestIdOf(createError)}</span>{/if}
       </div>
     {/if}
     <div class="cell-actions span-2" style="justify-content:flex-end">
@@ -490,7 +489,6 @@
           {#if actionError}
             <div class="form-error" role="alert">
               {isApiError(actionError) ? actionError.message : '状态迁移失败'}
-              {#if requestIdOf(actionError)}<span class="request-id">requestId: {requestIdOf(actionError)}</span>{/if}
             </div>
           {/if}
           <div class="cell-actions" style="margin-top:8px">

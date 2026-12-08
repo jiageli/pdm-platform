@@ -496,7 +496,6 @@
     {#if createError}
       <div class="form-error span-2" role="alert">
         {isApiError(createError) ? createError.message : '上报失败'}
-        {#if requestIdOf(createError)}<span class="request-id">requestId: {requestIdOf(createError)}</span>{/if}
       </div>
     {/if}
     <div class="cell-actions span-2" style="justify-content:flex-end">
@@ -579,7 +578,6 @@
     {#if transitionError}
       <div class="form-error" role="alert" style="margin-top:10px">
         {isApiError(transitionError) ? transitionError.message : '状态更新失败'}
-        {#if requestIdOf(transitionError)}<span class="request-id">requestId: {requestIdOf(transitionError)}</span>{/if}
       </div>
     {/if}
 
@@ -603,7 +601,6 @@
             <span aria-hidden="true">!</span>
             <div>
               {isApiError(aiError) ? aiError.message : aiError instanceof Error ? aiError.message : '诊断失败'}
-              {#if requestIdOf(aiError)}<span class="request-id">requestId: {requestIdOf(aiError)}</span>{/if}
             </div>
           </div>
         {/if}

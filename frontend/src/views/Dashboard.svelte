@@ -282,7 +282,7 @@
     }
     return {
       grid: { left: 46, right: 20, top: 18, bottom: 28 },
-      tooltip: { trigger: 'axis' },
+      tooltip: { trigger: 'axis', confine: true, appendToBody: false },
       xAxis: {
         type: 'category',
         boundaryGap: false,
@@ -304,9 +304,9 @@
   const alarmOption = $derived.by(() => {
     if (!alarmHasData) return null
     return {
-      grid: { left: 42, right: 16, top: 40, bottom: 28 },
-      tooltip: { trigger: 'axis' },
-      legend: { top: 0, right: 0, textStyle: { fontSize: 12, color: '#6b7280' } },
+      grid: { left: 42, right: 16, top: 16, bottom: 48 },
+      tooltip: { trigger: 'axis', confine: true, appendToBody: false },
+      legend: { bottom: 0, left: 0, itemGap: 14, textStyle: { fontSize: 12, color: '#6b7280' } },
       xAxis: {
         type: 'category',
         data: alarmBuckets.map((bucket) => bucket.label),
@@ -341,7 +341,7 @@
                 symbol: 'pin',
                 symbolSize: 42,
                 itemStyle: { color: '#b91c1c' },
-                label: { fontSize: 10, color: '#ffffff', formatter: '峰值 {c}' },
+                label: { fontSize: 10, color: '#ffffff', position: 'top', formatter: '峰值 {c}' },
                 data: [{ name: '峰值时段', coord: [alarmPeakPoint.label, alarmPeakPoint.total], value: alarmPeakPoint.total }]
               }
             }

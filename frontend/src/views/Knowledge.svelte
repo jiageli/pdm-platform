@@ -423,7 +423,6 @@
         {#if searchError}
           <div class="error-banner" role="alert" style="margin-top:10px">
             {isApiError(searchError) ? searchError.message : '检索失败'}
-            {#if requestIdOf(searchError)}<span class="request-id">requestId: {requestIdOf(searchError)}</span>{/if}
           </div>
         {:else if searchResult}
           <div style="margin-top:12px" data-testid="kb-search-result">
@@ -475,7 +474,6 @@
     {#if kbFormError}
       <div class="form-error span-2" role="alert">
         {isApiError(kbFormError) ? kbFormError.message : '保存失败'}
-        {#if requestIdOf(kbFormError)}<span class="request-id">requestId: {requestIdOf(kbFormError)}</span>{/if}
       </div>
     {/if}
     <div class="cell-actions span-2" style="justify-content:flex-end">
@@ -503,7 +501,6 @@
     {#if docFormError}
       <div class="form-error span-2" role="alert">
         {isApiError(docFormError) ? docFormError.message : '保存失败'}
-        {#if requestIdOf(docFormError)}<span class="request-id">requestId: {requestIdOf(docFormError)}</span>{/if}
       </div>
     {/if}
     <div class="cell-actions span-2" style="justify-content:flex-end">

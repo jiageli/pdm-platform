@@ -236,7 +236,7 @@ func (s *Service) callQA(ctx context.Context, question string, kbCodes []string,
 					reason: "安全拦截：未调用大模型", safetyNotice: ai.SafetyNotice(question),
 					citationMode: model.CitationModeGeneral, retryable: false, modelVersion: "safety-guard-v1"}
 			}
-			answer := strings.TrimSpace(res.Answer)
+			answer := stripInlineSources(strings.TrimSpace(res.Answer))
 			if answer != "" {
 				if _, ok := ai.CitationIDsAllowed(answer, allowedSources); !ok {
 					fb := s.extractiveFallback(hits, "引用来源超出知识库范围，已返回知识库摘录")
@@ -563,4 +563,14 @@ func (s *Service) PurgeExpiredQaMessages(ctx context.Context, now time.Time) (in
 			return total, nil
 		}
 	}
+}
+
+// stripInlineSources 去掉回答正文末尾的“参考来源：KB-xxx”。
+// 引用已由 citations 单独渲染，正文重复既冗余，也容易被误读成“还在查知识库”。
+func stripInlineSources(answer string) string {
+	idx := strings.LastIndex(answer, "参考来源")
+	if idx < 0 || !strings.Contains(answer[idx:], "KB-") {
+		return answer
+	}
+	return strings.TrimSpace(answer[:idx])
 }

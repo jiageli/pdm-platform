@@ -319,9 +319,9 @@
   const trendOption = $derived.by(() => {
     if (!trendHasData) return null
     return {
-          grid: { left: 42, right: 16, top: 40, bottom: 28 },
-          tooltip: { trigger: 'axis' },
-          legend: { top: 0, right: 0, textStyle: { fontSize: 12, color: '#6b7280' } },
+          grid: { left: 42, right: 16, top: 16, bottom: 48 },
+          tooltip: { trigger: 'axis', confine: true, appendToBody: false },
+          legend: { bottom: 0, left: 0, itemGap: 14, textStyle: { fontSize: 12, color: '#6b7280' } },
           xAxis: {
             type: 'category',
             data: trendBuckets.map((bucket) => bucket.label),
@@ -356,7 +356,7 @@
                     symbol: 'pin',
                     symbolSize: 42,
                     itemStyle: { color: '#b91c1c' },
-                    label: { fontSize: 10, color: '#ffffff', formatter: '峰值 {c}' },
+                    label: { fontSize: 10, color: '#ffffff', position: 'top', formatter: '峰值 {c}' },
                     data: [{ name: '峰值时段', coord: [trendPeak.label, trendPeak.total], value: trendPeak.total }]
                   }
                 }
@@ -488,7 +488,6 @@
     <span aria-hidden="true">!</span>
     <div>
       {isApiError(actionError) ? actionError.message : '操作失败'}
-      {#if requestIdOf(actionError)}<span class="request-id">requestId: {requestIdOf(actionError)}</span>{/if}
     </div>
     <button type="button" class="icon-btn" aria-label="关闭" onclick={() => (actionError = null)}>×</button>
   </div>
@@ -726,7 +725,6 @@
           {#if handleError}
             <div class="form-error" role="alert">
               {isApiError(handleError) ? handleError.message : handleError instanceof Error ? handleError.message : '处理失败'}
-              {#if requestIdOf(handleError)}<span class="request-id">requestId: {requestIdOf(handleError)}</span>{/if}
             </div>
           {/if}
         </div>
