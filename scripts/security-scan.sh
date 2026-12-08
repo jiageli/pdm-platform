@@ -10,6 +10,12 @@
 set -uo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
+# The task image ships Go under /usr/local/go but some shells do not export it.
+# govulncheck shells out to `go env`; without it the loader error is fatal and
+# must stay fatal, not become a false "0 vulnerabilities" pass.
+if ! command -v go >/dev/null 2>&1 && [ -x /usr/local/go/bin/go ]; then
+  export PATH="/usr/local/go/bin:$PATH"
+fi
 OUT_DIR="${PDM_EVIDENCE_DIR:-artifacts/p2}"
 mkdir -p "$OUT_DIR"
 NEGATIVE="${PDM_SCAN_NEGATIVE:-0}"
@@ -27,7 +33,12 @@ trap 'rm -rf "$TMP"' EXIT
 
 if [ "$NEGATIVE" = "1" ]; then
   {
-    echo "D-12 negative self-test: GOVULNCHECK_BIN=/bin/false must NOT pass"
+    echo "D-12 negative self-test: scanner execution/load failures must NOT pass"
+    NEG_BIN=$(mktemp -d /tmp/pdm_neg_bin.XXXXXX)
+    trap 'rm -rf "$TMP" "$NEG_BIN"' EXIT
+    NEG_FAIL=0
+
+    echo "== case 1: govulncheck loader failure (GOVULNCHECK_BIN=/bin/false) =="
     echo "cmd=PDM_SCAN_NEGATIVE=0 GOVULNCHECK_BIN=/bin/false bash scripts/security-scan.sh"
     started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     rm -rf /tmp/pdm_neg_evidence
@@ -40,14 +51,80 @@ if [ "$NEGATIVE" = "1" ]; then
     echo "failure_json=$(jq -c '{scanComplete,scanFailed,govulncheckExit:(.tools[]? | select(.name=="govulncheck") | .exitCode)}' /tmp/pdm_neg_evidence/d12-security-scan.json 2>/dev/null || echo unavailable)"
     echo "--- scanner output ---"
     cat /tmp/pdm_scan_negative.out
-    echo "--- conclusion ---"
     if [ "$rc" -ne 0 ] && [ "$(jq -r '.scanFailed // false' /tmp/pdm_neg_evidence/d12-security-scan.json 2>/dev/null)" = "true" ]; then
-      echo "PASS: failure was not swallowed (exit=$rc scan_failed=true)"
+      echo "case1=PASS govulncheck loader failure was not swallowed (exit=$rc scan_failed=true)"
     else
-      echo "FAIL: negative run did not fail closed (exit=$rc)"
+      echo "case1=FAIL govulncheck loader failure did not fail closed (exit=$rc)"
+      NEG_FAIL=1
+    fi
+
+    # Isolate the image branch: fake every other scanner with a clean report so
+    # a non-zero image scan is the only reason the aggregate can fail. The fake
+    # docker only answers `image inspect`; the image scanner is never executed.
+    REAL_DOCKER=$(command -v docker || true)
+    cat > "$NEG_BIN/govulncheck" <<'SH'
+#!/usr/bin/env bash
+printf '{"config":{}}\n'
+exit 0
+SH
+    cat > "$NEG_BIN/npm" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' '{"metadata":{"vulnerabilities":{"high":0,"critical":0,"total":0}}}'
+exit 0
+SH
+    cat > "$NEG_BIN/pip-audit" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' '{"dependencies":[]}'
+exit 0
+SH
+    cat > "$NEG_BIN/trivy" <<'SH'
+#!/usr/bin/env bash
+case "${FAKE_TRIVY_MODE:-empty}" in
+  empty) printf '{}\n' ;;
+  valid) printf '{"Results":[]}\n' ;;
+esac
+exit 2
+SH
+    cat > "$NEG_BIN/docker" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = "image" ] && [ "\${2:-}" = "inspect" ]; then exit 0; fi
+exec "$REAL_DOCKER" "\$@"
+SH
+    chmod +x "$NEG_BIN"/*
+
+    for mode in empty valid; do
+      echo "== case 2/$mode: image scanner exit 2 with ${mode} JSON =="
+      ev="$NEG_BIN/ev-$mode"
+      rm -rf "$ev"
+      PATH="$NEG_BIN:$PATH" PDM_SCAN_NEGATIVE=0 \
+        GOVULNCHECK_BIN="$NEG_BIN/govulncheck" NPM_AUDIT_BIN="$NEG_BIN/npm" \
+        PIP_AUDIT_BIN="$NEG_BIN/pip-audit" IMAGE_SCAN_BIN="$NEG_BIN/trivy" \
+        PDM_SCAN_IMAGE=pdm-backend:negative FAKE_TRIVY_MODE="$mode" \
+        PDM_EVIDENCE_DIR="$ev" bash scripts/security-scan.sh >"$NEG_BIN/out-$mode" 2>&1
+      irc=$?
+      echo "exit=$irc"
+      echo "image_json=$(jq -c '{scanComplete,scanFailed,exitCode,image:(.tools[]? | select(.name=="image-scan"))}' "$ev/d12-security-scan.json" 2>/dev/null || echo unavailable)"
+      echo "--- scanner output ---"
+      cat "$NEG_BIN/out-$mode"
+      IMG_OK=$(jq -r '.tools[]? | select(.name=="image-scan") | .scanComplete' "$ev/d12-security-scan.json" 2>/dev/null || echo true)
+      IMG_EXIT=$(jq -r '.tools[]? | select(.name=="image-scan") | .exitCode' "$ev/d12-security-scan.json" 2>/dev/null || echo 0)
+      SCAN_FAILED=$(jq -r '.scanFailed // false' "$ev/d12-security-scan.json" 2>/dev/null || echo false)
+      if [ "$irc" -ne 0 ] && [ "$IMG_OK" = "false" ] && [ "$IMG_EXIT" = "2" ] && [ "$SCAN_FAILED" = "true" ]; then
+        echo "case2-$mode=PASS image scan exit=2 kept scanComplete=false scanFailed=true"
+      else
+        echo "case2-$mode=FAIL image scan failure was swallowed (exit=$irc complete=$IMG_OK scannerExit=$IMG_EXIT scanFailed=$SCAN_FAILED)"
+        NEG_FAIL=1
+      fi
+    done
+
+    echo "--- conclusion ---"
+    if [ "$NEG_FAIL" -eq 0 ]; then
+      echo "PASS: all negative cases failed closed"
+    else
+      echo "FAIL: at least one negative case did not fail closed"
     fi
   } > "$NEG_LOG" 2>&1
-  if grep -q '^PASS:' "$NEG_LOG"; then exit 0; else exit 1; fi
+  if grep -q '^PASS: all negative cases failed closed' "$NEG_LOG"; then exit 0; else exit 1; fi
 fi
 
 rm -f "$OUT_DIR/d12.exit"
@@ -129,9 +206,21 @@ PY
 )
   if echo "$NPM_SUMMARY" | grep -q '^LOAD_FAILED'; then
     NPM_COMPLETE=false
+  elif [ "$NPM_RC" -ne 0 ] && [ "$NPM_RC" -ne 1 ]; then
+    # npm audit exits 1 when high/critical findings exist and 0 when clean.
+    # Any other exit (registry/auth/internal error) is NOT a pass.
+    NPM_COMPLETE=false
+    NPM_SUMMARY="LOAD_FAILED: npm audit exit=$NPM_RC is not findings(0/1); $NPM_SUMMARY"
   else
     NPM_COMPLETE=true
     NPM_HIGH=$(echo "$NPM_SUMMARY" | sed -n 's/.*high=\([0-9]*\) critical=\([0-9]*\).*/\1 \2/p' | awk '{print $1+$2}')
+    [ -n "$NPM_HIGH" ] || NPM_HIGH=0
+    # exit 1 must correspond to at least one high/critical finding, otherwise
+    # the report is inconsistent and the scan is treated as failed.
+    if [ "$NPM_RC" -eq 1 ] && [ "$NPM_HIGH" -eq 0 ]; then
+      NPM_COMPLETE=false
+      NPM_SUMMARY="LOAD_FAILED: npm audit exit=1 but high+critical=0; $NPM_SUMMARY"
+    fi
   fi
 else
   NPM_SUMMARY="LOAD_FAILED: npm or frontend/package-lock.json missing"
@@ -165,10 +254,19 @@ PY
 )
   if echo "$PIP_SUMMARY" | grep -q '^LOAD_FAILED'; then
     PIP_COMPLETE=false
+  elif [ "$PIP_RC" -ne 0 ] && [ "$PIP_RC" -ne 1 ]; then
+    # pip-audit exits 1 when vulnerabilities are found and 0 when clean.
+    # Resolver/network/usage errors use other codes and must never pass.
+    PIP_COMPLETE=false
+    PIP_SUMMARY="LOAD_FAILED: pip-audit exit=$PIP_RC is not findings(0/1); $PIP_SUMMARY"
   else
     PIP_COMPLETE=true
     PIP_HIGH=$(echo "$PIP_SUMMARY" | sed -n 's/.*vulnerable=\([0-9]*\).*/\1/p')
     [ -n "$PIP_HIGH" ] || PIP_HIGH=0
+    if [ "$PIP_RC" -eq 1 ] && [ "$PIP_HIGH" -eq 0 ]; then
+      PIP_COMPLETE=false
+      PIP_SUMMARY="LOAD_FAILED: pip-audit exit=1 but vulnerable=0; $PIP_SUMMARY"
+    fi
   fi
 else
   PIP_SUMMARY="LOAD_FAILED: pip-audit or ai/requirements.txt missing"
@@ -178,7 +276,8 @@ echo "security-scan: pip-audit $PIP_SUMMARY"
 # ---- image scan -----------------------------------------------------------
 IMG_COMPLETE=false; IMG_HIGH=0; IMG_SUMMARY="not run"; IMG_RC=2
 IMAGE=""
-for cand in "${PDM_SCAN_IMAGE:-}" pdm-backend:current pdm-backend:"${PDM_IMAGE_TAG:-latest}" pdm-backend:latest; do
+STATE_TAG=$(jq -r '.tag // empty' artifacts/p2/deploy-state.json 2>/dev/null || true)
+for cand in "${PDM_SCAN_IMAGE:-}" pdm-backend:current "pdm-backend:${STATE_TAG:-${PDM_IMAGE_TAG:-latest}}" pdm-backend:"${PDM_IMAGE_TAG:-latest}" pdm-backend:latest; do
   [ -n "$cand" ] || continue
   if docker image inspect "$cand" >/dev/null 2>&1; then IMAGE="$cand"; break; fi
 done
@@ -187,57 +286,83 @@ if [ -z "$SCANNER" ]; then
   for cand in trivy grype osv-scanner; do command -v "$cand" >/dev/null 2>&1 && { SCANNER="$cand"; break; }; done
 fi
 if [ -n "$IMAGE" ] && [ -n "$SCANNER" ] && command -v "$SCANNER" >/dev/null 2>&1; then
-  case "$SCANNER" in
-    trivy) trivy image --quiet --format json --severity HIGH,CRITICAL --exit-code 1 "$IMAGE" > "$TMP/img.json" 2>"$TMP/img.err"; IMG_RC=$? ;;
-    grype) grype "$IMAGE" -o json > "$TMP/img.json" 2>"$TMP/img.err"; IMG_RC=$? ;;
-    osv-scanner) osv-scanner scan image --format json "$IMAGE" > "$TMP/img.json" 2>"$TMP/img.err"; IMG_RC=$? ;;
+  SCANNER_NAME=$(basename "$SCANNER")
+  case "$SCANNER_NAME" in
+    # OS packages only: Go module findings in the static binary are judged by
+    # govulncheck's call-graph reachability above, which is authoritative and
+    # avoids double-counting unreachable library CVEs from the image scanner.
+    trivy) "$SCANNER" image --quiet --pkg-types os --format json --severity HIGH,CRITICAL --exit-code 1 "$IMAGE" > "$TMP/img.json" 2>"$TMP/img.err"; IMG_RC=$? ;;
+    grype) "$SCANNER" "$IMAGE" -o json > "$TMP/img.json" 2>"$TMP/img.err"; IMG_RC=$? ;;
+    osv-scanner) "$SCANNER" scan image --format json "$IMAGE" > "$TMP/img.json" 2>"$TMP/img.err"; IMG_RC=$? ;;
     *) echo '{}' > "$TMP/img.json"; IMG_RC=99 ;;
   esac
-  IMG_SUMMARY=$(python3 - "$TMP/img.json" "$IMG_RC" "$SCANNER" "$IMAGE" <<'PY'
-import json,sys
-try: d=json.load(open(sys.argv[1]))
+  IMG_SUMMARY=$(python3 - "$TMP/img.json" "$IMG_RC" "$SCANNER_NAME" "$IMAGE" <<'PY'
+import json,os,sys
+path,rc,scanner,image=sys.argv[1:]
+try:
+    if os.path.getsize(path)==0:
+        raise ValueError("scanner produced empty output")
+    d=json.load(open(path))
 except Exception as e:
-    print("LOAD_FAILED: %s"%e); raise SystemExit
+    print("LOAD_FAILED: unreadable/empty JSON: %s"%e); raise SystemExit
+if not isinstance(d,dict):
+    print("LOAD_FAILED: JSON root is not an object"); raise SystemExit
 n=0
-if isinstance(d,dict):
+if "Results" in d:
     # trivy
     for r in d.get("Results") or []:
         for v in r.get("Vulnerabilities") or []:
             if (v.get("Severity") or "").upper() in ("HIGH","CRITICAL"): n+=1
+elif "matches" in d:
     # grype
     for m in d.get("matches") or []:
         sev=((m.get("vulnerability") or {}).get("severity") or "").lower()
         if sev in ("high","critical"): n+=1
+elif "results" in d:
     # osv-scanner v2: OS packages only. Go module findings in the embedded
     # binary are judged by govulncheck's call-graph reachability above; counting
     # the same advisories again here would double-count unreachable code.
-    if not d.get("Results") and not d.get("matches"):
-        seen=set(); go_skipped=0
-        for r in d.get("results") or []:
-            for p in r.get("packages") or []:
-                purl=(p.get("package") or {}).get("purl","")
-                is_go=purl.startswith("pkg:golang/")
-                for v in p.get("vulnerabilities") or []:
-                    sev=0.0
-                    for g in p.get("groups") or []:
-                        try: sev=max(sev,float(g.get("max_severity") or 0))
-                        except Exception: pass
-                    if is_go:
-                        if sev>=7.0: go_skipped+=1
-                        continue
-                    if sev>=7.0:
-                        seen.add((purl,v.get("id","")))
-        n=len(seen)
-        print("scanner=%s image=%s osHighCritical=%d goFindingsSkipped(govulncheck-authoritative)=%d exit=%s"%(sys.argv[3],sys.argv[4],n,go_skipped,sys.argv[2]))
-    else:
-        print("scanner=%s image=%s highCritical=%d exit=%s"%(sys.argv[3],sys.argv[4],n,sys.argv[2]))
+    seen=set(); go_skipped=0
+    for r in d.get("results") or []:
+        for p in r.get("packages") or []:
+            purl=(p.get("package") or {}).get("purl","")
+            is_go=purl.startswith("pkg:golang/")
+            for v in p.get("vulnerabilities") or []:
+                sev=0.0
+                for g in p.get("groups") or []:
+                    try: sev=max(sev,float(g.get("max_severity") or 0))
+                    except Exception: pass
+                if is_go:
+                    if sev>=7.0: go_skipped+=1
+                    continue
+                if sev>=7.0:
+                    seen.add((purl,v.get("id","")))
+    n=len(seen)
+    print("scanner=%s image=%s osHighCritical=%d goFindingsSkipped(govulncheck-authoritative)=%d exit=%s"%(scanner,image,n,go_skipped,rc))
+    raise SystemExit
+else:
+    # A syntactically valid but empty/unknown payload (e.g. "{}" after a DB
+    # download failure) is not a clean scan. Fail closed instead of counting 0.
+    print("LOAD_FAILED: unrecognised scanner schema keys=%s"%",".join(sorted(d)[:8])); raise SystemExit
+print("scanner=%s image=%s highCritical=%d exit=%s"%(scanner,image,n,rc))
 PY
 )
   if echo "$IMG_SUMMARY" | grep -q '^LOAD_FAILED'; then
     IMG_COMPLETE=false
   else
-    IMG_COMPLETE=true
     IMG_HIGH=$(echo "$IMG_SUMMARY" | sed -n 's/.*[Hh]ighCritical=\([0-9]*\).*/\1/p'); [ -n "$IMG_HIGH" ] || IMG_HIGH=0
+    # trivy/osv-scanner: 0 = clean, 1 = findings. grype normally exits 0 and
+    # reports findings in JSON. Any other code (2/99/... including DB download
+    # and authentication failures) is an execution failure, never a pass.
+    if [ "$IMG_RC" -ne 0 ] && [ "$IMG_RC" -ne 1 ]; then
+      IMG_COMPLETE=false
+      IMG_SUMMARY="LOAD_FAILED: image scanner exit=$IMG_RC is not findings(0/1); $IMG_SUMMARY"
+    elif [ "$IMG_RC" -eq 1 ] && [ "$IMG_HIGH" -eq 0 ]; then
+      IMG_COMPLETE=false
+      IMG_SUMMARY="LOAD_FAILED: image scanner exit=1 but highCritical=0; $IMG_SUMMARY"
+    else
+      IMG_COMPLETE=true
+    fi
   fi
 else
   IMG_SUMMARY="LOAD_FAILED: no image (${IMAGE:-none}) or image scanner (${SCANNER:-none})"
@@ -258,7 +383,10 @@ patterns={
  "device_token_plaintext":re.compile(r"pdm_dev_[0-9a-f]{64}"),
  "assigned_secret":re.compile(r"(?i)(PDM_[A-Z0-9_]*(?:SECRET|PASSWORD|TOKEN)[A-Z0-9_]*)[ \t]*[:=][ \t]*['\"]?([A-Za-z0-9!@#$%^&*._+/-]{12,})"),
 }
-skip_ok=("placeholder","change-me","changeme","replace-me","replace_me","${","$(","pdm_dev_","example","test-","dummy","<")
+# Shell/env references ($PDM_..., ${PDM_...}) are commands/documentation,
+# not assigned secret literals. The leading "$" check keeps the scanner from
+# flagging runbook examples while still catching a real value.
+skip_ok=("placeholder","change-me","changeme","replace-me","replace_me","${","$(","$","pdm_dev_","example","test-","dummy","<")
 hits=[]
 for f in files:
     if not f or f.startswith("artifacts/") or "/node_modules/" in f: continue
@@ -310,7 +438,7 @@ doc={"generatedAt":now,"imageDigest":digest,"scanComplete":all(x=="true" for x i
        item("govulncheck",gov_ok,gov_rc,gov_sum,gov_high),
        item("npm-audit",npm_ok,int(npm_rc),npm_sum,npm_high),
        item("pip-audit",pip_ok,int(pip_rc),pip_sum,pip_high),
-       item("image-scan",img_ok,0 if (img_ok=="true" and int(img_high)==0) else int(img_rc),img_sum,img_high),
+       item("image-scan",img_ok,int(img_rc),img_sum,img_high),
        item("secret-scan","true",0 if not secret["hits"] else 1,"filesScanned=%d hits=%d"%(secret["filesScanned"],len(secret["hits"])),len(secret["hits"])),
      ],"secretHits":secret["hits"]}
 json.dump(doc,open(out,"w"),ensure_ascii=False,indent=1)

@@ -2,31 +2,32 @@ executor: release-verifier-subagent
 
 # P2 D-13 Runbook Drill
 
-- Drill start (UTC): 2026-12-06T12:59:39Z
-- Drill end (UTC): 2026-12-06T13:01:18Z
-- Branch: p2-integration-release-07181200
-- Commit: 4b6805366e0b3aef598202ed4a88f960f4315701
-- Environment: already-running PDM stack, http://127.0.0.1:30022
+- Drill start (UTC): 2026-12-06T19:21:59Z
+- Drill end (UTC): 2026-12-06T19:23:06Z
+- Branch: p2-platform-integration-release-01010000
+- Commit: 3a36568499be1429cdf64843725a2e9475d7aee1
+- Environment: compose stack http://127.0.0.1:30022
 
 | step | command | start (UTC) | end (UTC) | exit code | result |
 |---|---|---|---|---|---|
-| 1 | `docker compose -f deploy/docker-compose.yml ps` | 2026-12-06T12:59:39Z | 2026-12-06T12:59:39Z | 0 | All long-running services `Up (healthy)`: pdm-ai, pdm-backend, pdm-frontend, pdm-mysql, pdm-redis; pdm-migrate `Exit 0` as expected. |
-| 2 | `curl -fsS http://127.0.0.1:30022/api/v1/health` | 2026-12-06T12:59:44Z | 2026-12-06T12:59:44Z | 0 | HTTP 200, `"status":"UP"`; components db UP, redis UP, timeseries UP. |
-| 3 | `bash scripts/backup.sh --out artifacts/p2/backup` | 2026-12-06T12:59:46Z | 2026-12-06T12:59:47Z | 0 | Output contains `backup: checksum=OK`; dump `pdm-20261206T125946Z.sql.gz`, sha256 `be944dafe036767c32f8a9d0c11356670548d5e1c6659acaedc9e3e1cf3ef547`. |
-| 4 | `F=$(ls -t artifacts/p2/backup/pdm-*.sql.gz \| head -1); bash scripts/restore.sh --dump "$F" --target "pdm_restore_d13_$(date +%s)"` | 2026-12-06T12:59:51Z | 2026-12-06T12:59:56Z | 0 | Selected newest dump `pdm-20261206T125946Z.sql.gz`; target `pdm_restore_d13_1796561991`; all table row counts matched; `rowcounts_match=yes health=UP target_dropped=yes`. |
-| 5 | `TAG=$(jq -r .tag artifacts/p2/deploy-state.json); PDM_IMAGE_TAG="$TAG" docker compose -f deploy/docker-compose.yml up -d --no-build` then health check | 2026-12-06T13:00:11Z | 2026-12-06T13:00:33Z | 0 | Redeployed tag `p2-20261206125406`; compose reported up-to-date/recreated successfully; running image IDs unchanged (backend `sha256:380ef6b65c55...`, frontend `sha256:1d5c513cb6e0...`, ai `sha256:f4d98dc6387b...`); health HTTP 200 `"status":"UP"` at 2026-12-06T13:00:33Z; pdm-migrate re-ran and reached `Exit 0`. |
-| 6 | `docker compose -f deploy/docker-compose.yml stop frontend`; `docker compose -f deploy/docker-compose.yml start frontend`; poll health until 200 (max 60s) | 2026-12-06T13:00:43Z | 2026-12-06T13:01:18Z | 0 | stop exit 0 (13:00:43Z-13:00:44Z); start exit 0 at 13:00:47Z; health HTTP 200 at 13:00:51Z; pdm-frontend reached `Up (healthy)` at 2026-12-06T13:01:18Z (within 60s). |
-| 7 | `jq -r '.tag, .imageDigest' artifacts/p2/deploy-state.json` | 2026-12-06T13:01:18Z | 2026-12-06T13:01:18Z | 0 | Deploy state read successfully; tag `p2-20261206125406`; imageDigest `sha256:380ef6b65c55ccb63287b9b039b40fab659b3438a75a6e24b8dbbac294f946cc`. |
+| 1 | `docker-compose -f deploy/docker-compose.yml ps` | 2026-12-06T19:21:59Z | 2026-12-06T19:22:00Z | 0 | All long-running services Up (healthy): pdm-ai, backend, pdm-frontend, pdm-mysql, pdm-redis; pdm-migrate Exit 0.
+| 2 | `curl -fsS http://127.0.0.1:30022/api/v1/health` | 2026-12-06T19:22:04Z | 2026-12-06T19:22:04Z | 0 | HTTP 200; status UP; components db UP, redis UP, timeseries UP.
+| 3 | `curl -fsS http://127.0.0.1:30022/api/v1/version` and compare .imageDigest to artifacts/p2/deploy-state.json | 2026-12-06T19:22:08Z | 2026-12-06T19:22:08Z | 0 | HTTP 200; live imageDigest sha256:c725b281050a9228eab8144a5dc274baaf2ee5d1d3a0d1b720dc306792e7772c equals deploy-state.json value.
+| 4 | `gzip -t artifacts/p2/backup/pdm-*.sql.gz && (cd artifacts/p2/backup && sha256sum -c SHA256SUMS)` | 2026-12-06T19:22:12Z | 2026-12-06T19:22:12Z | 0 | gzip integrity OK; SHA256SUMS check OK for pdm-20261206T172735Z.sql.gz.
+| 5 | `docker-compose -f deploy/docker-compose.yml stop frontend; docker-compose -f deploy/docker-compose.yml start frontend; poll /api/v1/health until HTTP 200 (max 60s)` | 2026-12-06T19:22:20Z | 2026-12-06T19:22:51Z | 0 | stop exit 0 at 19:22:20Z; start exit 0 at 19:22:21Z; health HTTP 200 at 19:22:21Z; pdm-frontend healthy at 19:22:51Z (within 60s).
+| 6 | `docker-compose -f deploy/docker-compose.yml logs --tail=20 backend 2>&1 \| tee /tmp/d13-backend-logs-run3.txt; ! grep -Eiq 'panic\|fatal' /tmp/d13-backend-logs-run3.txt` | 2026-12-06T19:22:56Z | 2026-12-06T19:22:56Z | 0 | Last 20 backend log lines all level INFO (19 http_request status 200 plus 1 offline_alarm_created); no panic or fatal matches.
+| 7 | `jq -r '.tag,.imageDigest' artifacts/p2/deploy-state.json` | 2026-12-06T19:23:01Z | 2026-12-06T19:23:01Z | 0 | tag p2-20261206171326; imageDigest sha256:c725b281050a9228eab8144a5dc274baaf2ee5d1d3a0d1b720dc306792e7772c.
+| 8 | `docker inspect -f '{{.Image}}' $(docker-compose -f deploy/docker-compose.yml ps -q backend)` and compare to deploy-state .imageId | 2026-12-06T19:23:06Z | 2026-12-06T19:23:06Z | 0 | Compose returned backend container id 55a1252511c92a1c397a3af7a06812b1c38b68f6964fa73442a6ce82843d7679; running image sha256:c725b281050a9228eab8144a5dc274baaf2ee5d1d3a0d1b720dc306792e7772c equals deploy-state imageId.
 
 ## Release identity
 
-imageDigest: sha256:380ef6b65c55ccb63287b9b039b40fab659b3438a75a6e24b8dbbac294f946cc
-tag: p2-20261206125406
+imageDigest: sha256:c725b281050a9228eab8144a5dc274baaf2ee5d1d3a0d1b720dc306792e7772c
+tag: p2-20261206171326
 
 ## Notes
 
 - No application code was modified during this drill.
-- Backup and restore scripts wrote their normal evidence under `artifacts/p2/backup/` and `artifacts/p2/restore-*.log`.
-- Deployed image digest was confirmed unchanged before and after the redeploy by inspecting the running containers.
+- Executed end-to-end against the running compose stack; step 4 verifies pdm-20261206T172735Z.sql.gz read-only.
+- The only state-changing action was the planned frontend stop/start recovery step.
 
 PASS

@@ -1,6 +1,6 @@
 {
- "generatedAt": "2026-12-06T07:19:47Z",
- "imageDigest": "sha256:f784f9615bfb1e09b06970889772f432a23cd383f611efe5d0231b3f750afaf3",
+ "generatedAt": "2026-12-06T17:15:40Z",
+ "imageDigest": "sha256:c725b281050a9228eab8144a5dc274baaf2ee5d1d3a0d1b720dc306792e7772c",
  "scanComplete": true,
  "scanFailed": false,
  "exitCode": 0,
@@ -14,10 +14,31 @@
    "highFindings": 0
   },
   {
+   "name": "npm-audit",
+   "scanComplete": true,
+   "exitCode": 0,
+   "summary": "high=0 critical=0 total=0 exit=0",
+   "highFindings": 0
+  },
+  {
+   "name": "pip-audit",
+   "scanComplete": true,
+   "exitCode": 0,
+   "summary": "scope=runtime-direct(pinned,no-deps,disable-pip,dev-excluded) packages=4 vulnerable=0 exit=0",
+   "highFindings": 0
+  },
+  {
+   "name": "image-scan",
+   "scanComplete": true,
+   "exitCode": 0,
+   "summary": "scanner=trivy image=pdm-backend:p2-20261206171326 osHighCritical=0 goFindingsSkipped(govulncheck-authoritative)=0 exit=0",
+   "highFindings": 0
+  },
+  {
    "name": "secret-scan",
    "scanComplete": true,
    "exitCode": 0,
-   "summary": "filesScanned=352 hits=0",
+   "summary": "filesScanned=3302 hits=0",
    "highFindings": 0
   }
  ],

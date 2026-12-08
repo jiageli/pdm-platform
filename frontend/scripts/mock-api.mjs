@@ -1732,8 +1732,16 @@ export function createMockServer() {
         })
       }
       if (path === '/api/v1/integration/model/status' && method === 'GET') {
-        if (!hasPerm(user, 'integration:read')) return fail(res, 403, 'FORBIDDEN', '无权限')
-        return send(res, 200, { ...state.modelStatus, mock: true, mockVersion: 'mock-model-v1' })
+        // 契约（requirement F5）：所有已登录角色可读，仅返回裁剪后的非敏感字段。
+        // 详情页仍由 integration:read 限制；不能把该接口误收窄成 ADMIN 才能看到熔断。
+        const {
+          mode, circuit, consecutiveFailures, lastProbeAt, lastSuccessAt,
+          modelVersion, mock, mockVersion, cooldownUntil
+        } = state.modelStatus
+        return send(res, 200, {
+          mode, circuit, consecutiveFailures, lastProbeAt, lastSuccessAt,
+          modelVersion, mock: mock ?? true, mockVersion: mockVersion || 'mock-model-v1', cooldownUntil
+        })
       }
       if (path === '/api/v1/integration/model/probe' && method === 'POST') {
         if (!hasPerm(user, 'integration:write')) return fail(res, 403, 'FORBIDDEN', '无权限')

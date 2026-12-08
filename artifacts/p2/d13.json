@@ -1,11 +1,16 @@
 {
  "item": "D13",
  "result": "PASS",
- "checkedAt": "2026-12-06T13:06:17Z",
+ "checkedAt": "2026-12-06T19:23:38Z",
  "baseUrl": "http://127.0.0.1:30022",
- "imageDigest": "",
+ "imageDigest": "sha256:c725b281050a9228eab8144a5dc274baaf2ee5d1d3a0d1b720dc306792e7772c",
  "checks": {
   "evidence": "d13-runbook-drill.md",
-  "nonImplementer": true
+  "nonImplementer": true,
+  "executor": "release-verifier-subagent",
+  "startedAt": "2026-12-06T19:21:59Z",
+  "finishedAt": "2026-12-06T19:23:06Z",
+  "steps": 8,
+  "imageDigest": "sha256:c725b281050a9228eab8144a5dc274baaf2ee5d1d3a0d1b720dc306792e7772c"
  }
 }

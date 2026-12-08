@@ -1,11 +1,11 @@
 {
  "item": "D05",
  "result": "PASS",
- "checkedAt": "2026-12-06T12:57:34Z",
+ "checkedAt": "2026-12-06T17:26:09Z",
  "baseUrl": "http://127.0.0.1:30022",
- "imageDigest": "",
+ "imageDigest": "sha256:c725b281050a9228eab8144a5dc274baaf2ee5d1d3a0d1b720dc306792e7772c",
  "checks": {
-  "batchKey": "acc-batch-1796561853845271961",
+  "batchKey": "acc-batch-1796577967636016955",
   "accepted": 1,
   "duplicate": true,
   "outboxStatus": "SENT",

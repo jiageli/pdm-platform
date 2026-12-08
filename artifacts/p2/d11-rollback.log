@@ -1,0 +1,13 @@
+rollback: start 2026-12-06T17:17:04Z from=p2-20261206171611(sha256:c725b281050a9228eab8144a5dc274baaf2ee5d1d3a0d1b720dc306792e7772c) to=p2-20261206171326(sha256:c725b281050a9228eab8144a5dc274baaf2ee5d1d3a0d1b720dc306792e7772c) reason=health gate failed
+rollback: images frontend=sha256:e143bd701b7df862b0507c4ec81ee2791536cf221a27dae41a7078afb7ee18ed ai=sha256:92317f136d146f2a139ac8ad015ed9d5a4707b76a9057123be0508d8d054ddad
+pdm-redis is up-to-date
+Recreating pdm-ai ... 
+pdm-mysql is up-to-date
+Recreating pdm-migrate ... 
+Recreating pdm-migrate ... done
+Recreating pdm-backend ... 
+Recreating pdm-backend ... done
+Recreating pdm-ai      ... done
+Recreating pdm-frontend ... 
+Recreating pdm-frontend ... done
+rollback: done 2026-12-06T17:17:54Z to=p2-20261206171326 toDigest=sha256:c725b281050a9228eab8144a5dc274baaf2ee5d1d3a0d1b720dc306792e7772c healthy=1 http=200 runtimeDigest=sha256:c725b281050a9228eab8144a5dc274baaf2ee5d1d3a0d1b720dc306792e7772c reason=health gate failed

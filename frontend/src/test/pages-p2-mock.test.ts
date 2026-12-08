@@ -124,4 +124,20 @@ describe('P2 页面流程（真实 HTTP mock）', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/integration'))
     expect(await screen.findByTestId('integration-summary')).toBeInTheDocument()
   })
+
+  it('流程 4：/monitor 对 VIEWER 展示模型熔断 banner（模型状态全员可读）', async () => {
+    await injectCircuitOpen()
+    const login = await call('POST', '/api/v1/auth/login', { username: 'viewer', password: 'password123' })
+    expect(login.status).toBe(200)
+    setSession(login.body as Session)
+    window.history.replaceState({}, '', '/monitor')
+    render(App)
+
+    const banner = await screen.findByTestId('model-circuit-banner')
+    expect(banner).toHaveTextContent('OPEN')
+    expect(banner).toHaveTextContent('PENDING')
+    expect(screen.queryByTestId('model-circuit-detail')).not.toBeInTheDocument()
+    // 等 Monitor 首次拉取完成再结束，避免卸载后仍有在途 XHR 触发 teardown ECONNRESET。
+    expect(await screen.findByTestId('empty-state')).toBeInTheDocument()
+  })
 })

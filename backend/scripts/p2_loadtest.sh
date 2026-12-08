@@ -21,6 +21,12 @@ BATCH_SECONDS=5
 EVIDENCE="${PDM_EVIDENCE_DIR:-artifacts/p2}"
 mkdir -p "$EVIDENCE" backend/artifacts
 rm -f "$EVIDENCE/d07.exit"
+# Evidence must point at the image that is actually serving. Prefer the
+# deploy-state digest over a possibly stale PDM_IMAGE_DIGEST in the shell.
+if [ -s artifacts/p2/deploy-state.json ]; then
+  STATE_DIGEST=$(jq -r '.imageDigest // empty' artifacts/p2/deploy-state.json 2>/dev/null || true)
+  [ -n "$STATE_DIGEST" ] && export PDM_IMAGE_DIGEST="$STATE_DIGEST"
+fi
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -73,7 +79,7 @@ export PATH="$PATH:/usr/local/go/bin"
 
 {
   echo "generated_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  echo "image_digest=$(cat /tmp/pdm-digest.txt 2>/dev/null || echo unknown)"
+  echo "image_digest=${PDM_IMAGE_DIGEST:-unknown}"
   echo "--- cpu ---"; lscpu 2>/dev/null | grep -E 'Model name|^CPU\(s\)|Thread|Core|Socket' || true
   echo "--- memory ---"; free -h 2>/dev/null || true
   echo "--- disk ---"; df -h . /tmp 2>/dev/null || true

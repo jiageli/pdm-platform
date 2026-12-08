@@ -1,9 +1,9 @@
 {
  "item": "D06",
  "result": "PASS",
- "checkedAt": "2026-12-06T12:57:40Z",
+ "checkedAt": "2026-12-06T17:26:15Z",
  "baseUrl": "http://127.0.0.1:30022",
- "imageDigest": "",
+ "imageDigest": "sha256:c725b281050a9228eab8144a5dc274baaf2ee5d1d3a0d1b720dc306792e7772c",
  "checks": {
   "openCircuit": "OPEN",
   "consecutiveFailures": 3,

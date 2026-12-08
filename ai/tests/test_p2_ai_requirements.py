@@ -348,6 +348,22 @@ class AI03P2ContractTest(unittest.TestCase):
         self.assertEqual(response.json()["code"], "WEB_DISABLED")
 
 
+class CitationBoundaryTest(unittest.TestCase):
+    def test_chinese_adjacent_invented_citation_is_detected(self) -> None:
+        from app.router import _invalid_citation_ids
+        from app.schemas import Citation
+
+        allowed = [Citation(sourceId="KB-ROT-001", title="旋转设备")]
+        self.assertEqual(
+            _invalid_citation_ids("依据KB-P1-001处理", allowed),
+            ["KB-P1-001"],
+        )
+        self.assertEqual(
+            _invalid_citation_ids("依据KB-ROT-001处理", allowed),
+            [],
+        )
+
+
 class BoundedKnowledgeLoadTest(unittest.TestCase):
     def test_load_directory_stops_at_document_and_byte_limits(self) -> None:
         from app.rag import load_directory

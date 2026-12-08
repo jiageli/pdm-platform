@@ -70,8 +70,13 @@ CODE_MODEL_NOT_CONFIGURED = "LLM_UNAVAILABLE"
 # Source identifiers that look like knowledge citations.  Only matched IDs are
 # allowed to remain in a generated answer; anything else triggers a RAG
 # fallback instead of leaking a hallucinated citation (C-08 / AI-14).
+# ASCII word boundaries (``\b``) fail when a model writes a citation
+# directly after Chinese text (e.g. "依据KB-P1-001"), because both sides are
+# \w characters.  Use explicit ASCII-only lookarounds so Chinese adjacency is
+# still detected while IDs embedded in an alphanumeric run are not.
 _CITATION_ID_RE = re.compile(
-    r"\bKB-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*\b", re.IGNORECASE
+    r"(?<![A-Za-z0-9_-])KB-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?![A-Za-z0-9_-])",
+    re.IGNORECASE,
 )
 
 _FAULT_ACTIONS: dict[str, list[tuple[str, str, str, str]]] = {
@@ -1110,8 +1115,13 @@ class AIService:
                     result.request_sent,
                 )
             analysis = analysis_raw
-            if not citations:
-                analysis = _clip(analysis + "（通用建议）", ANALYSIS_LIMIT)
+            if not citations and "通用建议" not in analysis:
+                # Reserve room for the required marker instead of appending
+                # after a 300-character clip (which would drop the marker).
+                suffix = "（通用建议）"
+                analysis = (
+                    _clip(analysis_raw, ANALYSIS_LIMIT - len(suffix)) + suffix
+                )
             generated_notice = str(data.get("safetyNotice") or "").strip()
             notice = self._safety_notice(
                 mechanism,
@@ -1515,9 +1525,9 @@ class AIService:
                     CODE_OUTPUT_INCOMPLETE,
                     result.request_sent,
                 )
-            answer = _clip(answer, QA_ANSWER_LIMIT)
-            # Backend/AI citation whitelist: an answer that names a source
-            # outside this request's Top-5 must not be presented as trusted.
+            # Validate the full generated text before clipping: a fabricated
+            # ID beyond the 500-character display limit must still degrade
+            # instead of being silently hidden by truncation.
             invalid_ids = _invalid_citation_ids(answer, citations)
             model_citations = result.data.get("citations")
             if isinstance(model_citations, list):
@@ -1550,6 +1560,9 @@ class AIService:
                     CODE_CITATION_OUT_OF_SCOPE,
                     result.request_sent,
                 )
+            # Clip for display only after the full-text whitelist check, then
+            # verify the visible text still names an allowed source.
+            answer = _clip(answer, QA_ANSWER_LIMIT)
             if not any(
                 citation.sourceId in answer for citation in citations
             ):
@@ -1563,10 +1576,13 @@ class AIService:
                         CODE_CITATION_OUT_OF_SCOPE,
                         result.request_sent,
                     )
-                answer = _clip(
-                    answer + " 参考来源：" + first.sourceId,
-                    QA_ANSWER_LIMIT,
+                # Reserve the suffix room first; appending after a 500-char
+                # clip would truncate the required "参考来源" marker.
+                suffix = " 参考来源：" + first.sourceId
+                answer = (
+                    _clip(answer, QA_ANSWER_LIMIT - len(suffix)) + suffix
                 )
+            answer = _clip(answer, QA_ANSWER_LIMIT)
             safety = self.guard.check(answer)
             if safety.ok:
                 safety_retries = attempt
