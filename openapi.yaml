@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
-  title: PDM 设备预测性维护平台 API — P2 平台集成与上线（产品化完善）
-  version: 0.4.0-p2
-  description: P2 平台集成与上线接口契约（产品化完善版，79 paths）。在 P0/P1 契约之上新增：SSO 授权码（state/nonce/ticket）、组织/用户/角色同步、菜单挂载、告警出站与 SSE、模型服务心跳/熔断/补偿、集成状态、mock 注入与验收辅助接口；本轮新增只读 GET /api/v1/health/trend（基于 health_changes 聚合，不新增表/迁移/写入）。集成服务账号使用 X-Platform-Token + X-Platform-Timestamp + X-Platform-Nonce + X-Platform-Signature（HMAC-SHA256，时间窗 ±300s，nonce 一次性）；人类接口仍用 JWT。所有 mock 能力在响应与示例中标注 mock:true，报告必须写「mock，未对接真实系统」。错误体统一 {code,message,requestId,details?}；分页统一 {items,total,page,size}。D-12 扫描失败不得判通过；D-14 test-report 必须含 D-01～D-15 矩阵；U-01～U-14 产品化验收矩阵见 requirement.md；设备 token 只存 sha256 + 前缀，明文仅在签发时返回一次。
+  title: PDM 设备预测性维护平台 API — P1 业务闭环与 AI（前端原型对齐契约补全）
+  version: 0.3.1-p1
+  description: P1 业务闭环与 AI 接口契约（前端原型对齐版，88 paths）。在 P0-A/P0-B/P1 与已合入的 P2 集成路由之上，本轮补文档 9 条已实现的告警/监测/设备序列只读与处理路由（/alarms、/alarms/changes、/alarms/stream、/alarms/{id}、/alarms/{id}/handle、/monitor/overview、/monitor/devices、/monitor/devices/{id}、/equipments/{id}/series），不改后端语义、表与权限。集成服务账号使用 X-Platform-Token + X-Platform-Timestamp + X-Platform-Nonce + X-Platform-Signature（HMAC-SHA256，时间窗 ±300s，nonce 一次性）；人类接口仍用 JWT。mock 能力只在 PDM_MOCK_ALLOW=true 时可用，响应与示例标注 mock:true，报告必须写「mock，未对接真实系统」。错误体统一 {code,message,requestId,details?}；分页统一 {items,total,page,size}。D-12 扫描失败不得判通过；D-14 test-report 必须含 D-01～D-15 矩阵；U-01～U-14 产品化与 A-01～A-16 前端对齐验收矩阵见 requirement.md；设备 token 只存 sha256 + 前缀，明文仅在签发时返回一次。
   x-write-scope-policy: 所有按 id 的写操作（faults/hazards/workorders 的 PUT、close、transitions）必须在同一事务内 SELECT ... FOR UPDATE 锁定目标行，并在任何 UPDATE/INSERT（含 health_scores、health_changes、equipment_events、audit_logs）之前校验调用者数据范围、设备 org 与关联 fault/hazard org；校验失败 ROLLBACK 返回 403（id 不存在 404），禁止先写后查。TransitionWorkOrder 对工单、设备、关联故障/隐患逐一校验，禁止跨组织级联。ASSIGN 动作要求 workorder:write，MAINTAINER 不得派工。CreateHazard 幂等查询 (source_type,source_id) 必须带 org 条件，跨组织冲突返回 404/409 且不返回记录。CloseFault/CloseHazard 仅 HANDLING 可关闭（CLOSED 幂等 200，其他 409）。POST /ai/advices 必须先解析 diagnosis/fault/alarm 的设备并在任何审计/生成前完成 scope 校验，跨组织 403 且零审计；无机理 409 仅限本组织上下文。
   x-audit-policy: 审计只追加，AI_ASK/AI_REGENERATE/AI_ADVICE/KB_* 的 after_json 仅允许元数据 status/answerLength/questionLength/citationIds/modelVersion/provider/llmCalled/durationMs/degraded/degradedReasonCode/sessionId/messageId/retryable；before_json=null；问题/回答/建议/知识正文/prompt/模型原始响应/base_url/API key 不得写入审计、日志、错误响应、报告或 artifacts。targetType 合法集合为 17 类。
   x-integration-policy: PDM_SSO_MODE=mock|oidc、PDM_PLATFORM_MODE=mock|real、PDM_MODEL_MODE=stub|remote；禁止 oidc/real 静默降级为 mock。平台接口必须验签 + 时间窗 + nonce 防重放；同步批次 (batch_id) 唯一、告警出站 (batch_key,alarm_id) 与 event_id 唯一、补偿 request_id 唯一且重试复用。SSO state/nonce/ticket 均为 Redis 一次性键，错误一律 401 且不建会话。
@@ -22,6 +22,9 @@ tags:
 - name: Threshold
 - name: Audit
 - name: Stats
+- name: Alarm
+- name: Monitor
+- name: Telemetry
 - name: Fault
 - name: Hazard
 - name: WorkOrder
@@ -3385,6 +3388,331 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/alarms:
+    get:
+      tags:
+      - Alarm
+      summary: 告警清单（分页，按组织闭包过滤）
+      x-permission: alarm:read
+      parameters:
+      - name: deviceId
+        in: query
+        schema:
+          type: string
+      - name: pointId
+        in: query
+        schema:
+          type: string
+      - name: level
+        in: query
+        schema:
+          $ref: '#/components/schemas/AlarmLevel'
+      - name: type
+        in: query
+        schema:
+          $ref: '#/components/schemas/AlarmType'
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/AlarmStatus'
+      - name: from
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - $ref: '#/components/parameters/P1Page'
+      - $ref: '#/components/parameters/P1Size'
+      responses:
+        '200':
+          description: 告警分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlarmPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/alarms/changes:
+    get:
+      tags:
+      - Alarm
+      summary: 告警增量游标（10s 轮询兜底，与 SSE 共用游标）
+      x-permission: alarm:read
+      parameters:
+      - name: since
+        in: query
+        schema:
+          type: string
+          default: '0'
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 200
+      responses:
+        '200':
+          description: 增量告警
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlarmChangePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/alarms/stream:
+    get:
+      tags:
+      - Alarm
+      summary: 告警实时推送（SSE，15s 心跳，断线按 Last-Event-ID 续传）
+      x-permission: alarm:read
+      parameters:
+      - name: since
+        in: query
+        schema:
+          type: string
+          default: '0'
+      - name: Last-Event-ID
+        in: header
+        schema:
+          type: string
+      responses:
+        '200':
+          description: text/event-stream；data 为告警 JSON，事件 id=<alarmId>:<version>
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          description: 并发连接超限（最多 50）
+  /api/v1/alarms/{id}:
+    get:
+      tags:
+      - Alarm
+      summary: 告警详情
+      x-permission: alarm:read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      responses:
+        '200':
+          description: 告警详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Alarm'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/alarms/{id}/handle:
+    post:
+      tags:
+      - Alarm
+      summary: 处理告警（幂等；首次处理回补健康分）
+      x-permission: alarm:handle
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlarmHandleRequest'
+      responses:
+        '200':
+          description: 处理结果；重复提交 idempotent=true
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlarmHandleResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/P1Conflict'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
+  /api/v1/monitor/overview:
+    get:
+      tags:
+      - Monitor
+      summary: 监测总览（设备/在线/告警/健康均值）
+      x-permission: monitor:read
+      responses:
+        '200':
+          description: 监测总览
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitorOverview'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/monitor/devices:
+    get:
+      tags:
+      - Monitor
+      summary: 监测设备列表（服务端过滤，分页）
+      x-permission: monitor:read
+      parameters:
+      - name: keyword
+        in: query
+        schema:
+          type: string
+          maxLength: 64
+      - name: online
+        in: query
+        schema:
+          type: boolean
+      - name: alarmLevel
+        in: query
+        schema:
+          $ref: '#/components/schemas/AlarmLevel'
+      - name: orgId
+        in: query
+        schema:
+          type: string
+      - $ref: '#/components/parameters/P1Page'
+      - $ref: '#/components/parameters/P1Size'
+      responses:
+        '200':
+          description: 监测设备分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitorDevicePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/monitor/devices/{id}:
+    get:
+      tags:
+      - Monitor
+      summary: 监测设备详情（含测点最新值）
+      x-permission: monitor:read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      responses:
+        '200':
+          description: 设备详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitorDevice'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/equipments/{id}/series:
+    get:
+      tags:
+      - Telemetry
+      summary: 设备测点序列（1h/24h/7d，降采样+阈值展示）
+      x-permission: telemetry:read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+      - name: point
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: range
+        in: query
+        schema:
+          type: string
+          enum:
+          - 1h
+          - 24h
+          - 7d
+          default: 24h
+      - name: from
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        schema:
+          type: string
+          format: date-time
+      - name: interval
+        in: query
+        schema:
+          type: string
+      - name: maxPoints
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2000
+      responses:
+        '200':
+          description: 序列；无采样返回 samples=[]
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeriesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -7200,3 +7528,374 @@ components:
           type: integer
           minimum: 1
           maximum: 10
+    AlarmLevel:
+      type: string
+      enum:
+      - WARNING
+      - ALARM
+      - CRITICAL
+      - STOP
+    AlarmStatus:
+      type: string
+      enum:
+      - OPEN
+      - HANDLED
+    AlarmType:
+      type: string
+      enum:
+      - THRESHOLD
+      - OFFLINE
+      - FLAT_VALUES
+    ConditionCode:
+      type: string
+      enum:
+      - 20HZ
+      - 30HZ
+      - 40HZ
+      - UNKNOWN
+    Alarm:
+      type: object
+      required:
+      - id
+      - deviceId
+      - paramCode
+      - type
+      - level
+      - status
+      - firstTs
+      - lastTs
+      - occurrenceCount
+      - createdAt
+      - updatedAt
+      properties:
+        id:
+          type: string
+        dedupKey:
+          type: string
+        deviceId:
+          type: string
+        pointId:
+          type: string
+          nullable: true
+        paramCode:
+          type: string
+        type:
+          $ref: '#/components/schemas/AlarmType'
+        level:
+          $ref: '#/components/schemas/AlarmLevel'
+        status:
+          $ref: '#/components/schemas/AlarmStatus'
+        value:
+          type: number
+          format: double
+        thresholdValue:
+          type: number
+          format: double
+          nullable: true
+        firstTs:
+          type: string
+          format: date-time
+        lastTs:
+          type: string
+          format: date-time
+        occurrenceCount:
+          type: integer
+        scoreDelta:
+          type: number
+          format: double
+        restored:
+          type: boolean
+        handledBy:
+          type: string
+          nullable: true
+        handledAt:
+          type: string
+          format: date-time
+          nullable: true
+        handleNote:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    AlarmPage:
+      type: object
+      required:
+      - items
+      - total
+      - page
+      - size
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Alarm'
+        total:
+          type: integer
+        page:
+          type: integer
+        size:
+          type: integer
+    AlarmChangePage:
+      type: object
+      required:
+      - items
+      - nextCursor
+      - serverTime
+      - hasMore
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Alarm'
+        nextCursor:
+          type: string
+        serverTime:
+          type: string
+          format: date-time
+        hasMore:
+          type: boolean
+    AlarmHandleRequest:
+      type: object
+      required:
+      - status
+      properties:
+        status:
+          type: string
+          enum:
+          - HANDLED
+        note:
+          type: string
+          maxLength: 500
+    AlarmHandleResult:
+      type: object
+      required:
+      - id
+      - status
+      - healthScore
+      - scoreRestored
+      - idempotent
+      - handledAt
+      properties:
+        id:
+          type: string
+        status:
+          $ref: '#/components/schemas/AlarmStatus'
+        healthScore:
+          type: number
+          format: double
+        scoreRestored:
+          type: number
+          format: double
+        idempotent:
+          type: boolean
+        handledAt:
+          type: string
+          format: date-time
+    MonitorOverview:
+      type: object
+      required:
+      - generatedAt
+      - deviceTotal
+      - onlineCount
+      - offlineCount
+      - openAlarmCount
+      - criticalAlarmCount
+      - healthAvg
+      - pointsTotal
+      properties:
+        generatedAt:
+          type: string
+          format: date-time
+        deviceTotal:
+          type: integer
+        onlineCount:
+          type: integer
+        offlineCount:
+          type: integer
+        openAlarmCount:
+          type: integer
+        criticalAlarmCount:
+          type: integer
+        healthAvg:
+          type: number
+          format: double
+        pointsTotal:
+          type: integer
+    MonitorPoint:
+      type: object
+      required:
+      - pointId
+      - pointCode
+      - paramCode
+      - unit
+      - online
+      - alarmFlag
+      properties:
+        pointId:
+          type: string
+        pointCode:
+          type: string
+        paramCode:
+          type: string
+        unit:
+          type: string
+        value:
+          type: number
+          format: double
+          nullable: true
+        ts:
+          type: string
+          format: date-time
+          nullable: true
+        online:
+          type: boolean
+        alarmFlag:
+          type: boolean
+        lastSeenAt:
+          type: string
+          format: date-time
+          nullable: true
+    MonitorDevice:
+      type: object
+      required:
+      - id
+      - code
+      - name
+      - orgId
+      - status
+      - healthScore
+      - healthStatus
+      - online
+      - alarmFlag
+      - openAlarmCount
+      - condition
+      - updatedAt
+      properties:
+        id:
+          type: string
+        code:
+          type: string
+        name:
+          type: string
+        orgId:
+          type: string
+        status:
+          $ref: '#/components/schemas/EquipmentStatus'
+        healthScore:
+          type: number
+          format: double
+        healthStatus:
+          $ref: '#/components/schemas/HealthStatus'
+        online:
+          type: boolean
+        lastSeenAt:
+          type: string
+          format: date-time
+          nullable: true
+        alarmFlag:
+          type: boolean
+        highestAlarmLevel:
+          allOf:
+          - $ref: '#/components/schemas/AlarmLevel'
+          nullable: true
+        openAlarmCount:
+          type: integer
+        condition:
+          $ref: '#/components/schemas/ConditionCode'
+        speedHz:
+          type: number
+          format: double
+          nullable: true
+        diagnosisEligible:
+          type: boolean
+        updatedAt:
+          type: string
+          format: date-time
+        points:
+          type: array
+          items:
+            $ref: '#/components/schemas/MonitorPoint'
+    MonitorDevicePage:
+      type: object
+      required:
+      - items
+      - total
+      - page
+      - size
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MonitorDevice'
+        total:
+          type: integer
+        page:
+          type: integer
+        size:
+          type: integer
+    SeriesSample:
+      type: object
+      required:
+      - ts
+      - value
+      - min
+      - max
+      - count
+      properties:
+        ts:
+          type: string
+          format: date-time
+        value:
+          type: number
+          format: double
+        min:
+          type: number
+          format: double
+        max:
+          type: number
+          format: double
+        count:
+          type: integer
+    SeriesResponse:
+      type: object
+      required:
+      - deviceId
+      - pointId
+      - from
+      - to
+      - interval
+      - samples
+      - truncated
+      - condition
+      - diagnosisEligible
+      properties:
+        deviceId:
+          type: string
+        pointId:
+          type: string
+        paramCode:
+          type: string
+        unit:
+          type: string
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        interval:
+          type: string
+        samples:
+          type: array
+          items:
+            $ref: '#/components/schemas/SeriesSample'
+        truncated:
+          type: boolean
+        condition:
+          $ref: '#/components/schemas/ConditionCode'
+        diagnosisEligible:
+          type: boolean
