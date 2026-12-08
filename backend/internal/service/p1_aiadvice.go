@@ -568,6 +568,17 @@ func (s *Service) GenerateAdvice(ctx context.Context, p *auth.Principal, in mode
 			})
 			cancel()
 			if err != nil {
+				// 首调失败常见于瞬时超时或熔断半开：重试一次再降级，避免"直接生成失败、点重试却成功"
+				retryCtx, retryCancel := context.WithTimeout(ctx, s.Cfg.AITimeout)
+				res, err = s.AI.Diagnose(retryCtx, ai.DiagnosisAIRequest{
+					EquipmentID: actx.Equipment.ID.String(), EquipmentName: actx.Equipment.Name,
+					EquipmentType: actx.Equipment.Type, Condition: actx.Mechanism.Condition,
+					Telemetry: actx.Telemetry, Alarms: actx.Alarms, Mechanism: actx.Mechanism,
+					KnowledgeBaseIDs: append([]string{}, in.KnowledgeBaseIDs...), WebEnabled: false, TopK: 3,
+				})
+				retryCancel()
+			}
+			if err != nil {
 				code := "LLM_UNAVAILABLE"
 				if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "deadline") {
 					code = "LLM_TIMEOUT"
