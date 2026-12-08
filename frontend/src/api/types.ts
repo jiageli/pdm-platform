@@ -132,7 +132,7 @@ export interface HealthTrendSummary {
   equipmentCount: number
 }
 
-export type HealthTrendRange = '6h' | '24h' | '7d'
+export type HealthTrendRange = '2h' | '6h' | '24h' | '7d'
 
 export interface HealthTrendResponse {
   range: HealthTrendRange

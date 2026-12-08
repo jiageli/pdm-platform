@@ -21,21 +21,28 @@
   import {
     ALARM_LEVELS,
     alarmLevelDistribution,
+    alarmPeak,
     alarmTrendHasData,
     buildAlarmTrend,
+    healthAlarmOverlay,
     healthTrendPoints,
     healthTrendSummary,
     topAbnormalDevices,
     trendStats
   } from '../utils/chartData'
-  import { alarmLevelLabels, formatDateTime, formatRelativeTime } from '../utils/format'
+  import { alarmLevelLabels, formatDateTime, formatRelativeTime, toDateTimeInput } from '../utils/format'
 
+  type HealthRange = '2h' | '24h'
   const POLL_MS = 3000
+  const HEALTH_POLL_MS = 30_000
   const TREND_HOURS = 24
 
   let stats = $state<StatsOverview | null>(null)
   let overview = $state<MonitorOverview | null>(null)
   let healthTrend = $state<HealthTrendResponse | null>(null)
+  let healthRange = $state<HealthRange>('24h')
+  let healthLoading = $state(false)
+  let healthSeq = 0
   let trendError = $state<unknown>(null)
   let alarmWindow = $state<Alarm[]>([])
   let alarmError = $state<unknown>(null)
@@ -46,6 +53,7 @@
   let monitorError = $state<unknown>(null)
   let chartsLoading = $state(false)
   let pollId: ReturnType<typeof setInterval> | null = null
+  let healthPollId: ReturnType<typeof setInterval> | null = null
 
   async function loadAlarmWindow(): Promise<Alarm[]> {
     const to = new Date()
@@ -64,19 +72,35 @@
     return items
   }
 
+  async function loadHealth(): Promise<void> {
+    if (!can('monitor:read')) return
+    const seq = ++healthSeq
+    healthLoading = true
+    try {
+      const value = await getHealthTrend(healthRange)
+      if (seq !== healthSeq) return
+      healthTrend = value
+      trendError = null
+    } catch (err) {
+      if (seq !== healthSeq) return
+      healthTrend = null
+      trendError = err
+    } finally {
+      if (seq === healthSeq) healthLoading = false
+    }
+  }
+
+  async function changeHealthRange(next: HealthRange): Promise<void> {
+    if (healthRange === next) return
+    healthRange = next
+    await loadHealth()
+  }
+
   async function loadCharts(): Promise<void> {
     if (!can('monitor:read')) return
     chartsLoading = true
     await Promise.all([
-      getHealthTrend('24h')
-        .then((value) => {
-          healthTrend = value
-          trendError = null
-        })
-        .catch((err) => {
-          healthTrend = null
-          trendError = err
-        }),
+      loadHealth(),
       loadAlarmWindow()
         .then((value) => {
           alarmWindow = value
@@ -131,9 +155,15 @@
       if (typeof document !== 'undefined' && document.hidden) return
       if (can('monitor:read')) void refreshMonitor()
     }, POLL_MS)
+    healthPollId = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      if (healthRange === '2h' && can('monitor:read')) void loadHealth()
+    }, HEALTH_POLL_MS)
     return () => {
       if (pollId) clearInterval(pollId)
+      if (healthPollId) clearInterval(healthPollId)
       pollId = null
+      healthPollId = null
     }
   })
 
@@ -162,10 +192,36 @@
 
   const trendPoints = $derived(healthTrendPoints(healthTrend))
   const trend = $derived(trendStats(trendPoints))
-  const summaryText = $derived(healthTrendSummary(healthTrend))
+  const healthWindowLabel = $derived(healthRange === '2h' ? '近 2 小时' : '近 24 小时')
+  const healthAxisLabels = $derived(
+    trendPoints.map((point) =>
+      new Date(point.ts).toLocaleTimeString('zh-CN', {
+        hour: '2-digit',
+        minute: healthRange === '2h' ? '2-digit' : undefined
+      })
+    )
+  )
+  const healthAlarms = $derived.by(() => {
+    if (trendPoints.length === 0) return []
+    const start = new Date(trendPoints[0].ts).getTime()
+    const end = new Date(trendPoints[trendPoints.length - 1].ts).getTime()
+    return alarmWindow.filter((alarm) => {
+      const at = new Date(alarm.firstTs || alarm.lastTs).getTime()
+      return Number.isFinite(at) && at >= start && at <= end
+    })
+  })
+  const healthOverlay = $derived(
+    healthAlarmOverlay(trendPoints, healthAxisLabels, healthAlarms)
+  )
+  const summaryText = $derived.by(() => {
+    const base = healthTrendSummary(healthTrend, healthWindowLabel)
+    if (healthOverlay.markerCount === 0) return base
+    return `${base}；叠加告警点 ${healthOverlay.markerCount} 个、告警区间 ${healthOverlay.areaCount} 段`
+  })
   const healthSpark = $derived(trendPoints.map((point) => ({ time: point.ts, value: point.score })))
 
   const alarmBuckets = $derived(buildAlarmTrend(alarmWindow))
+  const alarmPeakPoint = $derived(alarmPeak(alarmBuckets))
   const alarmHasData = $derived(alarmTrendHasData(alarmBuckets))
   const alarmDistribution = $derived(alarmLevelDistribution(alarmWindow))
   const alarmSpark = $derived(
@@ -174,87 +230,143 @@
 
   const abnormal = $derived(topAbnormalDevices(devices))
 
-  const healthOption = $derived(
-    trendPoints.length === 0
-      ? null
-      : {
-          grid: { left: 42, right: 20, top: 18, bottom: 28 },
-          tooltip: { trigger: 'axis' },
-          xAxis: {
-            type: 'category',
-            boundaryGap: false,
-            data: trendPoints.map((point) =>
-              new Date(point.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-            ),
-            axisLabel: { color: '#6b7280', fontSize: 12 },
-            axisLine: { lineStyle: { color: '#e5e7eb' } }
-          },
-          yAxis: {
-            type: 'value',
-            min: 0,
-            max: 100,
-            axisLabel: { color: '#6b7280', fontSize: 12 },
-            splitLine: { lineStyle: { color: '#e5e7eb', type: 'dashed' } }
-          },
-          series: [
-            {
-              name: '健康均值',
-              type: 'line',
-              smooth: true,
-              showSymbol: false,
-              data: trendPoints.map((point) => point.score),
-              lineStyle: { width: 2, color: '#2563eb' },
-              areaStyle: { color: 'rgba(37, 99, 235, 0.12)' }
-            }
-          ]
-        }
-  )
+  function drillAlarmTrend(params: { dataIndex?: number }): void {
+    const bucket = alarmBuckets[params.dataIndex ?? -1]
+    if (!bucket) return
+    const from = new Date(bucket.key)
+    const to = new Date(from.getTime() + 3600 * 1000)
+    navigate(`/alarms?from=${encodeURIComponent(toDateTimeInput(from.toISOString()))}&to=${encodeURIComponent(toDateTimeInput(to.toISOString()))}`)
+  }
 
-  const alarmOption = $derived(
-    !alarmHasData
-      ? null
-      : {
-          grid: { left: 42, right: 16, top: 40, bottom: 28 },
-          tooltip: { trigger: 'axis' },
-          legend: { top: 0, right: 0, textStyle: { fontSize: 12, color: '#6b7280' } },
-          xAxis: {
-            type: 'category',
-            data: alarmBuckets.map((bucket) => bucket.label),
-            axisLabel: { color: '#6b7280', fontSize: 12, interval: 3 },
-            axisLine: { lineStyle: { color: '#e5e7eb' } }
-          },
-          yAxis: {
-            type: 'value',
-            minInterval: 1,
-            axisLabel: { color: '#6b7280', fontSize: 12 },
-            splitLine: { lineStyle: { color: '#e5e7eb', type: 'dashed' } }
-          },
-          series: ALARM_LEVELS.map((level) => ({
-            name: alarmLevelLabels[level],
-            type: 'bar',
-            stack: 'alarm',
-            barMaxWidth: 18,
-            data: alarmBuckets.map((bucket) => bucket[level]),
-            itemStyle: {
-              color:
-                level === 'WARNING'
-                  ? '#d97706'
-                  : level === 'ALARM'
-                    ? '#dc2626'
-                    : level === 'CRITICAL'
-                      ? '#7c3aed'
-                      : '#6b7280'
+  const healthOption = $derived.by(() => {
+    if (trendPoints.length === 0) return null
+    const line: Record<string, unknown> = {
+      name: '健康均值',
+      type: 'line',
+      smooth: true,
+      showSymbol: false,
+      data: trendPoints.map((point) => point.score),
+      lineStyle: { width: 2, color: '#2563eb' },
+      areaStyle: { color: 'rgba(37, 99, 235, 0.12)' },
+      markLine: {
+        silent: true,
+        symbol: 'none',
+        label: { fontSize: 10, color: '#6b7280', formatter: '{b}' },
+        data: [
+          { name: '健康 90', yAxis: 90, lineStyle: { color: '#16a34a', type: 'dashed' } },
+          { name: '亚健康 70', yAxis: 70, lineStyle: { color: '#d97706', type: 'dashed' } },
+          { name: '故障 60', yAxis: 60, lineStyle: { color: '#dc2626', type: 'dashed' } }
+        ]
+      }
+    }
+    if (healthOverlay.areas.length > 0) {
+      line.markArea = {
+        silent: true,
+        itemStyle: { color: 'rgba(220, 38, 38, 0.08)' },
+        label: {
+          show: healthOverlay.areaCount <= 2,
+          position: 'insideTop',
+          fontSize: 10,
+          color: '#b91c1c',
+          formatter: '告警区间'
+        },
+        data: healthOverlay.areas
+      }
+    }
+    if (healthOverlay.points.length > 0) {
+      line.markPoint = {
+        symbol: 'pin',
+        symbolSize: 30,
+        itemStyle: { color: '#dc2626' },
+        label: { fontSize: 10, color: '#ffffff', formatter: '{c}' },
+        tooltip: { formatter: '告警 {b}：累计 {c} 次' },
+        data: healthOverlay.points
+      }
+    }
+    return {
+      grid: { left: 46, right: 20, top: 18, bottom: 28 },
+      tooltip: { trigger: 'axis' },
+      xAxis: {
+        type: 'category',
+        boundaryGap: false,
+        data: healthAxisLabels,
+        axisLabel: { color: '#6b7280', fontSize: 12, interval: healthRange === '2h' ? 9 : 3 },
+        axisLine: { lineStyle: { color: '#e5e7eb' } }
+      },
+      yAxis: {
+        type: 'value',
+        min: 0,
+        max: 100,
+        axisLabel: { color: '#6b7280', fontSize: 12 },
+        splitLine: { lineStyle: { color: '#e5e7eb', type: 'dashed' } }
+      },
+      series: [line]
+    }
+  })
+
+  const alarmOption = $derived.by(() => {
+    if (!alarmHasData) return null
+    return {
+      grid: { left: 42, right: 16, top: 40, bottom: 28 },
+      tooltip: { trigger: 'axis' },
+      legend: { top: 0, right: 0, textStyle: { fontSize: 12, color: '#6b7280' } },
+      xAxis: {
+        type: 'category',
+        data: alarmBuckets.map((bucket) => bucket.label),
+        axisLabel: { color: '#6b7280', fontSize: 12, interval: 3 },
+        axisLine: { lineStyle: { color: '#e5e7eb' } }
+      },
+      yAxis: {
+        type: 'value',
+        minInterval: 1,
+        axisLabel: { color: '#6b7280', fontSize: 12 },
+        splitLine: { lineStyle: { color: '#e5e7eb', type: 'dashed' } }
+      },
+      series: ALARM_LEVELS.map((level, index) => ({
+        name: alarmLevelLabels[level],
+        type: 'bar',
+        stack: 'alarm',
+        barMaxWidth: 18,
+        data: alarmBuckets.map((bucket) => bucket[level]),
+        itemStyle: {
+          color:
+            level === 'WARNING'
+              ? '#d97706'
+              : level === 'ALARM'
+                ? '#dc2626'
+                : level === 'CRITICAL'
+                  ? '#7c3aed'
+                  : '#6b7280'
+        },
+        ...(index === 0 && alarmPeakPoint
+          ? {
+              markPoint: {
+                symbol: 'pin',
+                symbolSize: 42,
+                itemStyle: { color: '#b91c1c' },
+                label: { fontSize: 10, color: '#ffffff', formatter: '峰值 {c}' },
+                data: [{ name: '峰值时段', coord: [alarmPeakPoint.label, alarmPeakPoint.total], value: alarmPeakPoint.total }]
+              }
             }
-          }))
-        }
-  )
+          : {})
+      }))
+    }
+  })
 
   const abnormalOption = $derived(
     abnormal.length === 0
       ? null
       : {
-          grid: { left: 84, right: 32, top: 12, bottom: 24 },
-          tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+          grid: { left: 132, right: 32, top: 12, bottom: 24 },
+          tooltip: {
+            trigger: 'axis',
+            axisPointer: { type: 'shadow' },
+            formatter: (params: Array<{ dataIndex: number }>) => {
+              const item = abnormal[params[0]?.dataIndex ?? -1]
+              if (!item) return ''
+              return `${item.name}<br/>未处理告警：${item.openAlarmCount} 条<br/>健康分：${item.healthScore}`
+            }
+          },
           xAxis: {
             type: 'value',
             minInterval: 1,
@@ -264,7 +376,7 @@
           yAxis: {
             type: 'category',
             inverse: true,
-            data: abnormal.map((device) => device.name),
+            data: abnormal.map((device) => `${device.name} · 健康 ${device.healthScore}`),
             axisLabel: { color: '#374151', fontSize: 12 },
             axisLine: { show: false }
           },
@@ -293,6 +405,25 @@
     <button type="button" class="btn btn-sm btn-primary" onclick={() => navigate('/equipments/new')}>新增设备</button>
   {/if}
 </PageHeader>
+
+{#snippet healthRangeActions()}
+  <div class="range-toggle" role="group" aria-label="健康趋势时间窗">
+    <button
+      type="button"
+      class:active={healthRange === '2h'}
+      aria-pressed={healthRange === '2h'}
+      data-testid="health-range-2h"
+      onclick={() => changeHealthRange('2h')}
+    >2 小时</button>
+    <button
+      type="button"
+      class:active={healthRange === '24h'}
+      aria-pressed={healthRange === '24h'}
+      data-testid="health-range-24h"
+      onclick={() => changeHealthRange('24h')}
+    >24 小时</button>
+  </div>
+{/snippet}
 
 {#if loading}
   <LoadingState label="正在汇总主数据与监测概览…" rows={4} />
@@ -364,22 +495,23 @@
     <div class="detail-main">
       <ChartPanel
         title="健康度趋势"
-        subtitle="近 24 小时按小时聚合"
+        subtitle={healthRange === '2h' ? '近 2 小时分钟级，叠加告警区间与阈值线' : '近 24 小时按小时聚合，叠加告警区间与阈值线'}
         option={healthOption}
-        loading={chartsLoading}
+        loading={healthLoading || chartsLoading}
         error={trendError}
-        empty={!chartsLoading && !trendError && trendPoints.length === 0}
+        empty={!healthLoading && !chartsLoading && !trendError && trendPoints.length === 0}
         emptyTitle="暂无历史数据"
-        emptyHint="有健康度变更后自动展示近 24 小时趋势；不使用当前值补点。"
-        ariaLabel="健康度趋势图"
+        emptyHint={`有健康度变更后自动展示${healthWindowLabel}趋势；不使用当前值补点。`}
+        ariaLabel="健康度趋势图，含告警区间、告警点与阈值参考线"
         summary={summaryText}
-        onretry={loadCharts}
+        actions={healthRangeActions}
+        onretry={loadHealth}
       />
 
       <div class="chart-row">
         <ChartPanel
           title="告警趋势"
-          subtitle="近 24 小时按小时堆叠"
+          subtitle="近 24 小时按小时堆叠，点击柱体下钻"
           option={alarmOption}
           loading={chartsLoading}
           error={alarmError}
@@ -387,12 +519,13 @@
           emptyTitle="暂无历史数据"
           emptyHint="当前时间窗内没有告警记录。"
           ariaLabel="近 24 小时告警趋势图"
-          summary={alarmHasData ? `近 24 小时告警 ${alarmWindow.length} 条` : '暂无告警'}
+          summary={alarmHasData ? `近 24 小时告警 ${alarmWindow.length} 条${alarmPeakPoint ? ` · 峰值 ${alarmPeakPoint.total} 条（${alarmPeakPoint.label}）` : ''}` : '暂无告警'}
+          onpointclick={drillAlarmTrend}
           onretry={loadCharts}
         />
         <ChartPanel
           title="Top 异常设备"
-          subtitle="按未处理告警数排序"
+          subtitle="按未处理告警数排序，标注健康分"
           option={abnormalOption}
           loading={chartsLoading}
           error={devicesError}

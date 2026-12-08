@@ -3,6 +3,7 @@
 // 用法：node scripts/ui-screenshots.mjs --base http://127.0.0.1:5173 --out ../artifacts/ui/after --tag after
 import { createRequire } from 'node:module'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { execSync } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -24,6 +25,17 @@ function arg(name, fallback) {
 const base = arg('base', 'http://127.0.0.1:5173').replace(/\/$/, '')
 const out = resolve(arg('out', 'artifacts/ui/after'))
 const tag = arg('tag', 'after')
+function gitValue(command) {
+  try {
+    return execSync(command, { cwd: dirname(fileURLToPath(import.meta.url)), stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString()
+      .trim()
+  } catch {
+    return ''
+  }
+}
+const codeCommit = process.env.PDM_CODE_COMMIT || gitValue('git rev-parse HEAD')
+const codeBranch = process.env.PDM_CODE_BRANCH || gitValue('git rev-parse --abbrev-ref HEAD')
 const password = process.env.PDM_SEED_PASSWORD || 'password123'
 const pages = [
   ['dashboard', '/dashboard'],
@@ -59,7 +71,10 @@ try {
     index.push({ name, path, file: `${tag}/${name}.png`, url: page.url(), capturedAt: new Date().toISOString() })
     console.log(`SHOT ${name} -> ${file}`)
   }
-  await writeFile(`${out}/index.json`, `${JSON.stringify({ tag, base, capturedAt: new Date().toISOString(), pages: index }, null, 2)}\n`)
+  await writeFile(
+    `${out}/index.json`,
+    `${JSON.stringify({ tag, base, codeCommit, codeBranch, capturedAt: new Date().toISOString(), pages: index }, null, 2)}\n`
+  )
 } finally {
   await context.close()
   await browser.close()

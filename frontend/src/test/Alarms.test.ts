@@ -127,7 +127,7 @@ describe('告警中心', () => {
 
     await user.click(screen.getAllByText('详情')[0])
     const dialog = await screen.findByTestId('modal')
-    expect(dialog).toHaveTextContent('健康扣分')
+    expect(dialog).toHaveTextContent('健康影响')
     expect(dialog).not.toHaveTextContent('dedup-key-7')
     await user.type(screen.getByLabelText(/处理说明/), '已现场复位')
     await user.click(screen.getByTestId('alarm-handle-submit'))

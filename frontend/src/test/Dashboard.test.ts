@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/svelte'
+import { render, screen, waitFor, within } from '@testing-library/svelte'
+import userEvent from '@testing-library/user-event'
 import Dashboard from '../views/Dashboard.svelte'
 import { listAlarms } from '../api/alarms'
 import { getMonitorOverview, listMonitorDevices } from '../api/monitor'
@@ -101,5 +102,30 @@ describe('运行总览', () => {
     expect(screen.queryByTestId('dashboard-monitor-cards')).not.toBeInTheDocument()
     expect(screen.queryByText('MEMORY')).not.toBeInTheDocument()
     expect(screen.getAllByText('暂无历史数据').length).toBeGreaterThan(0)
+  })
+
+  it('健康趋势支持 2 小时实时与 24 小时聚合切换', async () => {
+    const user = userEvent.setup()
+    setTestAuth({ permissions: ['stats:read', 'monitor:read', 'alarm:read'] })
+    vi.mocked(getMonitorOverview).mockResolvedValue({
+      generatedAt: '2026-01-02T08:00:00Z',
+      deviceTotal: 5,
+      onlineCount: 4,
+      offlineCount: 1,
+      openAlarmCount: 2,
+      criticalAlarmCount: 1,
+      healthAvg: 78.5,
+      pointsTotal: 12
+    })
+    render(Dashboard)
+
+    await screen.findByTestId('dashboard-monitor-cards')
+    await waitFor(() => expect(getHealthTrend).toHaveBeenCalledWith('24h'))
+    const twoHour = screen.getByTestId('health-range-2h')
+    expect(twoHour).toHaveAttribute('aria-pressed', 'false')
+    await user.click(twoHour)
+    await waitFor(() => expect(getHealthTrend).toHaveBeenCalledWith('2h'))
+    expect(twoHour).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('health-range-24h')).toHaveAttribute('aria-pressed', 'false')
   })
 })
