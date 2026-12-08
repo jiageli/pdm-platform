@@ -11,7 +11,6 @@
 
 <header class="page-header">
   <div>
-    {#if eyebrow}<div class="crumb" style="margin-bottom:4px">{eyebrow}</div>{/if}
     <h1 class="page-title">{title}</h1>
     {#if subtitle}<p class="page-subtitle">{subtitle}</p>{/if}
   </div>

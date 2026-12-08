@@ -262,7 +262,7 @@
         regeneratedFrom: message.regeneratedFrom || message.id
       }
       messages = messages.map((item) => (item.id === message.id ? replacement : item))
-      notify('success', `已重新生成答案（保留版本链 ${replacement.regeneratedFrom}）`)
+      notify('success', '已重新生成答案')
     } catch (err) {
       notify('error', isApiError(err) ? err.display() : '重新生成失败')
     } finally {
@@ -318,7 +318,7 @@
     <header class="card-header">
       <div>
         <div class="card-title">我的会话</div>
-        <div class="card-subtle">owner 私有 · 分页</div>
+        <div class="card-subtle">仅自己可见</div>
       </div>
       {#if sessions}<span class="badge badge-gray">{sessions.total}</span>{/if}
     </header>
@@ -368,7 +368,7 @@
       <div>
         <div class="card-title">{currentSession?.title || (selectedId ? `会话 #${selectedId}` : '新提问')}</div>
         <div class="card-subtle">
-          {#if selectedId}会话 #{selectedId} · 消息 {msgTotal} 条 · page {msgPage}{:else}未选择会话，提问后自动新建{/if}
+          {#if selectedId}共 {msgTotal} 条消息{:else}未选择会话，提问后自动新建{/if}
         </div>
       </div>
       {#if selectedId}
@@ -459,7 +459,7 @@
                   >
                     {message.feedbackRating === 'NOT_HELPFUL' ? '已踩' : '无用'}
                   </button>
-                  {#if message.regeneratedFrom}<span class="cell-muted">版本链 ← {message.regeneratedFrom}</span>{/if}
+                  
                 </div>
               {/if}
             </div>
