@@ -195,10 +195,7 @@
   const healthWindowLabel = $derived(healthRange === '2h' ? '近 2 小时' : '近 24 小时')
   const healthAxisLabels = $derived(
     trendPoints.map((point) =>
-      new Date(point.ts).toLocaleTimeString('zh-CN', {
-        hour: '2-digit',
-        minute: healthRange === '2h' ? '2-digit' : undefined
-      })
+      new Date(point.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
     )
   )
   const healthAlarms = $derived.by(() => {
