@@ -31,6 +31,18 @@
     items: NavItem[]
   }
 
+
+  // 服务端菜单 icon 为英文标识（dashboard/monitor/alarm…），直接当文本会溢出压住中文标签
+  const ICON_GLYPHS: Record<string, string> = {
+    pdm: 'P', dashboard: '▦', monitor: '◉', alarm: '⚠', equipment: '⚙', parameter: '≡',
+    sensor: '◈', point: '◆', import: '⇄', workorder: '🛠', fault: '✖', hazard: '△',
+    ai: '✦', knowledge: '📖', audit: '📋', integration: '🔗', org: '🏢', user: '👤', menu: '☰'
+  }
+  function iconGlyph(icon?: string | null): string {
+    if (!icon) return '•'
+    return ICON_GLYPHS[String(icon).toLowerCase()] || '•'
+  }
+
   const staticGroups: NavGroup[] = [
     {
       label: '概览',
@@ -133,7 +145,7 @@
                 go(item.path)
               }}
             >
-              <span class="nav-icon" aria-hidden="true">{item.icon}</span>
+              <span class="nav-icon" aria-hidden="true">{iconGlyph(item.icon)}</span>
               {item.label}
             </a>
           </li>

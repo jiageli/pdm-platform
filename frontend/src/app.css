@@ -207,6 +207,9 @@ button:disabled {
 }
 
 .nav-icon {
+  flex: 0 0 18px;
+  overflow: hidden;
+  white-space: nowrap;
   width: 20px;
   flex: 0 0 20px;
   text-align: center;
