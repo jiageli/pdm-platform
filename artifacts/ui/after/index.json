@@ -1,79 +1,79 @@
 {
   "tag": "after",
   "base": "http://127.0.0.1:5173",
-  "codeCommit": "",
-  "codeBranch": "",
-  "capturedAt": "2026-12-08T10:35:13.672Z",
+  "codeCommit": "18822ee87862659aedd3eeef6d62efdbe6cfaf84",
+  "codeBranch": "p1-frontend-prototype-alignment-12081710",
+  "capturedAt": "2026-12-08T10:37:52.969Z",
   "pages": [
     {
       "name": "dashboard",
       "path": "/dashboard",
       "file": "after/dashboard.png",
       "url": "http://127.0.0.1:5173/dashboard",
-      "capturedAt": "2026-12-08T10:34:56.640Z"
+      "capturedAt": "2026-12-08T10:37:35.921Z"
     },
     {
       "name": "alarms",
       "path": "/alarms",
       "file": "after/alarms.png",
       "url": "http://127.0.0.1:5173/alarms",
-      "capturedAt": "2026-12-08T10:34:58.658Z"
+      "capturedAt": "2026-12-08T10:37:37.948Z"
     },
     {
       "name": "faults",
       "path": "/faults",
       "file": "after/faults.png",
       "url": "http://127.0.0.1:5173/faults",
-      "capturedAt": "2026-12-08T10:35:00.536Z"
+      "capturedAt": "2026-12-08T10:37:39.808Z"
     },
     {
       "name": "hazards",
       "path": "/hazards",
       "file": "after/hazards.png",
       "url": "http://127.0.0.1:5173/hazards",
-      "capturedAt": "2026-12-08T10:35:02.398Z"
+      "capturedAt": "2026-12-08T10:37:41.659Z"
     },
     {
       "name": "monitor",
       "path": "/monitor",
       "file": "after/monitor.png",
       "url": "http://127.0.0.1:5173/monitor",
-      "capturedAt": "2026-12-08T10:35:04.290Z"
+      "capturedAt": "2026-12-08T10:37:43.534Z"
     },
     {
       "name": "equipments",
       "path": "/equipments",
       "file": "after/equipments.png",
       "url": "http://127.0.0.1:5173/equipments",
-      "capturedAt": "2026-12-08T10:35:06.152Z"
+      "capturedAt": "2026-12-08T10:37:45.399Z"
     },
     {
       "name": "health",
       "path": "/equipments/1/health",
       "file": "after/health.png",
       "url": "http://127.0.0.1:5173/equipments/1/health",
-      "capturedAt": "2026-12-08T10:35:08.054Z"
+      "capturedAt": "2026-12-08T10:37:47.285Z"
     },
     {
       "name": "qa",
       "path": "/ai/qa",
       "file": "after/qa.png",
       "url": "http://127.0.0.1:5173/ai/qa",
-      "capturedAt": "2026-12-08T10:35:09.948Z"
+      "capturedAt": "2026-12-08T10:37:49.193Z"
     },
     {
       "name": "knowledge",
       "path": "/knowledge",
       "file": "after/knowledge.png",
       "url": "http://127.0.0.1:5173/knowledge",
-      "capturedAt": "2026-12-08T10:35:11.800Z"
+      "capturedAt": "2026-12-08T10:37:51.081Z"
     },
     {
       "name": "algorithm",
       "path": "/algorithms?tab=threshold",
       "file": "after/algorithm.png",
       "url": "http://127.0.0.1:5173/algorithms?tab=threshold",
-      "capturedAt": "2026-12-08T10:35:13.672Z"
+      "capturedAt": "2026-12-08T10:37:52.969Z"
     }
   ]
 }
