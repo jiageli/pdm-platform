@@ -611,7 +611,7 @@ type MechanismResult struct {
 	Condition         string               `json:"condition"`
 	DiagnosisEligible bool                 `json:"diagnosisEligible"`
 	Faults            []MechanismCandidate `json:"faults"`
-	Notes             []string             `json:"notes"`
+	Notes             []string             `json:"notes,omitempty"`
 	Source            string               `json:"source"`
 	FallbackReason    string               `json:"fallbackReason,omitempty"`
 }

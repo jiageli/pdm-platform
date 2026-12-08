@@ -307,6 +307,11 @@ func (s *Service) resolveAdviceContext(ctx context.Context, p *auth.Principal, i
 			return out, model.NewError(500, model.CodeInternal, "查询故障失败")
 		}
 		out.Fault = &f
+		if len(out.Mechanism.Faults) == 0 {
+			if m, ok := s.latestEligibleMechanism(ctx, f.EquipmentID); ok {
+				out.Mechanism = m
+			}
+		}
 		feq, aerr := s.loadEquipmentInScope(ctx, p, f.EquipmentID.String())
 		if aerr != nil {
 			return out, aerr
@@ -318,13 +323,15 @@ func (s *Service) resolveAdviceContext(ctx context.Context, p *auth.Principal, i
 		if f.MechanismMode == model.MechanismModeManual || f.Source == model.FaultSourceManual || f.Confidence < 0.60 {
 			return out, model.MechanismRequired("该故障没有机理结论，请先诊断后再生成建议")
 		}
-		out.Mechanism = model.MechanismResult{
-			Mode: f.MechanismMode, Mock: f.MechanismMode != model.MechanismModeModel,
-			ModelVersion: f.ModelVersion, Condition: "ALARM", DiagnosisEligible: true,
-			Faults: []model.MechanismCandidate{{
-				FaultCode: f.FaultCode, Name: f.FaultName, Probability: f.Confidence,
-				ConfidenceLabel: f.ConfidenceLabel, Severity: f.Severity, Evidence: []string(f.Evidence),
-			}}, Source: f.Source,
+		if len(out.Mechanism.Faults) == 0 {
+			out.Mechanism = model.MechanismResult{
+				Mode: f.MechanismMode, Mock: f.MechanismMode != model.MechanismModeModel,
+				ModelVersion: f.ModelVersion, Condition: "ALARM", DiagnosisEligible: true,
+				Faults: []model.MechanismCandidate{{
+					FaultCode: f.FaultCode, Name: f.FaultName, Probability: f.Confidence,
+					ConfidenceLabel: f.ConfidenceLabel, Severity: f.Severity, Evidence: []string(f.Evidence),
+				}}, Source: f.Source,
+			}
 		}
 	}
 	if in.AlarmID != "" {
@@ -348,6 +355,11 @@ func (s *Service) resolveAdviceContext(ctx context.Context, p *auth.Principal, i
 			return out, model.FieldError("alarmId", "MISMATCH", "alarmId 与其他来源不属于同一设备")
 		}
 		out.Equipment = aeq
+		if len(out.Mechanism.Faults) == 0 {
+			if m, ok := s.latestEligibleMechanism(ctx, aeq.ID); ok {
+				out.Mechanism = m
+			}
+		}
 		if out.Mechanism.Faults == nil {
 			p := 0.60
 			switch a.Level {
@@ -518,6 +530,28 @@ func actionsFor(code, equipment string) []model.SuggestionAction {
 	return out
 }
 
+
+// latestEligibleMechanism 取该设备最近一次有效诊断的机理结论。
+// 故障/告警入口本身不带工况，直接合成 mechanism 会让 AI 只能给通用建议；
+// 复用最近有效诊断后即可正常调用模型。
+func (s *Service) latestEligibleMechanism(ctx context.Context, equipmentID model.ID) (model.MechanismResult, bool) {
+	var d model.AIDiagnosis
+	if err := s.Store.DB.WithContext(ctx).Where("equipment_id = ?", equipmentID).Order("id desc").First(&d).Error; err != nil {
+		return model.MechanismResult{}, false
+	}
+	if d.MechanismJSON == "" {
+		return model.MechanismResult{}, false
+	}
+	var m model.MechanismResult
+	if err := json.Unmarshal([]byte(d.MechanismJSON), &m); err != nil {
+		return model.MechanismResult{}, false
+	}
+	if !m.DiagnosisEligible || len(m.Faults) == 0 {
+		return model.MechanismResult{}, false
+	}
+	return m, true
+}
+
 func (s *Service) GenerateAdvice(ctx context.Context, p *auth.Principal, in model.AdviceGenerateRequest, m Meta, attempt int) (model.AdviceOut, *model.AppError) {
 	actx, aerr := s.resolveAdviceContext(ctx, p, in)
 	if aerr != nil {
@@ -583,7 +617,7 @@ func (s *Service) GenerateAdvice(ctx context.Context, p *auth.Principal, in mode
 				if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "deadline") {
 					code = "LLM_TIMEOUT"
 				}
-				result = localAdvice(actx, hits, "AI 生成失败："+code+"，已返回规则建议", model.AiStatusDegraded)
+				result = localAdvice(actx, hits, "AI 服务暂不可用："+code+"，已返回规则建议", model.AiStatusDegraded)
 			} else if res.Status == model.AiStatusBlocked {
 				result = adviceResult{status: model.AiStatusBlocked, source: model.AiSourceRules, modelVersion: "safety-guard-v1",
 					analysis: "请求命中安全规则，已拦截，未生成危险操作步骤。", safetyNotice: ai.SafetyNotice(inputText),
