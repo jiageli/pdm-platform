@@ -148,11 +148,9 @@ func (a *API) alarmChanges(w http.ResponseWriter, r *http.Request, p *auth.Princ
 }
 
 func (a *API) alarmStream(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		writeError(w, r, model.NewError(500, model.CodeInternal, "当前服务器不支持 SSE"))
-		return
-	}
+	// 用 ResponseController 穿透中间件包装；某些包装实现不暴露 http.Flusher，
+	// 直接类型断言会误判为"不支持 SSE"。
+	rc := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -176,7 +174,7 @@ func (a *API) alarmStream(w http.ResponseWriter, r *http.Request, p *auth.Princi
 			}
 		}
 		since = next
-		flusher.Flush()
+		_ = rc.Flush()
 		return true
 	}
 	if !writeEvents() {
@@ -198,7 +196,7 @@ func (a *API) alarmStream(w http.ResponseWriter, r *http.Request, p *auth.Princi
 			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
 				return
 			}
-			flusher.Flush()
+			_ = rc.Flush()
 		}
 	}
 }

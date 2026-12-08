@@ -262,14 +262,27 @@ func (s *Service) callQA(ctx context.Context, question string, kbCodes []string,
 					}
 				}
 				if len(cites) == 0 {
-					fb := s.extractiveFallback(hits, "AI 生成失败：CITATION_OUT_OF_SCOPE（有效引用为 0），已返回知识库摘录")
-					fb.llmCalled = res.LlmCalled
-					fb.reasonCode = "CITATION_OUT_OF_SCOPE"
-					return fb
+					// 模型给了回答但没有可用的本次命中引用：保留回答（标注为无引用），
+					// 不用知识库摘录整条替换，避免出现"问答不可用"的观感。
+					return qaGenerated{status: model.AiStatusOK, source: model.AiSourceModel,
+						answer: answer + "（本次回答未带可引用片段，仅供参考）",
+						citationMode: model.CitationModeGeneral, llmCalled: res.LlmCalled,
+						modelVersion: res.ModelVersion, safetyNotice: res.SafetyNotice}
 				}
 				safety := ai.CheckOutput(answer)
+				// 仅"危险操作"硬拦截；绝对化措辞/越界提示改为追加安全提示，
+				// 避免模型正常回答（如"保证润滑"）把整条回答降级成知识库摘录。
+				onlyAbsolute := safety.OK
 				if !safety.OK {
-					fb := s.extractiveFallback(hits, "AI 生成失败：SAFETY_CHECK_FAILED，已返回知识库摘录")
+					onlyAbsolute = true
+					for _, c := range safety.Categories {
+						if c == "DANGEROUS_OPERATION" {
+							onlyAbsolute = false
+						}
+					}
+				}
+				if !safety.OK && !onlyAbsolute {
+					fb := s.extractiveFallback(hits, "AI 生成失败：内容含危险操作，已返回知识库摘录")
 					fb.llmCalled = res.LlmCalled
 					fb.reasonCode = "SAFETY_CHECK_FAILED"
 					return fb
