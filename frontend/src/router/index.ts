@@ -38,6 +38,7 @@ export const ROUTES: RouteDef[] = [
   { path: '/equipments/:id/archive', name: 'equipment-archive', permission: 'archive:read' },
   { path: '/ai/qa', name: 'qa', permission: 'ai:ask' },
   { path: '/knowledge', name: 'knowledge', permission: 'knowledge:read' },
+  { path: '/algorithms', name: 'algorithms', permission: 'threshold:read' },
   { path: '/audits', name: 'audits', permission: 'audit:read' },
   { path: '/integration', name: 'integration', permission: 'integration:read' },
   { path: '/platform/integration', name: 'integration', permission: 'integration:read' }

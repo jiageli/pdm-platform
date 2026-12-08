@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { isApiError } from '../api/client'
+  import { listEquipments } from '../api/equipments'
   import { getHealthHistory, getHealthReport, getHealthSnapshot } from '../api/p1'
-  import type { HealthChange, HealthDeduction, HealthReport, HealthSnapshot, Page } from '../api/types'
+  import type { Equipment, HealthChange, HealthDeduction, HealthReport, HealthSnapshot, Page, Threshold } from '../api/types'
+  import DeviceTree from '../components/DeviceTree.svelte'
   import EmptyState from '../components/EmptyState.svelte'
   import ErrorState from '../components/ErrorState.svelte'
   import LoadingState from '../components/LoadingState.svelte'
@@ -26,6 +28,13 @@
   let page = $state(1)
   let size = $state(20)
   let windowDays = $state(30)
+  let equipmentOptions = $state<Equipment[]>([])
+
+  const healthThresholds: Threshold[] = [
+    { level: 'WARNING', direction: 'HIGH', op: 'GT', value: 90, durationPoints: 1, enabled: true },
+    { level: 'ALARM', direction: 'HIGH', op: 'GT', value: 70, durationPoints: 1, enabled: true },
+    { level: 'CRITICAL', direction: 'HIGH', op: 'GT', value: 60, durationPoints: 1, enabled: true }
+  ]
 
   const healthSeries = $derived(
     (history?.items || []).length > 0
@@ -102,15 +111,23 @@
     }
   }
 
-  onMount(load)
+  async function loadEquipments(): Promise<void> {
+    if (!can('equipment:read')) return
+    try {
+      equipmentOptions = (await listEquipments({ page: 1, size: 200 })).items
+    } catch {
+      equipmentOptions = []
+    }
+  }
+
+  onMount(() => {
+    void load()
+    void loadEquipments()
+  })
 
   function changePage(next: number): void {
     page = next
     void loadHistory()
-  }
-
-  function requestIdOf(err: unknown): string {
-    return isApiError(err) ? err.requestId : ''
   }
 </script>
 
@@ -126,6 +143,14 @@
   <button type="button" class="btn btn-sm" onclick={load} disabled={loading}>刷新</button>
 </PageHeader>
 
+<div class="health-layout">
+  <DeviceTree
+    title="设备树"
+    items={equipmentOptions.map((item) => ({ id: item.id, name: item.name, code: item.code, healthStatus: item.healthStatus, online: item.status === 'RUNNING' }))}
+    selectedId={id}
+    onselect={(nextId) => navigate(`/equipments/${nextId}/health`)}
+  />
+  <div>
 {#if loading && !snapshot}
   <LoadingState label="正在聚合健康快照与诊断报告…" rows={5} />
 {:else if error && !snapshot}
@@ -164,6 +189,7 @@
         title="健康度趋势"
         subtitle="按时间顺序展示健康分变化"
         series={healthSeries}
+        thresholds={healthThresholds}
         emptyTitle="暂无健康分变化"
         emptyHint="故障或隐患扣分、关闭回补后自动展示趋势。"
       />
@@ -270,6 +296,14 @@
           {#if report?.disclaimer}<div class="timeline-note" style="margin-top:8px"><span>ⓘ</span><span>{report.disclaimer}</span></div>{/if}
         </div>
       </section>
+
+      <section class="card">
+        <header class="card-header"><div class="card-title">反馈修正</div></header>
+        <div class="card-pad">
+          <div class="field-hint">若评估结果与现场情况不符，可提交修正意见；反馈提交接口由平台统一维护，当前入口暂未开放。</div>
+          <button type="button" class="btn btn-sm" disabled title="由平台统一维护" style="margin-top:10px">评估有误</button>
+        </div>
+      </section>
     </div>
   </div>
 
@@ -295,8 +329,8 @@
   {/if}
 {:else}
   <div class="card">
-    <EmptyState icon="♡" title="暂无健康数据" description="设备可能尚未建立健康快照。">
-      {#if historyError && requestIdOf(historyError)}<span class="cell-muted">requestId: {requestIdOf(historyError)}</span>{/if}
-    </EmptyState>
+    <EmptyState icon="♡" title="暂无健康数据" description="设备可能尚未建立健康快照。" />
   </div>
 {/if}
+  </div>
+</div>

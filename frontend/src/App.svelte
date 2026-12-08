@@ -35,6 +35,7 @@
   import EquipmentArchive from './views/EquipmentArchive.svelte'
   import QaChat from './views/QaChat.svelte'
   import Knowledge from './views/Knowledge.svelte'
+  import Algorithm from './views/Algorithm.svelte'
   import SsoCallback from './views/SsoCallback.svelte'
   import IntegrationStatus from './views/IntegrationStatus.svelte'
 
@@ -72,6 +73,7 @@
     'equipment-archive': '运行档案',
     qa: '智能问答',
     knowledge: '知识库',
+    algorithms: '算法管理',
     audits: '审计日志',
     integration: '系统管理',
     'sso-callback': '平台登录',
@@ -189,6 +191,8 @@
       <QaChat />
     {:else if match.route?.name === 'knowledge'}
       <Knowledge />
+    {:else if match.route?.name === 'algorithms'}
+      <Algorithm />
     {:else if match.route?.name === 'audits'}
       <Audits />
     {:else if match.route?.name === 'integration'}

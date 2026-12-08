@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { getMonitorOverview, listMonitorDevices } from '../api/monitor'
   import type { AlarmLevel, MonitorDevice, MonitorDevicePage, MonitorOverview } from '../api/types'
+  import DeviceTree from '../components/DeviceTree.svelte'
   import EmptyState from '../components/EmptyState.svelte'
   import ErrorState from '../components/ErrorState.svelte'
   import LoadingState from '../components/LoadingState.svelte'
@@ -174,7 +175,13 @@
   </div>
 {/if}
 
-<section class="card" style="margin-top:14px">
+<div class="monitor-layout">
+  <DeviceTree
+    title="设备树"
+    items={rows.map((device) => ({ id: device.id, name: device.name, code: device.code, healthStatus: device.healthStatus, online: device.online, alarmFlag: device.alarmFlag }))}
+    onselect={(id) => navigate(`/monitor/devices/${id}`)}
+  />
+  <section class="card" style="margin-top:0">
   <form class="filter-bar" onsubmit={search}>
     <div class="field" style="min-width:180px">
       <label for="monitor-keyword">设备编号 / 名称</label>
@@ -233,78 +240,52 @@
       {/if}
     </EmptyState>
   {:else if data}
-    <div class="table-wrap">
-      <table class="data-table" data-testid="monitor-table">
-        <thead>
-          <tr>
-            <th>在线</th>
-            <th>设备</th>
-            <th>运行状态</th>
-            <th>健康分 / 等级</th>
-            <th>告警标识</th>
-            <th>工况</th>
-            <th>最后更新时间</th>
-            <th style="width:150px">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each rows as device (device.id)}
-            <tr
-              data-testid="monitor-row"
-              class:row-offline={!device.online}
-              class:row-alarm={device.alarmFlag}
-              title={device.online ? '在线' : `离线：${formatRelativeTime(device.lastSeenAt)}`}
-            >
-              <td>
-                <span class="online-pill" class:online={device.online} class:offline={!device.online} data-testid="online-pill">
-                  <span class="online-dot" aria-hidden="true"></span>{device.online ? '在线' : '离线'}
-                </span>
-              </td>
-              <td>
-                <div class="cell-strong cell-mono">{device.code}</div>
-                <div class="cell-muted">{device.name}</div>
-              </td>
-              <td>
-                <span class="badge badge-blue">{equipmentStatusLabels[device.status] || device.status}</span>
-              </td>
-              <td>
-                <div class="score-cell">
-                  <span class="badge {healthScoreClass(device.healthScore)}" data-testid="health-score">{device.healthScore}</span>
-                  <span class="cell-muted">{healthStatusLabels[device.healthStatus] || device.healthStatus}</span>
-                </div>
-              </td>
-              <td>
-                {#if device.alarmFlag}
-                  <span class="badge {alarmLevelClass(device.highestAlarmLevel)}" data-testid="alarm-flag">
-                    {device.highestAlarmLevel ? alarmLevelLabels[device.highestAlarmLevel] : '有告警'} · {device.openAlarmCount}
-                  </span>
-                {:else}
-                  <span class="badge badge-gray">无</span>
-                {/if}
-              </td>
-              <td>
-                <span class="cell-muted">{conditionLabels[device.condition] || device.condition}</span>
-                {#if !device.diagnosisEligible}<span class="badge badge-gray" style="margin-left:4px">仅展示</span>{/if}
-              </td>
-              <td class="cell-muted">
-                <div>{formatDateTime(device.lastSeenAt)}</div>
-                <div class="cell-mono" style="font-size: var(--font-size-xs)">{formatRelativeTime(device.lastSeenAt)}</div>
-              </td>
-              <td>
-                <div class="cell-actions">
-                  <button type="button" class="btn-link" onclick={() => navigate(`/monitor/devices/${device.id}`)}>监测详情</button>
-                  {#if can('alarm:read')}
-                    <button type="button" class="btn-link" onclick={() => navigate(`/alarms?deviceId=${device.id}`)}>告警</button>
-                  {/if}
-                </div>
-              </td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
+    <div class="monitor-card-grid" data-testid="monitor-table">
+      {#each rows as device (device.id)}
+        <button
+          type="button"
+          class="monitor-card"
+          class:fault={device.healthStatus === 'FAULT' || device.healthStatus === 'SEVERE_FAULT'}
+          class:row-offline={!device.online}
+          class:row-alarm={device.alarmFlag}
+          data-testid="monitor-row"
+          title={device.online ? '在线' : `离线：${formatRelativeTime(device.lastSeenAt)}`}
+          onclick={() => navigate(`/monitor/devices/${device.id}`)}
+        >
+          <div class="monitor-card-head">
+            <div>
+              <div class="monitor-card-title">{device.name}</div>
+              <div class="monitor-card-sub">{device.code} · {conditionLabels[device.condition] || '工况未知'}</div>
+            </div>
+            <div class="monitor-card-badges">
+              <span class="badge badge-blue">{equipmentStatusLabels[device.status] || '运行'}</span>
+              <span class="online-pill" class:online={device.online} class:offline={!device.online} data-testid="online-pill">
+                <span class="online-dot" aria-hidden="true"></span>{device.online ? '在线' : '离线'}
+              </span>
+            </div>
+          </div>
+          <div class="monitor-card-photo" aria-hidden="true">⚙</div>
+          <div class="monitor-card-foot">
+            <span>
+              健康度
+              <span class="badge {healthScoreClass(device.healthScore)}" data-testid="health-score">{device.healthScore}%</span>
+              <span class="cell-muted">{healthStatusLabels[device.healthStatus] || '—'}</span>
+            </span>
+            {#if device.alarmFlag}
+              <span class="badge {alarmLevelClass(device.highestAlarmLevel)}" data-testid="alarm-flag">
+                {device.highestAlarmLevel ? alarmLevelLabels[device.highestAlarmLevel] : '有告警'} · {device.openAlarmCount}
+              </span>
+            {:else}
+              <span class="badge badge-gray">无告警</span>
+            {/if}
+          </div>
+        </button>
+      {/each}
     </div>
     <Pagination page={data.page} size={data.size} total={data.total} onpage={changePage} />
   {:else}
     <EmptyState icon="◌" title="暂无监测数据" description="请调整筛选条件后重试。" />
   {/if}
 </section>
+</div>
+

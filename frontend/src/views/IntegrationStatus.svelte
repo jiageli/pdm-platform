@@ -62,7 +62,7 @@
       )
     } catch (err) {
       probeError = err
-      notify('error', isApiError(err) ? err.display() : '模型探活失败', isApiError(err) ? err.requestId : '')
+      notify('error', isApiError(err) ? err.display() : '模型探活失败')
     } finally {
       probing = false
     }
@@ -186,7 +186,6 @@
         <div class="health-row"><span class="health-label">最近探活</span><span class="cell-muted">{formatDateTime(status.model.lastProbeAt)}</span></div>
         <div class="health-row"><span class="health-label">最近成功</span><span class="cell-muted">{formatDateTime(status.model.lastSuccessAt)}</span></div>
         <div class="health-row"><span class="health-label">冷却截止</span><span class="cell-muted">{formatDateTime(status.model.cooldownUntil)}</span></div>
-        <div class="health-row"><span class="health-label">模型版本</span><span class="cell-mono">{status.model.modelVersion || '—'}</span></div>
         {#if status.model.circuit !== 'CLOSED'}
           <div class="warn-banner" style="margin-top:8px">
             自动建议已暂停：任务保留待处理，不调用模型、不生成未经确认的建议。
@@ -195,7 +194,6 @@
         {#if probeError}
           <div class="form-error" role="alert" style="margin-top:8px" data-testid="integration-probe-error">
             {isApiError(probeError) ? probeError.message : '探活失败'}
-            {#if isApiError(probeError) && probeError.requestId}<span class="request-id">requestId: {probeError.requestId}</span>{/if}
           </div>
         {/if}
       </div>
@@ -227,7 +225,6 @@
   {#if error}
     <div class="warn-banner" style="margin-top:14px" data-testid="integration-refresh-error">
       自动刷新失败，当前展示上次结果：{isApiError(error) ? error.message : '网络异常'}
-      {#if isApiError(error) && error.requestId}<span class="request-id">requestId: {error.requestId}</span>{/if}
     </div>
   {/if}
 {/if}

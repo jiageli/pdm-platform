@@ -150,7 +150,7 @@ describe('mock API 页面流程（真实 HTTP + axios + Svelte 页面）', () =>
     render(App)
 
     expect(await screen.findByTestId('alarm-table', {}, { timeout: 8000 })).toBeInTheDocument()
-    await user.click(screen.getAllByText('详情')[0])
+    await user.click(screen.getAllByText('查看')[0])
     const dialog = await screen.findByTestId('modal')
     await waitFor(() => expect(dialog).toHaveTextContent('阈值告警'), { timeout: 8000 })
     await user.type(screen.getByLabelText(/处理说明/), '页面联调已处理')

@@ -47,6 +47,7 @@
   let askError = $state<unknown>(null)
   let kbOptions = $state<KnowledgeBase[]>([])
   let selectedKbs = $state<string[]>([])
+  const suggestions = ['轴承温度持续升高怎么处理？', '振动超标有哪些常见原因？', '如何制定停机检修计划？']
   let webEnabled = $state(false)
 
   let deleteOpen = $state(false)
@@ -106,13 +107,13 @@
 
   async function loadMessages(nextPage: number): Promise<void> {
     if (!selectedId) return
-    const requestId = ++messageRequest
+    const seq = ++messageRequest
     const sessionId = selectedId
     msgLoading = true
     msgError = null
     try {
       const result = await listQaMessages(sessionId, { page: nextPage, size: PAGE_SIZE })
-      if (requestId !== messageRequest || sessionId !== selectedId) return
+      if (seq !== messageRequest || sessionId !== selectedId) return
       if (nextPage === 1) {
         messages = result.items
         msgPage = 1
@@ -125,9 +126,9 @@
       msgTotal = result.total
       initialLoaded = true
     } catch (err) {
-      if (requestId === messageRequest && sessionId === selectedId) msgError = err
+      if (seq === messageRequest && sessionId === selectedId) msgError = err
     } finally {
-      if (requestId === messageRequest && sessionId === selectedId) msgLoading = false
+      if (seq === messageRequest && sessionId === selectedId) msgLoading = false
     }
   }
 
@@ -179,7 +180,6 @@
       citations: answer.citations || [],
       status: answer.status,
       source: answer.source,
-      modelVersion: answer.modelVersion,
       degraded: answer.degraded,
       degradedReason: answer.degradedReason,
       createdAt: answer.generatedAt
@@ -294,9 +294,6 @@
       : [...selectedKbs, code]
   }
 
-  function requestIdOf(err: unknown): string {
-    return isApiError(err) ? err.requestId : ''
-  }
 </script>
 
 <ModelCircuitBanner />
@@ -378,11 +375,16 @@
 
     <div class="qa-messages" data-testid="qa-messages">
       {#if !selectedId && messages.length === 0}
-        <EmptyState
-          icon="✦"
-          title="问点什么吧"
-          description="例如「轴承温度高怎么处理」。仅检索所选知识库；引用来自本次命中片段。"
-        />
+        <div class="qa-empty" data-testid="qa-empty">
+          <div class="qa-empty-icon" aria-hidden="true">✦</div>
+          <div class="state-title">你可以这样问我</div>
+          <p class="state-desc">仅检索所选知识库；引用来自本次命中片段。</p>
+          <div class="qa-suggestions">
+            {#each suggestions as item (item)}
+              <button type="button" class="ai-suggestion" onclick={() => { question = item }}>{item}</button>
+            {/each}
+          </div>
+        </div>
       {:else if msgLoading && messages.length === 0}
         <LoadingState label="正在加载消息历史…" rows={4} />
       {:else if msgError && messages.length === 0}
@@ -508,7 +510,6 @@
       {#if askError}
         <div class="form-error" role="alert" data-testid="qa-error">
           {isApiError(askError) ? askError.message : '提问失败'}
-          {#if requestIdOf(askError)}<span class="request-id">requestId: {requestIdOf(askError)}</span>{/if}
         </div>
       {/if}
       <div class="field-hint">

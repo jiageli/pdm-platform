@@ -211,9 +211,6 @@
         {#if isApiError(saveError) && saveError.code === 'VERSION_CONFLICT'}
           <div style="margin-top:4px">记录已被其他用户修改，请返回详情刷新后重试。</div>
         {/if}
-        {#if isApiError(saveError) && saveError.requestId}
-          <span class="request-id">requestId: {saveError.requestId}</span>
-        {/if}
       </div>
     </div>
   {/if}

@@ -18,11 +18,9 @@
   const idpError = queryParam('error') || ''
   const idpErrorDescription = queryParam('error_description') || ''
 
-  const errorCode = $derived(isApiError(error) ? error.code : '')
   const errorMessage = $derived(
     isApiError(error) ? error.message : error instanceof Error ? error.message : 'SSO 登录失败'
   )
-  const requestId = $derived(isApiError(error) ? error.requestId : '')
 
   async function exchange(): Promise<void> {
     if (started) return
@@ -81,11 +79,6 @@
           <div class="state-icon" style="color:var(--red);background:var(--red-soft)" aria-hidden="true">!</div>
           <div class="state-title">平台登录未完成</div>
           <p class="state-desc">{missingTicket ? '缺少 ticket，未建立会话。' : errorMessage}</p>
-          {#if errorCode || requestId}
-            <div class="cell-mono" style="font-size: var(--font-size-xs);color:var(--ink-muted);word-break:break-all;text-align:center">
-              {#if errorCode}错误码：{errorCode}{/if}{#if errorCode && requestId} · {/if}{#if requestId}requestId：{requestId}{/if}
-            </div>
-          {/if}
           <div class="state-actions">
             <button type="button" class="btn btn-primary btn-sm" onclick={backToLogin} data-testid="sso-back-login">
               返回账号登录

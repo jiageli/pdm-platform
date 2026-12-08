@@ -82,7 +82,7 @@
     } catch (err) {
       saveError = err
       if (isApiError(err) && err.code === 'VERSION_CONFLICT') {
-        notify('error', '阈值已被其他用户修改，请刷新后重试', err.requestId)
+        notify('error', '阈值已被其他用户修改，请刷新后重试')
       }
     } finally {
       saving = false
@@ -119,7 +119,6 @@
         {#if isApiError(saveError) && saveError.field}
           <div style="margin-top:4px">冲突字段：{saveError.field}</div>
         {/if}
-        {#if isApiError(saveError) && saveError.requestId}<span class="request-id">requestId: {saveError.requestId}</span>{/if}
       </div>
     </div>
   {/if}

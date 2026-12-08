@@ -281,10 +281,6 @@
       searchBusy = false
     }
   }
-
-  function requestIdOf(err: unknown): string {
-    return isApiError(err) ? err.requestId : ''
-  }
 </script>
 
 <PageHeader

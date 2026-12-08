@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { getAlarm, handleAlarm, listAlarms } from '../api/alarms'
+  import { listEquipments } from '../api/equipments'
   import { convertAlarmToFault, generateAdvice, listAdvices } from '../api/p1'
   import { getMonitorOverview } from '../api/monitor'
   import { isApiError } from '../api/client'
-  import type { Advice, Alarm, AlarmLevel, AlarmStatus, AlarmType, MonitorOverview, Page } from '../api/types'
+  import type { Advice, Alarm, AlarmLevel, AlarmStatus, AlarmType, Equipment, MonitorOverview, Page } from '../api/types'
   import AdviceCard from '../components/AdviceCard.svelte'
   import ChartPanel from '../components/ChartPanel.svelte'
   import EmptyState from '../components/EmptyState.svelte'
@@ -30,6 +31,7 @@
     alarmLevelLabels,
     alarmStatusLabels,
     alarmTypeLabels,
+    equipmentTypeLabels,
     formatDateTime,
     formatNumber,
     toDateTimeInput
@@ -40,6 +42,7 @@
   const statuses: AlarmStatus[] = ['OPEN', 'HANDLED']
 
   let data = $state<Page<Alarm> | null>(null)
+  let equipmentOptions = $state<Equipment[]>([])
   let overview = $state<MonitorOverview | null>(null)
   let loading = $state(true)
   let error = $state<unknown>(null)
@@ -85,6 +88,7 @@
     }
     return [...items].sort((a, b) => new Date(b.lastTs).getTime() - new Date(a.lastTs).getTime())
   })
+  const equipmentById = $derived(new Map(equipmentOptions.map((item) => [item.id, item])))
   const newCount = $derived(Math.max(0, $alarmFeed.received - seenReceived))
   const liveItems = $derived($alarmFeed.items.slice(0, 6))
 
@@ -170,8 +174,17 @@
     void loadTrend()
   }
 
+  async function loadEquipments(): Promise<void> {
+    try {
+      equipmentOptions = (await listEquipments({ page: 1, size: 200 })).items
+    } catch {
+      equipmentOptions = []
+    }
+  }
+
   onMount(() => {
     void load()
+    void loadEquipments()
     void loadTrend()
     if (can('monitor:read')) {
       getMonitorOverview()
@@ -263,7 +276,7 @@
       await load(true)
     } catch (err) {
       handleError = err
-      if (isApiError(err)) notify('error', err.display(), err.requestId)
+      if (isApiError(err)) notify('error', err.display())
     } finally {
       handleBusy = false
     }
@@ -297,14 +310,10 @@
       notify('success', `告警已转故障 ${fault.faultNo}，已进入处理流程`)
       navigate(`/faults/${fault.id}`)
     } catch (err) {
-      notify('error', isApiError(err) ? err.display() : '告警转故障失败', isApiError(err) ? err.requestId : undefined)
+      notify('error', isApiError(err) ? err.display() : '告警转故障失败')
     } finally {
       convertBusy = ''
     }
-  }
-
-  function requestIdOf(err: unknown): string {
-    return isApiError(err) ? err.requestId : ''
   }
 
   const trendBuckets = $derived(buildAlarmTrend(trendAlarms))
@@ -497,9 +506,14 @@
   <div>
     <section class="card">
       <form class="filter-bar" onsubmit={search}>
-        <div class="field" style="min-width:120px">
-          <label for="alarm-device">设备 ID</label>
-          <input id="alarm-device" class="input" bind:value={deviceId} placeholder="数字 ID" inputmode="numeric" />
+        <div class="field" style="min-width:170px">
+          <label for="alarm-device">设备名称</label>
+          <select id="alarm-device" class="select" bind:value={deviceId} onchange={() => { page = 1; load() }}>
+            <option value="">全部设备</option>
+            {#each equipmentOptions as equipment (equipment.id)}
+              <option value={equipment.id}>{equipment.name}</option>
+            {/each}
+          </select>
         </div>
         <div class="field" style="min-width:110px">
           <label for="alarm-level">等级</label>
@@ -520,6 +534,8 @@
           <select id="alarm-status" class="select" bind:value={status}>
             <option value="">全部</option>
             {#each statuses as item (item)}<option value={item}>{alarmStatusLabels[item]}</option>{/each}
+            <option value="OBSERVING" disabled>观察中（暂不支持）</option>
+            <option value="IGNORED" disabled>已忽略（暂不支持）</option>
           </select>
         </div>
         <div class="field" style="min-width:165px">
@@ -566,55 +582,45 @@
           <table class="data-table" data-testid="alarm-table">
             <thead>
               <tr>
-                <th>等级 / 状态</th>
-                <th>类型</th>
-                <th>设备 / 测点</th>
-                <th>参数</th>
-                <th>值 / 阈值</th>
-                <th>次数</th>
-                <th>首次 / 最后</th>
-                <th>健康影响</th>
+                <th>负责人</th>
+                <th>设备分类</th>
+                <th>设备名称</th>
+                <th>告警名称</th>
+                <th>告警等级</th>
+                <th>告警时间</th>
+                <th>处理状态</th>
                 <th style="width:130px">操作</th>
               </tr>
             </thead>
             <tbody>
-              {#each rows as alarm (alarm.dedupKey)}
+              {#each rows as alarm (alarm.id)}
                 <tr data-testid="alarm-row" class:row-alarm={alarm.status === 'OPEN'}>
+                  <td class="cell-muted">—</td>
+                  <td>{equipmentById.get(alarm.deviceId)?.type ? equipmentTypeLabels[equipmentById.get(alarm.deviceId)?.type || 'OTHER'] : '—'}</td>
+                  <td>
+                    <div class="cell-strong">{equipmentById.get(alarm.deviceId)?.name || `设备 #${alarm.deviceId}`}</div>
+                    <div class="cell-muted">{equipmentById.get(alarm.deviceId)?.code || alarm.paramCode}</div>
+                  </td>
+                  <td>
+                    <div>{alarmTypeLabels[alarm.type] || '告警'} · {alarm.paramCode}</div>
+                    <div class="cell-muted">{formatNumber(alarm.value, '')} / 阈值 {formatNumber(alarm.thresholdValue, '')} · {alarm.occurrenceCount} 次</div>
+                  </td>
+                  <td><span class="badge {alarmLevelClass(alarm.level)}">{alarmLevelLabels[alarm.level]}</span></td>
+                  <td class="cell-muted">
+                    <div>{formatDateTime(alarm.lastTs)}</div>
+                    <div class="cell-muted">首次 {formatDateTime(alarm.firstTs)}</div>
+                  </td>
                   <td>
                     <div class="cell-actions" style="gap:4px">
-                      <span class="badge {alarmLevelClass(alarm.level)}">{alarmLevelLabels[alarm.level]}</span>
-                      <span class="badge {alarm.status === 'OPEN' ? 'badge-red' : 'badge-green'}">
+                      <span class="badge {alarm.status === 'OPEN' ? 'badge-amber' : 'badge-green'}">
                         {alarmStatusLabels[alarm.status]}
                       </span>
+                      {#if alarm.restored}<span class="badge badge-green">已回补</span>{:else if alarm.scoreDelta !== 0}<span class="badge badge-gray">扣 {Math.abs(alarm.scoreDelta)} 分</span>{/if}
                     </div>
-                  </td>
-                  <td>{alarmTypeLabels[alarm.type] || alarm.type}</td>
-                  <td>
-                    <div class="cell-mono">设备 #{alarm.deviceId}</div>
-                    <div class="cell-muted">测点 {alarm.pointId || '设备级'}</div>
-                  </td>
-                  <td class="cell-mono">{alarm.paramCode}</td>
-                  <td>
-                    <div>{formatNumber(alarm.value, '')}</div>
-                    <div class="cell-muted">阈值 {formatNumber(alarm.thresholdValue, '')}</div>
-                  </td>
-                  <td>{alarm.occurrenceCount}</td>
-                  <td class="cell-muted">
-                    <div>{formatDateTime(alarm.firstTs)}</div>
-                    <div>{formatDateTime(alarm.lastTs)}</div>
-                  </td>
-                  <td>
-                    {#if alarm.restored}
-                      <span class="badge badge-green">已回补</span>
-                    {:else if alarm.scoreDelta === 0}
-                      <span class="badge badge-gray">无影响</span>
-                    {:else}
-                      <span class="badge badge-gray">扣 {Math.abs(alarm.scoreDelta)} 分</span>
-                    {/if}
                   </td>
                   <td>
                     <div class="cell-actions">
-                      <button type="button" class="btn-link" onclick={() => openDetail(alarm)}>详情</button>
+                      <button type="button" class="btn-link" onclick={() => openDetail(alarm)}>查看</button>
                       {#if can('alarm:handle') && alarm.status === 'OPEN'}
                         <button type="button" class="btn-link" onclick={() => openDetail(alarm)} data-testid="alarm-handle-entry">处理</button>
                       {/if}
@@ -666,7 +672,7 @@
         </div>
       {:else}
         <ul class="alarm-live-list">
-          {#each liveItems as alarm (alarm.dedupKey)}
+          {#each liveItems as alarm (alarm.id)}
             <li>
               <span class="badge {alarmLevelClass(alarm.level)}">{alarmLevelLabels[alarm.level]}</span>
               <div>

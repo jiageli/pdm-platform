@@ -51,7 +51,7 @@
     } catch (err) {
       error = err
       if (isApiError(err) && err.code === 'TOO_MANY_REQUESTS') {
-        notify('warning', '登录尝试过于频繁，请稍后再试', err.requestId)
+        notify('warning', '登录尝试过于频繁，请稍后再试')
       }
     }
   }
@@ -136,7 +136,7 @@
         </div>
         <div class="login-point">
           <strong>审计可回溯</strong>
-          <span>前后值快照、操作人、IP 与 requestId</span>
+          <span>前后值快照、操作人、IP 与操作时间</span>
         </div>
         <div class="login-point">
           <strong>两阶段导入</strong>
@@ -192,9 +192,6 @@
             <span aria-hidden="true">!</span>
             <div>
               {isApiError(error) ? error.message : '登录失败，请稍后重试'}
-              {#if isApiError(error) && error.requestId}
-                <span class="request-id">requestId: {error.requestId}</span>
-              {/if}
             </div>
           </div>
         {/if}
@@ -259,9 +256,6 @@
                 <span aria-hidden="true">!</span>
                 <div>
                   {isApiError(breakError) ? breakError.message : breakError instanceof Error ? breakError.message : '应急登录失败'}
-                  {#if isApiError(breakError) && breakError.requestId}
-                    <span class="request-id">requestId: {breakError.requestId}</span>
-                  {/if}
                 </div>
               </div>
             {/if}

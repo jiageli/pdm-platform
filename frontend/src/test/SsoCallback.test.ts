@@ -46,7 +46,7 @@ describe('SSO callback 一次性 ticket 兑换', () => {
     expect(auth).toBeTruthy()
   })
 
-  it('无效/重放 ticket → 401 展示 requestId，不写 token', async () => {
+  it('无效/重放 ticket → 401 展示中文原因，不写 token', async () => {
     window.history.replaceState({}, '', '/sso/callback?ticket=deadbeefdeadbeefdeadbeefdeadbeef')
     vi.mocked(exchangeSsoTicket).mockRejectedValue(
       new ApiError({ code: 'SSO_TICKET_INVALID', message: '登录票据无效', requestId: 'req-sso-ticket' }, 401)
@@ -56,8 +56,8 @@ describe('SSO callback 一次性 ticket 兑换', () => {
 
     const error = await screen.findByTestId('sso-error')
     expect(error).toHaveTextContent('登录票据无效')
-    expect(error).toHaveTextContent('SSO_TICKET_INVALID')
-    expect(error).toHaveTextContent('req-sso-ticket')
+    expect(error).not.toHaveTextContent('SSO_TICKET_INVALID')
+    expect(error).not.toHaveTextContent('req-sso-ticket')
     expect(window.localStorage.getItem('pdm_token')).toBeNull()
   })
 

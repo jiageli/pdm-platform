@@ -106,7 +106,7 @@ describe('告警中心', () => {
     const rows = screen.getAllByTestId('alarm-row')
     expect(rows).toHaveLength(2)
     expect(within(rows[0]).getByText('报警')).toBeInTheDocument()
-    expect(within(rows[0]).getByText('60')).toBeInTheDocument()
+    expect(within(rows[0]).getAllByText(/VIB/).length).toBeGreaterThan(0)
     expect(screen.getByTestId('alarm-live')).toBeInTheDocument()
     expect(screen.getByTestId('alarm-table')).toHaveTextContent('设备 #1')
     expect(screen.getByTestId('alarm-table')).not.toHaveTextContent(/\b(OPEN|HANDLED|ALARM|CRITICAL|WARNING|STOP)\b/)
@@ -125,7 +125,7 @@ describe('告警中心', () => {
     render(Alarms)
     await screen.findByTestId('alarm-table')
 
-    await user.click(screen.getAllByText('详情')[0])
+    await user.click(screen.getAllByText('查看')[0])
     const dialog = await screen.findByTestId('modal')
     expect(dialog).toHaveTextContent('健康影响')
     expect(dialog).not.toHaveTextContent('dedup-key-7')
@@ -143,7 +143,7 @@ describe('告警中心', () => {
     await screen.findByTestId('alarm-table')
 
     expect(screen.queryByTestId('alarm-handle-entry')).not.toBeInTheDocument()
-    await user.click(screen.getAllByText('详情')[0])
+    await user.click(screen.getAllByText('查看')[0])
     const dialog = await screen.findByTestId('modal')
     expect(dialog).toHaveTextContent('当前角色没有 alarm:handle 权限')
     expect(screen.queryByTestId('alarm-handle-submit')).not.toBeInTheDocument()

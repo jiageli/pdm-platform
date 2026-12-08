@@ -259,7 +259,6 @@
     <span aria-hidden="true">!</span>
     <div>
       {isApiError(actionError) ? actionError.message : '操作失败'}
-      {#if isApiError(actionError) && actionError.requestId}<span class="request-id">requestId: {actionError.requestId}</span>{/if}
     </div>
   </div>
 {/if}
@@ -358,7 +357,6 @@
       <span aria-hidden="true">!</span>
       <div>
         {isApiError(formError) ? formError.message : '保存失败'}
-        {#if isApiError(formError) && formError.requestId}<span class="request-id">requestId: {formError.requestId}</span>{/if}
       </div>
     </div>
   {/if}

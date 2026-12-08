@@ -236,10 +236,6 @@
     }
   }
 
-  function tokenRequestId(): string {
-    return isApiError(tokenError) ? tokenError.requestId : ''
-  }
-
   async function confirmPending(): Promise<void> {
     if (!equipment || !pending) return
     busy = true
@@ -322,7 +318,6 @@
     <span aria-hidden="true">!</span>
     <div>
       {isApiError(actionError) ? actionError.message : '操作失败'}
-      {#if isApiError(actionError) && actionError.requestId}<span class="request-id">requestId: {actionError.requestId}</span>{/if}
     </div>
   </div>
 {/if}
@@ -604,7 +599,6 @@
               {#if tokenError}
                 <div class="form-error" role="alert" style="margin-top:8px">
                   {isApiError(tokenError) ? tokenError.message : tokenError instanceof Error ? tokenError.message : '创建失败'}
-                  {#if tokenRequestId()}<span class="request-id">requestId: {tokenRequestId()}</span>{/if}
                 </div>
               {/if}
               <div class="link-row" style="margin-top:10px">

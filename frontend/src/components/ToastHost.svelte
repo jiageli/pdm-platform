@@ -7,7 +7,6 @@
     <div class="toast toast-{item.kind}" role={item.kind === 'error' ? 'alert' : 'status'} data-testid="toast">
       <div class="toast-text">
         <span>{item.message}</span>
-        {#if item.requestId}<span class="toast-trace">requestId: {item.requestId}</span>{/if}
       </div>
       <button type="button" class="icon-btn" aria-label="关闭通知" onclick={() => dismiss(item.id)}>×</button>
     </div>

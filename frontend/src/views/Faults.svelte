@@ -33,7 +33,7 @@
   import { navigate } from '../router'
   import { can } from '../stores/auth'
   import { notify } from '../stores/notifications'
-  import { formatDateTime } from '../utils/format'
+  import { equipmentTypeLabels, formatDateTime } from '../utils/format'
   import { mechanismModeLabels } from '../utils/labels'
   import {
     aiStatusClass,
@@ -63,12 +63,15 @@
 
   let equipmentId = $state('')
   let status = $state<FaultStatus | ''>('')
+  let from = $state('')
+  let to = $state('')
   let source = $state<FaultSource | ''>('')
   let confidenceLabel = $state<ConfidenceLabel | ''>('')
   let page = $state(1)
   let size = $state(20)
 
   let equipmentOptions = $state<Equipment[]>([])
+  const equipmentById = $derived(new Map(equipmentOptions.map((item) => [item.id, item])))
   let createOpen = $state(false)
   let createBusy = $state(false)
   let createError = $state<unknown>(null)
@@ -105,6 +108,8 @@
         status,
         source,
         confidenceLabel,
+        from: from ? new Date(from).toISOString() : '',
+        to: to ? new Date(to).toISOString() : '',
         page,
         size
       })
@@ -328,10 +333,6 @@
     if (!selected) return
     navigate(`/workorders?faultId=${selected.id}&equipmentId=${selected.equipmentId}`)
   }
-
-  function requestIdOf(err: unknown): string {
-    return isApiError(err) ? err.requestId : ''
-  }
 </script>
 
 <PageHeader
@@ -354,9 +355,26 @@
 
 <section class="card">
   <form class="filter-bar" onsubmit={search}>
-    <div class="field" style="min-width:150px">
-      <label for="fault-equipment">设备 ID</label>
-      <input id="fault-equipment" class="input" bind:value={equipmentId} inputmode="numeric" placeholder="数字 ID" />
+    <div class="field" style="min-width:170px">
+      <label for="fault-equipment">设备名称</label>
+      <select id="fault-equipment" class="select" bind:value={equipmentId} onchange={() => { page = 1; load() }}>
+        <option value="">全部设备</option>
+        {#each equipmentOptions as equipment (equipment.id)}
+          <option value={equipment.id}>{equipment.name}</option>
+        {/each}
+      </select>
+    </div>
+    <div class="field" style="min-width:130px">
+      <label for="fault-reporter">上报人</label>
+      <input id="fault-reporter" class="input" placeholder="暂不支持" disabled title="上报人筛选接口暂未开放" />
+    </div>
+    <div class="field" style="min-width:160px">
+      <label for="fault-from">上报开始</label>
+      <input id="fault-from" class="input" type="datetime-local" bind:value={from} />
+    </div>
+    <div class="field" style="min-width:160px">
+      <label for="fault-to">上报结束</label>
+      <input id="fault-to" class="input" type="datetime-local" bind:value={to} />
     </div>
     <div class="field" style="min-width:120px">
       <label for="fault-status">状态</label>
@@ -404,38 +422,38 @@
       <table class="data-table" data-testid="fault-table">
         <thead>
           <tr>
-            <th>故障编号</th>
-            <th>设备</th>
-            <th>来源 / 编码</th>
-            <th>置信度</th>
-            <th>等级 / 状态</th>
-            <th>发生 / 关闭</th>
-            <th style="width:110px">操作</th>
+            <th>上报人</th>
+            <th>设备分类</th>
+            <th>设备名称</th>
+            <th>故障类型</th>
+            <th>故障描述</th>
+            <th>故障来源</th>
+            <th>故障等级</th>
+            <th>上报时间</th>
+            <th style="width:120px">操作</th>
           </tr>
         </thead>
         <tbody>
           {#each data.items as fault (fault.id)}
             <tr data-testid="fault-row">
-              <td class="cell-mono">{fault.faultNo}</td>
+              <td class="cell-muted">—</td>
+              <td>{equipmentById.get(fault.equipmentId)?.type ? equipmentTypeLabels[equipmentById.get(fault.equipmentId)?.type || 'OTHER'] : '—'}</td>
               <td>
-                <div class="cell-strong">{fault.equipmentCode || `设备 #${fault.equipmentId}`}</div>
-                <div class="cell-muted">ID {fault.equipmentId}</div>
+                <div class="cell-strong">{equipmentById.get(fault.equipmentId)?.name || fault.equipmentCode || `设备 #${fault.equipmentId}`}</div>
+                <div class="cell-muted">{fault.faultNo} · {fault.equipmentCode || ''}</div>
               </td>
               <td>
-                <div>{faultSourceLabels[fault.source] || fault.source}</div>
+                <div>{fault.faultName || fault.faultCode}</div>
                 <div class="cell-mono cell-muted">{fault.faultCode}</div>
               </td>
-              <td>
-                <span class="badge {confidenceClass(fault.confidenceLabel)}">
-                  {confidenceLabelLabels[fault.confidenceLabel] || fault.confidenceLabel}
-                </span>
-                {#if fault.confidence !== undefined}<div class="cell-muted">{Number(fault.confidence).toFixed(2)}</div>{/if}
-              </td>
+              <td class="cell-muted">{fault.description || '—'}</td>
+              <td>{faultSourceLabels[fault.source] || '人工上报'}</td>
               <td>
                 <div class="cell-actions" style="gap:4px">
                   <span class="badge {severityClass(fault.severity)}">{severityDisplayLabel(fault.severity)}</span>
                   <span class="badge {faultStatusClass(fault.status)}">{faultStatusLabels[fault.status]}</span>
                 </div>
+                <div class="cell-muted">{confidenceLabelLabels[fault.confidenceLabel] || '已记录'}{#if fault.confidence !== undefined} {Math.round(Number(fault.confidence) * 100)}%{/if}</div>
               </td>
               <td class="cell-muted">
                 <div>{formatDateTime(fault.occurredAt)}</div>
@@ -443,7 +461,7 @@
               </td>
               <td>
                 <div class="cell-actions">
-                  <button type="button" class="btn-link" onclick={() => openDetail(fault)} data-testid="fault-detail">详情</button>
+                  <button type="button" class="btn-link" onclick={() => openDetail(fault)} data-testid="fault-detail">查看</button>
                   {#if can('ai:diagnose')}
                     <button type="button" class="btn-link" onclick={() => openDetail(fault)} data-testid="fault-ai-entry">AI</button>
                   {/if}
