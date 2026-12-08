@@ -16,6 +16,7 @@
   import { can } from '../stores/auth'
   import { notify } from '../stores/notifications'
   import { formatDateTime, sensorStatusLabels } from '../utils/format'
+  import { sensorTypeLabel } from '../utils/labels'
 
   let data = $state<Page<Sensor> | null>(null)
   let loading = $state(true)
@@ -220,7 +221,7 @@
 
 <PageHeader
   title="传感器"
-  subtitle={'传感器 SN 全局唯一，多选参数至少 1 个；最多绑定一台设备（equipmentCount ∈ {0,1}），被有效测点引用时禁止删除。'}
+  subtitle="传感器台账、参数绑定与设备关联。"
   eyebrow="主数据"
 >
   {#if can('sensor:write')}
@@ -292,7 +293,7 @@
           {#each data.items as sensor (sensor.id)}
             <tr data-testid="sensor-row">
               <td class="cell-strong cell-mono">{sensor.sensorSn}</td>
-              <td>{sensor.type}</td>
+              <td>{sensorTypeLabel(sensor.type)}</td>
               <td>
                 <div>{sensor.manufacturer || '—'}</div>
                 {#if sensor.model}<div class="cell-muted">{sensor.model}</div>{/if}

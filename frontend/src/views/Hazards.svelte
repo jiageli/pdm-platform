@@ -14,7 +14,8 @@
   import { can } from '../stores/auth'
   import { notify } from '../stores/notifications'
   import { formatDateTime } from '../utils/format'
-  import { hazardStatusClass, hazardStatusLabels, severityClass, severityDisplayLabel, severityLabels } from '../utils/p1'
+  import { hazardSourceLabel, hazardStatusLabels } from '../utils/labels'
+  import { hazardStatusClass, severityClass, severityDisplayLabel, severityLabels } from '../utils/p1'
 
   let { id = '' }: { id?: string } = $props()
 
@@ -217,7 +218,7 @@
 
 <PageHeader
   title="隐患清单"
-  subtitle="隐患可由故障、巡检或人工上报；待处理 → 整改中 → 已关闭，未关闭隐患扣分，关闭后只回补一次。"
+  subtitle="隐患上报、整改与关闭闭环。"
   eyebrow="业务闭环"
 >
   <button type="button" class="btn btn-sm" onclick={() => load()} disabled={loading}>刷新</button>
@@ -270,7 +271,7 @@
                 <div class="cell-muted">ID {hazard.equipmentId}</div>
               </td>
               <td>{hazard.title}</td>
-              <td>{hazard.sourceType || '—'}</td>
+              <td>{hazardSourceLabel(hazard.sourceType)}</td>
               <td>
                 <div class="cell-actions" style="gap:4px">
                   <span class="badge {severityClass(hazard.severity)}">{severityDisplayLabel(hazard.severity)}</span>
@@ -307,7 +308,7 @@
     <div class="field">
       <label for="new-hazard-source">来源</label>
       <select id="new-hazard-source" class="select" bind:value={form.sourceType}>
-        {#each sourceTypes as item (item)}<option value={item}>{item}</option>{/each}
+        {#each sourceTypes as item (item)}<option value={item}>{hazardSourceLabel(item)}</option>{/each}
       </select>
     </div>
     <div class="field span-2">
@@ -351,7 +352,7 @@
   {:else if selected}
     <div class="kv-grid" data-testid="hazard-detail-panel">
       <div class="kv"><div class="kv-label">状态</div><div class="kv-value"><span class="badge {hazardStatusClass(selected.status)}">{hazardStatusLabels[selected.status]}</span></div></div>
-      <div class="kv"><div class="kv-label">来源</div><div class="kv-value">{selected.sourceType} · {selected.sourceId || '—'}</div></div>
+      <div class="kv"><div class="kv-label">来源</div><div class="kv-value">{hazardSourceLabel(selected.sourceType)}{#if selected.sourceId} · 关联 #{selected.sourceId}{/if}</div></div>
       <div class="kv"><div class="kv-label">设备</div><div class="kv-value">#{selected.equipmentId}</div></div>
       <div class="kv"><div class="kv-label">等级</div><div class="kv-value">{severityDisplayLabel(selected.severity)}</div></div>
       <div class="kv"><div class="kv-label">发现时间</div><div class="kv-value">{formatDateTime(selected.discoveredAt)}</div></div>

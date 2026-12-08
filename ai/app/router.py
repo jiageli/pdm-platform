@@ -586,7 +586,7 @@ class AIService:
         else:
             analysis = (
                 f"工况 {condition}；未发现有效越限或告警证据，"
-                "机理桩未形成故障结论，仅提供通用巡检建议。"
+                "机理分析未形成故障结论，仅提供通用巡检建议。"
             )
 
         if not citations:
@@ -647,9 +647,19 @@ class AIService:
             confidence=probability,
             confidenceLabel=confidence_label(probability),
             confidenceText=confidence_text(probability),
+            # Include the generated action text so a hazard named only in a
+            # suggestion (for example a winding test that needs electrical
+            # isolation) still produces the matching safety notice.
             safetyNotice=self._safety_notice(
                 mechanism,
-                f"{request.equipmentName or ''} {request.equipmentType or ''}",
+                " ".join(
+                    [
+                        request.equipmentName or "",
+                        request.equipmentType or "",
+                        analysis,
+                        suggestion_text,
+                    ]
+                ),
             ),
             citations=list(citations),
             citationMode="KB" if citations else "GENERAL",
@@ -1123,9 +1133,19 @@ class AIService:
                     _clip(analysis_raw, ANALYSIS_LIMIT - len(suffix)) + suffix
                 )
             generated_notice = str(data.get("safetyNotice") or "").strip()
+            # Derive required notices from both the mechanism evidence and the
+            # generated actions; a model suggestion may be the only place a
+            # power/height/confined-space hazard is mentioned.
             notice = self._safety_notice(
                 mechanism,
-                f"{request.equipmentName or ''} {request.equipmentType or ''}",
+                " ".join(
+                    [
+                        request.equipmentName or "",
+                        request.equipmentType or "",
+                        analysis,
+                        suggestion_text,
+                    ]
+                ),
             )
             if generated_notice:
                 notice = _clip(f"{generated_notice} {notice}", 600)

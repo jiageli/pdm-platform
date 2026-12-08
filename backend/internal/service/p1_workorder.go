@@ -421,7 +421,7 @@ func (s *Service) TransitionWorkOrder(ctx context.Context, p *auth.Principal, ra
 			next.AssigneeID = assignee
 		case model.WorkOrderActionStart:
 			if cur.Status != model.WorkOrderStatusAssigned {
-				return model.InvalidTransition("只有 ASSIGNED 工单可以开始")
+				return model.InvalidTransition("只有「已派工」工单可以开始")
 			}
 			if !s.canHandle(p, cur) {
 				return model.Forbidden("只能处理派给本人的工单")
@@ -430,7 +430,7 @@ func (s *Service) TransitionWorkOrder(ctx context.Context, p *auth.Principal, ra
 			next.StartedAt = &now
 		case model.WorkOrderActionComplete:
 			if cur.Status != model.WorkOrderStatusInProgress {
-				return model.InvalidTransition("只有 IN_PROGRESS 工单可以完成")
+				return model.InvalidTransition("只有「处理中」工单可以完成")
 			}
 			if !s.canHandle(p, cur) {
 				return model.Forbidden("只能处理派给本人的工单")
@@ -439,7 +439,7 @@ func (s *Service) TransitionWorkOrder(ctx context.Context, p *auth.Principal, ra
 			next.DoneAt = &now
 		case model.WorkOrderActionClose:
 			if cur.Status != model.WorkOrderStatusDone {
-				return model.InvalidTransition("只有 DONE 工单可以关闭")
+				return model.InvalidTransition("只有「已完成」工单可以关闭")
 			}
 			if !s.canHandle(p, cur) {
 				return model.Forbidden("只能处理派给本人的工单")
@@ -476,7 +476,7 @@ func (s *Service) TransitionWorkOrder(ctx context.Context, p *auth.Principal, ra
 					return model.Forbidden("关联故障与工单不属于同一组织/设备")
 				}
 				if f.Status != model.FaultStatusHandling && f.Status != model.FaultStatusClosed {
-					return model.InvalidTransition("关联故障必须先进入 HANDLING 才能开始/关闭工单")
+					return model.InvalidTransition("关联故障必须先进入「处理中」才能开始/关闭工单")
 				}
 				linkedFault = &f
 			}
@@ -489,7 +489,7 @@ func (s *Service) TransitionWorkOrder(ctx context.Context, p *auth.Principal, ra
 					return model.Forbidden("关联隐患与工单不属于同一组织/设备")
 				}
 				if h.Status != model.HazardStatusHandling && h.Status != model.HazardStatusClosed {
-					return model.InvalidTransition("关联隐患必须先进入 HANDLING 才能开始/关闭工单")
+					return model.InvalidTransition("关联隐患必须先进入「处理中」才能开始/关闭工单")
 				}
 				linkedHazard = &h
 			}

@@ -356,7 +356,7 @@
 
 <PageHeader
   title="告警中心"
-  subtitle="阈值、离线与恒值告警统一分级；处理告警只回补一次健康度。列表与图表均受组织数据范围约束。"
+  subtitle="四级告警筛选、分布与处理闭环。"
   eyebrow="告警"
 >
   {#if newCount > 0}
@@ -512,7 +512,7 @@
                 <th>值 / 阈值</th>
                 <th>次数</th>
                 <th>首次 / 最后</th>
-                <th>扣分</th>
+                <th>健康分变化</th>
                 <th style="width:130px">操作</th>
               </tr>
             </thead>
@@ -592,7 +592,7 @@
         <div class="field-hint" style="color:var(--amber);margin-top:6px">{$alarmFeed.lastError}</div>
       {/if}
 
-      <div class="alarm-live-title">按 dedupKey 去重后的最新事件</div>
+      <div class="alarm-live-title">最新告警事件</div>
       {#if liveItems.length === 0}
         <div class="chart-empty" style="padding:18px 8px">
           <strong>暂无增量</strong>
@@ -636,7 +636,6 @@
       <div class="kv"><div class="kv-label">健康扣分</div><div class="kv-value">{selected.scoreDelta} {selected.restored ? '（已回补）' : ''}</div></div>
       <div class="kv"><div class="kv-label">首次发生</div><div class="kv-value">{formatDateTime(selected.firstTs)}</div></div>
       <div class="kv"><div class="kv-label">最后发生</div><div class="kv-value">{formatDateTime(selected.lastTs)}</div></div>
-      <div class="kv span-2"><div class="kv-label">dedupKey</div><div class="kv-value cell-mono" style="word-break:break-all">{selected.dedupKey}</div></div>
       {#if selected.handledAt}
         <div class="kv"><div class="kv-label">处理时间</div><div class="kv-value">{formatDateTime(selected.handledAt)}</div></div>
         <div class="kv"><div class="kv-label">处理人</div><div class="kv-value">{selected.handledBy || '—'}</div></div>
@@ -687,7 +686,7 @@
 
 <Modal open={adviceOpen} title={adviceAlarm ? `AI 建议 · 告警 #${adviceAlarm.id}` : 'AI 建议'} size="wide" onclose={() => (adviceOpen = false)}>
   {#if adviceLoading}
-    <LoadingState label="正在读取/生成建议；严重告警由 outbox worker 生成，超过 15s 会提示处理中…" rows={4} />
+    <LoadingState label="正在生成建议，通常 15 秒内完成…" rows={4} />
   {:else if adviceError}
     <ErrorState error={adviceError} title="AI 建议不可用" />
     <div class="info-banner" style="margin-top:10px">

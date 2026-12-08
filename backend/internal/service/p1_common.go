@@ -31,6 +31,81 @@ func nextBusinessNo(kind string) string {
 	return fmt.Sprintf("P1-%s-%s-%06d", kind, time.Now().UTC().Format("20060102"), seq)
 }
 
+// statusLabel renders workflow statuses in the user's language. API errors and
+// generated prose must never expose raw enums such as OPEN/HANDLING/ASSIGNED
+// (requirement §8, OPEN-P0A-07); the enum remains the machine contract.
+func statusLabel(code string) string {
+	switch code {
+	case model.AlarmStatusOpen:
+		return "待处理"
+	case model.AlarmStatusHandled:
+		return "已处理"
+	case model.FaultStatusRecorded:
+		return "已记录"
+	case model.FaultStatusObserving:
+		return "观察中"
+	case model.FaultStatusConfirmed:
+		return "已确认"
+	case model.FaultStatusHandling:
+		return "处理中"
+	case model.FaultStatusClosed:
+		return "已关闭"
+	case model.FaultStatusIgnored:
+		return "已忽略"
+	case model.WorkOrderStatusPending:
+		return "待派工"
+	case model.WorkOrderStatusAssigned:
+		return "已派工"
+	case model.WorkOrderStatusInProgress:
+		return "处理中"
+	case model.WorkOrderStatusDone:
+		return "已完成"
+	case model.WorkOrderStatusCancelled:
+		return "已取消"
+	default:
+		return code
+	}
+}
+
+// levelLabel maps alarm/threshold levels to the same Chinese words used by the
+// frontend label table (ui-spec UI-T-01).
+func levelLabel(level string) string {
+	if label, ok := levelChinese[level]; ok {
+		return label
+	}
+	return level
+}
+
+// confidenceLabel maps mechanism confidence enums for generated prose.
+func confidenceLabel(code string) string {
+	switch code {
+	case model.ConfidenceConfirmed:
+		return "已确认"
+	case model.ConfidenceSuspected:
+		return "疑似"
+	case model.ConfidenceRecorded:
+		return "已记录"
+	default:
+		return code
+	}
+}
+
+// conditionLabel keeps AI prose readable without changing the machine-readable
+// mechanism.condition field in the API contract.
+func conditionLabel(condition string) string {
+	raw := strings.ToUpper(strings.TrimSpace(condition))
+	switch raw {
+	case "", "UNKNOWN":
+		return "工况未知"
+	case "ALARM":
+		return "告警工况"
+	}
+	if strings.HasSuffix(raw, "HZ") {
+		return strings.TrimSuffix(raw, "HZ") + " Hz 工况"
+	}
+	return condition
+}
+
 func strPtrOrNil(id *model.ID) *string {
 	if id == nil {
 		return nil

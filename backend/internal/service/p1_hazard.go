@@ -192,7 +192,7 @@ func (s *Service) UpdateHazard(ctx context.Context, p *auth.Principal, rawID str
 		return model.Hazard{}, model.FieldError("version", "REQUIRED", "version 必须提供")
 	}
 	if in.Status != "" && !validEnum(in.Status, []string{model.HazardStatusHandling, model.HazardStatusIgnored}) {
-		return model.Hazard{}, model.FieldError("status", "ENUM", "status 只能是 HANDLING/IGNORED")
+		return model.Hazard{}, model.FieldError("status", "ENUM", "状态仅支持「处理中」「已忽略」")
 	}
 	if in.Severity != nil && !severityValid(*in.Severity) {
 		return model.Hazard{}, model.FieldError("severity", "ENUM", "severity 不合法")
@@ -222,10 +222,10 @@ func (s *Service) UpdateHazard(ctx context.Context, p *auth.Principal, rawID str
 		next := cur
 		if in.Status != "" && in.Status != cur.Status {
 			if cur.Status == model.HazardStatusClosed || cur.Status == model.HazardStatusIgnored {
-				return model.InvalidTransition(fmt.Sprintf("隐患状态不能从 %s 迁移到 %s", cur.Status, in.Status))
+				return model.InvalidTransition(fmt.Sprintf("隐患状态不能从「%s」迁移到「%s」", statusLabel(cur.Status), statusLabel(in.Status)))
 			}
 			if in.Status == model.HazardStatusHandling && cur.Status != model.HazardStatusOpen {
-				return model.InvalidTransition("只有 OPEN 隐患可以进入处理中")
+				return model.InvalidTransition("只有「待处理」隐患可以进入处理中")
 			}
 			next.Status = in.Status
 		}
@@ -306,7 +306,7 @@ func (s *Service) CloseHazard(ctx context.Context, p *auth.Principal, rawID stri
 			return nil
 		}
 		if cur.Status != model.HazardStatusHandling {
-			return model.InvalidTransition(fmt.Sprintf("隐患状态 %s 不能直接关闭，必须先进入 HANDLING", cur.Status))
+			return model.InvalidTransition(fmt.Sprintf("隐患状态「%s」不能直接关闭，必须先进入「处理中」", statusLabel(cur.Status)))
 		}
 		if cur.Version != in.Version {
 			return model.VersionConflict(cur.Version, in.Version)

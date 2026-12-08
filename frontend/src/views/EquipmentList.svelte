@@ -191,7 +191,7 @@
 
 <PageHeader
   title="设备台账"
-  subtitle="覆盖设备四组字段；编号创建后禁改，健康状态只读。列表、导出与详情均受组织闭包约束。"
+  subtitle="设备台账、筛选与批量操作。"
   eyebrow="主数据"
 >
   {#if can('equipment:import')}

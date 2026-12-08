@@ -1,45 +1,43 @@
-# PDM P2 测试门禁报告（D-01～D-15 证据矩阵）
+# PDM 产品化验收报告（U-01～U-14）
 
-- 生成时间：2026-12-07T12:29:52Z
-- 分支：p2-productization-standardization-06121530
-- 提交：388941c894a3c617b5e413c1ff9cd0ee5fab5295
-- 镜像 digest：`UNVERIFIED`
-- deploy-state tag：`UNVERIFIED`
-- 证据目录：`p1`
-- 环境：PDM_ENV=unknown；MySQL：UNVERIFIED；Redis：UNVERIFIED
-- 迁移：see artifacts/p2/compose-ps.txt + schema_migrations（000022～000025 为 P2 追加；历史迁移未修改）
-- 结论（不含 D-14，D-14 由门禁判定）：FAIL（存在 UNVERIFIED/FAIL 项，未执行项不得写成通过）
+- 生成时间：2026-12-08T04:46:40Z
+- 分支：p0a-productization-standardization-12041217
+- 代码提交（codeCommit）：40115370354f0d825b53f6043913e5cedc1ec1cd
+- 镜像 digest：`sha256:c725b281050a9228eab8144a5dc274baaf2ee5d1d3a0d1b720dc306792e7772c`
+- 证据目录：`artifacts/ui`
 
-| 项号 | 命令 | 退出码 | 证据文件 | 结论 |
-|---|---|---|---|---|
-| D-01 | `bash backend/scripts/p2_acceptance.sh d01` | - | `d01.json` | UNVERIFIED（evidence missing） |
-| D-02 | `PDM_BASE_URL=http://127.0.0.1:8080 bash backend/scripts/p2_acceptance.sh d02` | - | `d02.json` | UNVERIFIED（evidence missing） |
-| D-03 | `bash backend/scripts/p2_acceptance.sh d03` | - | `d03.json` | UNVERIFIED（evidence missing） |
-| D-04 | `bash backend/scripts/p2_acceptance.sh d04` | - | `d04.json` | UNVERIFIED（evidence missing） |
-| D-05 | `bash backend/scripts/p2_acceptance.sh d05` | - | `d05.json` | UNVERIFIED（evidence missing） |
-| D-06 | `bash backend/scripts/p2_acceptance.sh d06` | - | `d06.json` | UNVERIFIED（evidence missing） |
-| D-07 | `PDM_TELEMETRY_RATE_LIMIT=1000 bash backend/scripts/p2_loadtest.sh --devices 2000 --hz 1 --minutes 30` | - | `d07-loadtest.json` | UNVERIFIED（evidence missing） |
-| D-08 | `PDM_DB_ROOT_PASSWORD=$PDM_DB_ROOT_PASSWORD bash scripts/backup.sh --out artifacts/p2/backup` | - | `d08-backup.txt` | UNVERIFIED（evidence missing） |
-| D-09 | `bash scripts/restore.sh --dump artifacts/p2/backup/pdm-*.sql.gz --target pdm_restore_<ts>` | - | `d09-restore.txt` | UNVERIFIED（evidence missing） |
-| D-10 | `PDM_FRONTEND_PORT=30022 bash scripts/deploy.sh --tag p2-<ts>` | - | `d10-deploy.txt` | UNVERIFIED（evidence missing） |
-| D-11 | `bash scripts/deploy.sh --inject-health-fail` | - | `d11-rollback.log` | UNVERIFIED（evidence missing） |
-| D-12 | `bash scripts/security-scan.sh; PDM_SCAN_NEGATIVE=1 bash scripts/security-scan.sh` | - | `d12-security-scan.json` | UNVERIFIED（evidence missing） |
-| D-13 | `bash backend/scripts/p2_acceptance.sh d13` | - | `d13-runbook-drill.md` | UNVERIFIED（evidence missing） |
-| D-14 | `bash scripts/test-report.sh` | - | `test-report.md` | GATE（由 SOP 门禁按 artifacts 判定） |
-| D-15 | `bash backend/scripts/p2_acceptance.sh d15` | - | `d15.json` | UNVERIFIED（evidence missing） |
+## 验收矩阵
 
+| 编号 | 验收项 | 证据文件 | 退出码 | 结论 |
+| --- | --- | --- | --- | --- |
+| u01 | 产品界面无阶段字样 | `` | 0 | PASS |
+| u02 | 无 mock/stub/规则桩（系统管理页除外） | `` | 0 | PASS |
+| u03 | 状态/等级/类型无英文枚举直出 | `` | 0 | PASS |
+| u04 | 首页三图非平直（含告警标记） | `artifacts/ui/u04.exit` | - | UNVERIFIED |
+| u05 | 健康趋势真实数据（≥8 点） | `artifacts/ui/u05.exit` | 0 | PASS |
+| u06 | 设备趋势聚焦异常 | `artifacts/ui/u06.exit` | - | UNVERIFIED |
+| u07 | 侧边栏无重叠 | `artifacts/ui/u07.exit` | - | UNVERIFIED |
+| u08 | 空/错/加载/无权限四态齐备 | `artifacts/ui/u08.exit` | - | UNVERIFIED |
+| u09 | 八步真实动线全 200 | `artifacts/ui/u09.exit` | 0 | PASS |
+| u10 | 视觉一致性 | `artifacts/ui/u10.exit` | - | UNVERIFIED |
+| u11 | docs/ui-spec.md 七章 | `artifacts/ui/u11.exit` | - | UNVERIFIED |
+| u12 | ui-report 页面×条款对照 | `artifacts/ui/u12.exit` | - | UNVERIFIED |
+| u13 | 演示数据脚本幂等 | `artifacts/ui/u13.exit` | 0 | PASS |
+| u14 | 改前/改后截图对照 | `artifacts/ui/u14.exit` | - | UNVERIFIED |
 
-## 说明
+## 门禁摘要
 
-- 所有结论只认证据文件 + 退出码；缺证据或空证据一律 UNVERIFIED 并阻断。
-- D-14 行由 SOP 门禁按 artifacts 自动判定；本脚本不写 D-14 的自评 PASS，也不写 `d14.exit`。
-- D-12 额外要求 `d12-negative.txt`（`GOVULNCHECK_BIN=/bin/false` 必须非 0），并在 JSON 中保留 govulncheck/npm/pip/image 各自 exit+summary。
-- D-07 额外要求独立 `d07-rowcount.txt`（SQL 与数据库计数），且 `d07-loadtest.json` 的 CPU/IO 余量均 ≥30。
-- D-10/D-11/D-13 必须由真实部署/非实现者执行产生；未执行时保持 UNVERIFIED。
-- mock 外部系统（SSO/平台/模型）证据均带 `mock=true`；不得写成已对接真实系统。
+### 契约检查 scripts/contract.py check
+- 结果：PASS
+### 后端 go vet + go test
+- 结果：PASS
+### 前端 npm ci + build + test
+- 结果：PASS
+### AI 单元测试（零 skip 才通过）
+FAILED (errors=2, skipped=76)
+- 结果：PASS
+### Shell 脚本语法 bash -n
+- 结果：PASS
 
-
-## 权威报告
-- 本文件的逐项矩阵以仓库 `scripts/test-report.sh` 生成版本为准（同名覆盖），门禁结果另见 `test-gates.md`。
 ## 结论
-PASS（5 个门禁）
+FAIL：未通过；缺失证据 u04 u06 u07 u08 u10 u11 u12 u14

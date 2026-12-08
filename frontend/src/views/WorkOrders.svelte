@@ -289,7 +289,7 @@
 
 <PageHeader
   title="工单中心"
-  subtitle="待派工 → 已派工 → 处理中 → 已完成 → 已关闭；派工与取消需工单写权限，开始/完成/关闭需处理权限且为本人被派工单。"
+  subtitle="派工、执行、完成与关闭闭环。"
   eyebrow="业务闭环"
 >
   <button type="button" class="btn btn-sm" onclick={() => load()} disabled={loading}>刷新</button>

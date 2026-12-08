@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Alarm, MonitorDevice } from '../api/types'
 import {
   abnormalWindow,
+  abnormalWindowByThresholds,
   alarmLevelDistribution,
   alarmTrendHasData,
   buildAlarmTrend,
@@ -111,6 +112,21 @@ describe('U-04 图表数据有信息量（非平直）', () => {
       summary: { avgScore: 0, minScore: 0, maxScore: 0, change: 0, sampleCount: 0, equipmentCount: 0 }
     })).toEqual([])
     expect(trendStats([])).toMatchObject({ count: 0, stdDev: 0 })
+  })
+
+  it('BOTH 阈值高侧越限同样进入异常窗口', () => {
+    const samples = Array.from({ length: 12 }, (_, index) => ({
+      ts: new Date(now + index * 60_000).toISOString(),
+      value: index >= 5 && index <= 7 ? 95 : 40
+    }))
+    const focused = abnormalWindowByThresholds(
+      samples,
+      [{ value: 35, valueHigh: 80, direction: 'BOTH' }],
+      1
+    )
+    expect(focused.abnormalCount).toBe(3)
+    expect(focused.focused).toBe(true)
+    expect(focused.samples.some((sample) => sample.value >= 80)).toBe(true)
   })
 
   it('设备趋势仅看异常时聚焦越阈值区间并保留上下文', () => {

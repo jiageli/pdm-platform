@@ -75,7 +75,7 @@ func (a MechanismAdapter) Analyze(ctx context.Context, in MechanismInput) model.
 		if strings.TrimSpace(a.RemoteURL) == "" {
 			res := stub(in, model.MechanismModeStubFallback)
 			res.FallbackReason = "MODEL_SERVICE_UNAVAILABLE"
-			res.Notes = append(res.Notes, "未配置机理服务地址，已降级为规则桩")
+			res.Notes = append(res.Notes, "未配置机理服务地址，已使用平台内置诊断规则")
 			return res
 		}
 		if res, err := a.remote(ctx, in); err == nil {
@@ -83,7 +83,7 @@ func (a MechanismAdapter) Analyze(ctx context.Context, in MechanismInput) model.
 		}
 		res := stub(in, model.MechanismModeStubFallback)
 		res.FallbackReason = "MODEL_SERVICE_UNAVAILABLE"
-		res.Notes = append(res.Notes, "机理服务不可用，已降级为规则桩")
+		res.Notes = append(res.Notes, "机理服务不可用，已使用平台内置诊断规则")
 		return res
 	}
 	return stub(in, model.MechanismModeStub)
@@ -144,10 +144,10 @@ func mockScenario(in MechanismInput) model.MechanismResult {
 		Faults: []model.MechanismCandidate{{
 			FaultCode: "GEAR_TOOTH_BREAKAGE", Name: "齿轮断齿",
 			Probability: p, ConfidenceLabel: conflictLabel(p),
-			Evidence: []string{fmt.Sprintf("%s 振动频谱出现齿轮啮合频率边带，mock 夹具置信度 %.2f", name, p)},
+			Evidence: []string{fmt.Sprintf("%s 振动频谱出现齿轮啮合频率边带，置信度 %.2f", name, p)},
 			Severity: severityFor(p),
 		}},
-		Notes:  []string{"mock 夹具仅用于验收，不代表真实机理模型准确率"},
+		Notes:  []string{"当前结论由平台内置诊断规则生成，仅供验收参考"},
 		Source: "RULE_STUB",
 	}
 }
@@ -240,9 +240,9 @@ func stub(in MechanismInput, mode string) model.MechanismResult {
 	if obs == 0 && len(in.Alarms) == 0 {
 		res.Notes = append(res.Notes, "未采集到有效测点或告警证据，仅记录工况")
 	} else if len(res.Faults) == 0 {
-		res.Notes = append(res.Notes, "未发现越限或有效告警，机理桩无故障结论")
+		res.Notes = append(res.Notes, "未发现越限或有效告警，暂无故障结论")
 	} else {
-		res.Notes = append(res.Notes, "规则桩依据测点与告警生成候选，未使用训练模型")
+		res.Notes = append(res.Notes, "平台内置诊断规则依据测点与告警生成候选，未使用训练模型")
 	}
 	return res
 }

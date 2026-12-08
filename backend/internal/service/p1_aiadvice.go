@@ -72,7 +72,7 @@ func (s *Service) buildDiagnosisContext(ctx context.Context, eq model.Equipment)
 		if a.ThresholdValue != nil {
 			item.ThresholdValue = *a.ThresholdValue
 		}
-		item.Message = fmt.Sprintf("%s %s", a.Level, a.ParamCode)
+		item.Message = fmt.Sprintf("%s %s", levelLabel(a.Level), a.ParamCode)
 		out.Alarms = append(out.Alarms, item)
 	}
 	return out
@@ -374,7 +374,7 @@ func (s *Service) resolveAdviceContext(ctx context.Context, p *auth.Principal, i
 				ModelVersion: "rules-stub-v1", Condition: "ALARM", DiagnosisEligible: p >= 0.60,
 				Faults: []model.MechanismCandidate{{FaultCode: "PROCESS_ANOMALY", Name: "工艺参数异常",
 					Probability: p, ConfidenceLabel: model.ConfidenceFor(p), Severity: model.SeverityForAlarm(a.Level),
-					Evidence: []string{fmt.Sprintf("告警 %s %s", a.Level, a.ParamCode)}}}, Source: "RULE_STUB"}
+					Evidence: []string{fmt.Sprintf("告警 %s %s", levelLabel(a.Level), a.ParamCode)}}}, Source: "RULE_STUB"}
 		}
 	}
 	eqID := ""
@@ -466,14 +466,14 @@ func localAdvice(ctx adviceContext, hits []model.KnowledgeHit, reason string, st
 	if eqName == "" {
 		eqName = ctx.Equipment.ID.String()
 	}
-	analysis := fmt.Sprintf("工况 %s；%s 置信度 %.2f（%s）。", ctx.Mechanism.Condition, top.Name, top.Probability, top.ConfidenceLabel)
+	analysis := fmt.Sprintf("工况 %s；%s 置信度 %.2f（%s）。", conditionLabel(ctx.Mechanism.Condition), top.Name, top.Probability, confidenceLabel(top.ConfidenceLabel))
 	if len(top.Evidence) > 0 {
 		analysis += "证据：" + top.Evidence[0] + "。"
 	}
 	if ctx.Mechanism.Mock {
-		analysis += "结论来自机理规则桩 " + ctx.Mechanism.ModelVersion + "，非训练模型。"
+		analysis += "结论由平台内置诊断规则生成，仅供辅助判断。"
 	} else {
-		analysis += "结论来自机理模型 " + ctx.Mechanism.ModelVersion + "。"
+		analysis += "结论来自机理诊断，仅供辅助判断。"
 	}
 	analysis = clampText(analysis, 300)
 	actions := actionsFor(top.FaultCode, eqName)
@@ -529,7 +529,6 @@ func actionsFor(code, equipment string) []model.SuggestionAction {
 	}
 	return out
 }
-
 
 // latestEligibleMechanism 取该设备最近一次有效诊断的机理结论。
 // 故障/告警入口本身不带工况，直接合成 mechanism 会让 AI 只能给通用建议；
@@ -613,11 +612,7 @@ func (s *Service) GenerateAdvice(ctx context.Context, p *auth.Principal, in mode
 				retryCancel()
 			}
 			if err != nil {
-				code := "LLM_UNAVAILABLE"
-				if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "deadline") {
-					code = "LLM_TIMEOUT"
-				}
-				result = localAdvice(actx, hits, "AI 服务暂不可用："+code+"，已返回规则建议", model.AiStatusDegraded)
+				result = localAdvice(actx, hits, "AI 服务暂不可用，已返回规则建议", model.AiStatusDegraded)
 			} else if res.Status == model.AiStatusBlocked {
 				result = adviceResult{status: model.AiStatusBlocked, source: model.AiSourceRules, modelVersion: "safety-guard-v1",
 					analysis: "请求命中安全规则，已拦截，未生成危险操作步骤。", safetyNotice: ai.SafetyNotice(inputText),
@@ -654,10 +649,10 @@ func (s *Service) GenerateAdvice(ctx context.Context, p *auth.Principal, in mode
 						safetyNotice: res.SafetyNotice, citationMode: model.CitationModeKB, citations: cites,
 						reasonCode: res.DegradedReasonCode, llmCalled: res.LlmCalled}
 					if badCitation != "" {
-						result = localAdvice(actx, hits, "AI 生成失败：CITATION_OUT_OF_SCOPE（"+badCitation+"），已返回规则建议", model.AiStatusDegraded)
+						result = localAdvice(actx, hits, "引用来源超出知识库范围，已返回规则建议", model.AiStatusDegraded)
 						result.llmCalled, result.reasonCode = res.LlmCalled, "CITATION_OUT_OF_SCOPE"
 					} else if !validateAdviceResult(result) {
-						result = localAdvice(actx, hits, "AI 生成失败：OUTPUT_INCOMPLETE，已返回规则建议", model.AiStatusDegraded)
+						result = localAdvice(actx, hits, "AI 返回内容不完整，已返回规则建议", model.AiStatusDegraded)
 						result.llmCalled, result.reasonCode = res.LlmCalled, "OUTPUT_INCOMPLETE"
 					} else if len(cites) == 0 {
 						result.citations = citationsFromHits(hits)
@@ -669,13 +664,13 @@ func (s *Service) GenerateAdvice(ctx context.Context, p *auth.Principal, in mode
 				}
 			}
 		} else {
-			result = localAdvice(actx, hits, "AI 生成失败：LLM_NOT_CONFIGURED，已返回规则建议", model.AiStatusDegraded)
+			result = localAdvice(actx, hits, "AI 服务未配置，已返回规则建议", model.AiStatusDegraded)
 		}
 	}
 	if result.status != model.AiStatusBlocked && !validateAdviceResult(result) {
 		// A local rule template must still be complete. If it is not, the
 		// status is FAILED, never a fabricated OK.
-		result = localAdvice(actx, nil, "AI 生成失败：规则建议生成失败", model.AiStatusFailed)
+		result = localAdvice(actx, nil, "规则建议生成失败", model.AiStatusFailed)
 		if !validateAdviceResult(result) {
 			return model.AdviceOut{}, model.NewError(500, model.CodeInternal, "规则建议不完整")
 		}

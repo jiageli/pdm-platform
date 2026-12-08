@@ -9,6 +9,7 @@
   import { can } from '../stores/auth'
   import { notify } from '../stores/notifications'
   import { formatDateTime } from '../utils/format'
+  import { platformModeLabel } from '../utils/labels'
 
   const REFRESH_MS = 15_000
 
@@ -82,7 +83,7 @@
 
 <PageHeader
   title="系统管理"
-  subtitle="SSO / 平台同步 / 告警出站 / 模型熔断 / 构建证据对齐。mock 模式在响应与页面均显式标注，不写成已对接。"
+  subtitle="集成模式、同步与模型熔断状态。"
   eyebrow="系统管理"
 >
   <button type="button" class="btn btn-sm" onclick={() => load()} disabled={loading} data-testid="integration-refresh">
@@ -104,16 +105,16 @@
     <div class="info-banner" style="margin-bottom:14px" data-testid="integration-mock-banner">
       <span aria-hidden="true">ⓘ</span>
       <div>
-        <strong>mock，未对接真实系统</strong>
+        <strong>演示模式：尚未接入真实系统</strong>
         <div style="margin-top:2px">
           {[
-            status.sso.mock ? `SSO=${status.sso.mode}` : '',
-            status.platform.mock ? `平台=${status.platform.mode}` : '',
-            status.model.mock ? `模型=${status.model.mode}` : ''
+            status.sso.mock ? `SSO=${platformModeLabel(status.sso.mock)}` : '',
+            status.platform.mock ? `平台=${platformModeLabel(status.platform.mock)}` : '',
+            status.model.mock ? `模型=${platformModeLabel(status.model.mock)}` : ''
           ]
             .filter(Boolean)
             .join(' · ')}
-          ；响应头/字段 mock:true，验收按 mock 契约执行，真实联调需显式切换模式。
+          ；切换生产模式并配置真实端点后可联调。
         </div>
       </div>
     </div>
@@ -123,23 +124,21 @@
     <div class="stat-card">
       <div class="stat-label">运行环境</div>
       <div class="stat-value" style="font-size: var(--font-size-lg)">
-        {status.env === 'prod' ? 'prod' : 'dev'}
+        {status.env === 'prod' ? '生产' : '演示'}
       </div>
-      <div class="stat-foot">配置强校验仅在 prod 生效</div>
+      <div class="stat-foot">仅生产环境强制校验配置</div>
     </div>
     <div class="stat-card">
       <div class="stat-label">SSO 模式</div>
       <div class="stat-value" style="font-size: var(--font-size-lg)">
-        {status.sso.mode}
-        <span class="badge {status.sso.mock ? 'badge-amber' : 'badge-green'}">{status.sso.mock ? 'mock' : 'live'}</span>
+        <span class="badge {status.sso.mock ? 'badge-amber' : 'badge-green'}">{platformModeLabel(status.sso.mock)}</span>
       </div>
       <div class="stat-foot">最近登录：{formatDateTime(status.sso.lastLoginAt)}</div>
     </div>
     <div class="stat-card">
       <div class="stat-label">平台同步</div>
       <div class="stat-value" style="font-size: var(--font-size-lg)">
-        {status.platform.mode}
-        <span class="badge {status.platform.mock ? 'badge-amber' : 'badge-green'}">{status.platform.mock ? 'mock' : 'real'}</span>
+        <span class="badge {status.platform.mock ? 'badge-amber' : 'badge-green'}">{platformModeLabel(status.platform.mock)}</span>
       </div>
       <div class="stat-foot">最近批次：{status.platform.lastSyncBatchId || '—'}</div>
     </div>
@@ -159,7 +158,7 @@
           <div class="card-title">平台同步与告警出站</div>
           <div class="card-subtle">outbox 积压不阻塞告警落库</div>
         </div>
-        <span class="badge {status.platform.mock ? 'badge-amber' : 'badge-green'}">{status.platform.mode}</span>
+        <span class="badge {status.platform.mock ? 'badge-amber' : 'badge-green'}">{platformModeLabel(status.platform.mock)}</span>
       </header>
       <div class="card-pad">
         <div class="health-row"><span class="health-label">最近同步批次</span><span class="cell-mono">{status.platform.lastSyncBatchId || '—'}</span></div>

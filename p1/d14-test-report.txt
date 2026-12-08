@@ -1,8 +1,9 @@
 # PDM P2 测试门禁报告（D-01～D-15 证据矩阵）
 
-- 生成时间：2026-12-07T12:29:52Z
-- 分支：p2-productization-standardization-06121530
-- 提交：388941c894a3c617b5e413c1ff9cd0ee5fab5295
+- 生成时间：2026-12-08T04:21:19Z
+- 分支：p0a-productization-standardization-12041217
+- 代码提交（codeCommit）：a7072bf8e12d8c327b4d300fa5b58c9f68d83df2
+- 生成时 HEAD：a7072bf8e12d8c327b4d300fa5b58c9f68d83df2（证据提交只追加本报告/证据，代码内容等于 codeCommit）
 - 镜像 digest：`UNVERIFIED`
 - deploy-state tag：`UNVERIFIED`
 - 证据目录：`p1`
@@ -29,12 +30,20 @@
 | D-15 | `bash backend/scripts/p2_acceptance.sh d15` | - | `d15.json` | UNVERIFIED（evidence missing） |
 
 
+## D-12 扫描明细（d12-security-scan.json）
+
+| scanner | exitCode | scanComplete | highFindings | summary |
+|---|---|---|---|---|
+
+
 ## 说明
 
 - 所有结论只认证据文件 + 退出码；缺证据或空证据一律 UNVERIFIED 并阻断。
 - D-14 行由 SOP 门禁按 artifacts 自动判定；本脚本不写 D-14 的自评 PASS，也不写 `d14.exit`。
-- D-12 额外要求 `d12-negative.txt`（`GOVULNCHECK_BIN=/bin/false` 必须非 0），并在 JSON 中保留 govulncheck/npm/pip/image 各自 exit+summary。
-- D-07 额外要求独立 `d07-rowcount.txt`（SQL 与数据库计数），且 `d07-loadtest.json` 的 CPU/IO 余量均 ≥30。
-- D-10/D-11/D-13 必须由真实部署/非实现者执行产生；未执行时保持 UNVERIFIED。
-- mock 外部系统（SSO/平台/模型）证据均带 `mock=true`；不得写成已对接真实系统。
+- D-12 额外要求 `d12-negative.txt`：govulncheck 加载失败、镜像扫描 exit 2（空 JSON 与合法空 Results 两种）都必须 `scanComplete=false/scanFailed=true` 且整体非 0；JSON 保留 govulncheck/npm/pip/image 各自真实 exit+summary。
+- D-12 正向 JSON 来自 2026-12-06 真实栈（5 类扫描 scanComplete=true/exit=0，镜像 trivy osHighCritical=0）。本轮独立复跑 govulncheck exit=0（7 advisories/0 reachable）、npm audit exit=0、pip-audit exit=0；镜像正向扫描因本容器无 registry/trivy 未重跑，fail-closed 由 d12-negative 的 3 个负向用例证明，未写成重新扫描通过。
+- D-07 额外要求独立 `d07-rowcount.txt`（SQL 与数据库计数），且 `d07-loadtest.json` 的 CPU/IO 余量均 ≥30；D-07 结果只在 live 上调资源口径成立（MySQL 8 CPU/6GiB、backend 4 CPU），默认 compose 限额不可复现，获批偏差见 delivery.yaml `approvedDeviations.d07LoadtestResources`。
+- D-08/D-09 的备份快照早于 loadtest：`telemetry_raw=0`，3.6M 行大表路径未验证，不作大表恢复通过结论。
+- D-10/D-11/D-13 必须由真实部署/非实现者执行产生；未执行时保持 UNVERIFIED。D-11 本次 from/to 为同一 digest，只验证编排回滚。
+- SSO/能源平台/模型服务均为 mock，未对接真实系统；D-06 证据显式 `mock=true/mockVersion=mock-model-v1`。D-01～D-05 历史证据生成于 mock 字段落证之前，脚本已补字段但需下次真实栈重跑才生效，不得写成已对接。
 

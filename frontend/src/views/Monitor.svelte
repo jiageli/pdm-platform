@@ -123,12 +123,12 @@
 
 <PageHeader
   title="在线监测"
-  subtitle="设备在线状态、健康分/等级、告警标识与最后更新时间，每 3 s 轮询；离线设备及其测点整行置灰，不伪造最新值。"
+  subtitle="设备在线状态、健康分与告警标识。"
   eyebrow="监测"
 >
   <span class="live-chip" class:live-on={!polling} data-testid="monitor-poll-state">
     <span class="live-dot" aria-hidden="true"></span>
-    {polling ? '刷新中…' : '3 s 自动刷新'}
+    {polling ? '刷新中…' : '自动刷新'}
   </span>
   <button type="button" class="btn btn-sm" onclick={() => load()} disabled={loading || polling}>刷新</button>
   {#if can('alarm:read')}
@@ -138,7 +138,7 @@
 
 {#if overviewError}
   <div class="warn-banner" role="status" style="margin-bottom:14px" data-testid="monitor-overview-error">
-    概览暂不可用，设备列表仍按 3 s 轮询；恢复后本页自动刷新。
+    概览暂不可用，设备列表仍按 自动刷新；恢复后本页自动刷新。
   </div>
 {/if}
 

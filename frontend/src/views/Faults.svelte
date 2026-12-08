@@ -336,7 +336,7 @@
 
 <PageHeader
   title="故障清单"
-  subtitle="来源（告警/机理/人工）、置信度落点与状态机；关闭故障时服务端按 health_changes 唯一键幂等回补健康分。"
+  subtitle="故障确认、处理与关闭闭环。"
   eyebrow="业务闭环"
 >
   <button type="button" class="btn btn-sm" onclick={() => load()} disabled={loading}>刷新</button>
@@ -522,7 +522,6 @@
       <div class="kv"><div class="kv-label">置信度</div><div class="kv-value">{selected.confidence !== undefined ? Number(selected.confidence).toFixed(2) : '—'}（{confidenceLabelLabels[selected.confidenceLabel]}）</div></div>
       <div class="kv"><div class="kv-label">等级</div><div class="kv-value">{severityDisplayLabel(selected.severity)}</div></div>
       <div class="kv"><div class="kv-label">机理来源</div><div class="kv-value">{mechanismModeLabels[selected.mechanismMode || ''] || '规则推理'}</div></div>
-      <div class="kv"><div class="kv-label">版本</div><div class="kv-value">{selected.version ?? '—'}</div></div>
       <div class="kv"><div class="kv-label">发生时间</div><div class="kv-value">{formatDateTime(selected.occurredAt)}</div></div>
       <div class="kv"><div class="kv-label">关闭时间</div><div class="kv-value">{formatDateTime(selected.closedAt)}</div></div>
       <div class="kv span-2"><div class="kv-label">描述</div><div class="kv-value">{selected.description || '—'}</div></div>
@@ -652,7 +651,7 @@
     </section>
 
     <div class="modal-foot" style="padding:14px 0 0;border-top:1px solid var(--line);margin-top:14px;justify-content:space-between">
-      <div class="cell-muted">状态变更携带 version {selected.version ?? '—'}；冲突返回 409 VERSION_CONFLICT。</div>
+      <div class="cell-muted">数据已被他人修改时，请刷新后重试；重复提交不会重复回补健康分。</div>
       <div class="cell-actions">
         {#if can('workorder:write') && selected.status !== 'CLOSED' && selected.status !== 'IGNORED'}
           <button type="button" class="btn btn-sm" onclick={openWorkOrder}>创建工单</button>
