@@ -55,6 +55,11 @@ commands:
   securityScan: "bash scripts/security-scan.sh"
   securityScanNegative: "PDM_SCAN_NEGATIVE=1 bash scripts/security-scan.sh"
   testReport: "bash scripts/test-report.sh"
+  seedDemo: "bash scripts/seed-demo.sh"
+  uiCheck: "bash scripts/ui-check.sh --out artifacts/ui"
+  healthTrendReconcile: "bash scripts/ui-check.sh --only u05 --out artifacts/ui"
+  u09Flow: "bash scripts/ui-check.sh --only u09 --out artifacts/ui"
+
 
 # 端口唯一口径：改端口先改这里，脚本/文档/镜像都从本段对齐
 ports:
