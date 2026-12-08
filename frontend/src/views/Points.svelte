@@ -247,7 +247,7 @@
 <PageHeader
   title="测点与阈值"
   subtitle="测点编码在同一设备内唯一；传感器与参数必须匹配且设备一致。speedHz 为空时 diagnosisEligible=false，仅做趋势展示。"
-  eyebrow="P0-A / 主数据"
+  eyebrow="主数据"
 >
   {#if can('point:write')}
     <button type="button" class="btn btn-sm btn-primary" onclick={openCreate} data-testid="create-point">新增测点</button>
@@ -412,7 +412,7 @@
       <div class="field">
         <label for="point-form-speed">采样频率（Hz，选填）</label>
         <input id="point-form-speed" class="input" type="number" min="0.1" max="1000" step="any" bind:value={form.speedHz} />
-        <span class="field-hint">0.1–1000；留空允许入库，diagnosisEligible=false，P1 诊断剔除。</span>
+        <span class="field-hint">0.1–1000；留空允许入库，但不进入智能诊断范围。</span>
         {#if fieldErrors.speedHz}<span class="form-error">{fieldErrors.speedHz}</span>{/if}
       </div>
       <div class="field">

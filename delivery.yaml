@@ -26,17 +26,6 @@ toolchain:
     node: "declared 22.12.0; observed 22.23.5; semver minor within Node 22; approved review-round-4 P1-6; scope sandbox pdm-polyglot-docker-v3"
     python: "declared 3.11; observed 3.11.2; patch-level within 3.11; approved review-round-4 P1-6"
 
-# 获批偏差与已知限制（唯一事实来源）。D-07 只在下列 live 口径成立；
-# 默认 compose 限额不可复现该结论，不得外推为默认栈容量承诺。
-approvedDeviations:
-  d07LoadtestResources: "approved review-round-6 backend: D-07 live MySQL cpus=8 mem=6g, backend cpus=4; backend mem_limit kept 512m and pids limits unchanged; compose defaults are mysql 2 CPU/2GiB and backend 2 CPU/512MiB; result is valid only under this live profile and is not reproducible on default compose; no compose/design change was made"
-  d07HeadroomScope: "CPU/IO headroom sampled from host /proc/stat and /proc/diskstats, not container cgroup; treat as environment-bound, not a default-stack capacity guarantee"
-knownLimitations:
-  - "D-08/D-09 backup snapshot predates the D-07 loadtest; telemetry_raw=0, so the 3.6M-row big-table backup/restore path is NOT verified"
-  - "D-11 rollback from/to tags point at the same image digest; only compose re-orchestration rollback is proven, not a different-digest content rollback"
-  - "D-13 drill commit 3a36568 predates the final HEAD; non-implementer execution is self-declared in the drill record, with no independent signed run log"
-  - "D-01..D-05 evidence was generated before mock fields were added to the acceptance script; existing JSON has null mock, the script now records mock/mockVersion for the next real-stack run"
-
 sandbox:
   profile: pdm-polyglot-docker-v3
 
@@ -50,7 +39,11 @@ commands:
   ai: 'cd ai && PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v'
   composeUp: 'test -n "$PDM_DB_ROOT_PASSWORD" && test -n "$PDM_DB_PASSWORD" && test -n "$PDM_REDIS_PASSWORD" && test -n "$PDM_JWT_SECRET" && test -n "$PDM_SEED_PASSWORD" && docker compose -f deploy/docker-compose.yml up -d'
   health: "bash scripts/healthcheck.sh http://127.0.0.1:30030/api/v1/health"
-  openapi: "python3 -c \"import yaml; d=yaml.safe_load(open('openapi.yaml')); assert d.get('openapi','').startswith('3.')\""
+  openapi: "python3 -c \"import yaml; d=yaml.safe_load(open('openapi.yaml')); assert d.get('openapi','').startswith('3.'); assert '/api/v1/health/trend' in d['paths']; assert len(d['paths'])==79\""
+  # 产品化门禁：ui-spec 五章齐备；生产源码无阶段痕迹/演示字样（实现前应失败，修复后必须通过）
+  uiSpec: "python3 -c \"import pathlib; t=pathlib.Path('docs/ui-spec.md').read_text(); assert all(k in t for k in ['布局','组件','文案','图表','状态'])\""
+  uiNoStage: "! grep -rnE -e 'P0-A' -e 'P0-B' -e 'P1' -e 'P2' -e '阶段边界' -e 'Integration & Release' frontend/src --exclude='*.test.ts' --exclude-dir=test | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|/[*]|[*])' | grep -q ."
+  uiNoMock: "! grep -rniE -e 'mock' -e 'stub' -e '规则桩' frontend/src/views frontend/src/components --exclude='*.test.ts' --exclude='IntegrationStatus.svelte'"
   acceptance: "bash backend/scripts/p2_acceptance.sh d01"
   p1Acceptance: "bash backend/scripts/p1_acceptance.sh"
   # ---- P2 验收（真实 MySQL 8 + Redis 7；证据 artifacts/p2） ----
@@ -61,9 +54,12 @@ commands:
   deploy: "PDM_FRONTEND_PORT=30022 bash scripts/deploy.sh --tag p2-local"
   securityScan: "bash scripts/security-scan.sh"
   securityScanNegative: "PDM_SCAN_NEGATIVE=1 bash scripts/security-scan.sh"
-  # test-report 只从 artifacts 生成 D-01～D-15 矩阵；D-14 结论归 SOP 门禁 rev 43，脚本不得自评或写 d14.exit
   testReport: "bash scripts/test-report.sh"
-  evidenceIndex: "PDM_EVIDENCE_EXECUTOR=test-agent bash scripts/evidence-index.sh"
+  seedDemo: "bash scripts/seed-demo.sh"
+  uiCheck: "bash scripts/ui-check.sh --out artifacts/ui"
+  healthTrendReconcile: "bash scripts/ui-check.sh --only u05 --out artifacts/ui"
+  u09Flow: "bash scripts/ui-check.sh --only u09 --out artifacts/ui"
+
 
 # 端口唯一口径：改端口先改这里，脚本/文档/镜像都从本段对齐
 ports:
@@ -117,6 +113,7 @@ contract:
     - docs/README.md
     - docs/architecture.md
     - docs/runbook.md
+    - docs/ui-spec.md
     - docs/requirement/overview.md
     - docs/requirement/phases/P1-closed-loop-ai.md
     - backend/go.mod

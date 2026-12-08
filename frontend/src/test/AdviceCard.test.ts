@@ -82,7 +82,7 @@ describe('P1 AdviceCard 降级展示', () => {
     expect(screen.getAllByTestId('citation-chip')[0]).toHaveTextContent('KB-ROT-001')
   })
 
-  it('失败建议可发起模型补偿，展示固定 cmp:<adviceId> requestId', async () => {
+  it('失败建议可发起补偿，展示中文状态且不暴露内部标识', async () => {
     setTestAuth({ permissions: ['ai:diagnose'] })
     vi.mocked(compensateAdvice).mockResolvedValue({
       adviceId: '9',
@@ -98,9 +98,10 @@ describe('P1 AdviceCard 降级展示', () => {
     button.click()
 
     const result = await screen.findByTestId('advice-compensation')
-    expect(result).toHaveTextContent('cmp:9')
-    expect(result).toHaveTextContent('PENDING')
-    expect(result).toHaveTextContent('mock')
+    expect(result).toHaveTextContent('待处理')
+    expect(result).toHaveTextContent('尝试 1 次')
+    expect(result).not.toHaveTextContent('cmp:9')
+    expect(result).not.toHaveTextContent('mock')
     expect(vi.mocked(compensateAdvice)).toHaveBeenCalledWith('9')
   })
 

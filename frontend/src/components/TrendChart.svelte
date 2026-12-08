@@ -14,8 +14,10 @@
     thresholds = [],
     height = 260,
     loading = false,
-    emptyTitle = '暂无时序数据',
-    emptyHint = 'P0-B 接入 1Hz 时序后展示趋势；P0-A 仅保留图表容器与阈值线契约。'
+    meanBand = false,
+    ariaLabel = '',
+    emptyTitle = '暂无历史数据',
+    emptyHint = '服务端返回数据后自动展示；无数据时不使用当前值补点或绘制假线。'
   }: {
     title?: string
     subtitle?: string
@@ -23,6 +25,8 @@
     thresholds?: Threshold[]
     height?: number
     loading?: boolean
+    meanBand?: boolean
+    ariaLabel?: string
     emptyTitle?: string
     emptyHint?: string
   } = $props()
@@ -32,6 +36,10 @@
   let failed = $state(false)
 
   const hasData = $derived(series.some((item) => (item.data?.length ?? 0) > 0))
+  const allValues = $derived(series.flatMap((item) => item.data.map((point) => point.value)))
+  const mean = $derived(
+    allValues.length ? allValues.reduce((sum, value) => sum + value, 0) / allValues.length : 0
+  )
   const colors = ['#0f8f8a', '#2563eb', '#b7791f', '#7c3aed']
   const thresholdColors: Record<string, string> = {
     WARNING: '#d69e2e',
@@ -46,8 +54,14 @@
     const target = container
     const option = {
       color: colors,
-      tooltip: { trigger: 'axis' },
-      legend: { bottom: 0, textStyle: { fontSize: 11 } },
+      tooltip: {
+        trigger: 'axis',
+        backgroundColor: '#ffffff',
+        borderColor: '#e5e7eb',
+        textStyle: { color: '#182235', fontSize: 12 },
+        extraCssText: 'box-shadow:0 8px 24px rgba(16,32,56,.12);border-radius:8px;'
+      },
+      legend: { bottom: 0, textStyle: { fontSize: 12, color: '#6b7280' } },
       grid: { left: 46, right: 22, top: 20, bottom: 44 },
       xAxis: {
         type: 'time',
@@ -66,28 +80,45 @@
         showSymbol: false,
         smooth: true,
         data: item.data.map((point) => [point.time, point.value]),
+        markArea:
+          meanBand && allValues.length > 0
+            ? {
+                silent: true,
+                label: { show: true, position: 'insideTop', fontSize: 11, color: '#6b7280', formatter: '均值带' },
+                itemStyle: { color: 'rgba(37, 99, 235, 0.08)' },
+                data: [[{ yAxis: Math.max(0, mean * 0.95) }, { yAxis: mean * 1.05 }]]
+              }
+            : undefined,
         markLine:
           thresholds.length > 0
             ? {
                 silent: true,
                 symbol: 'none',
                 label: { fontSize: 10, formatter: '{b}' },
-                data: thresholds.map((threshold) => ({
-                  name: `${thresholdLevelLabels[threshold.level]} ${threshold.value}`,
-                  yAxis: threshold.value,
-                  lineStyle: { color: thresholdColors[threshold.level] || '#999', type: 'dashed' }
-                }))
+                data: thresholds.flatMap((threshold) => {
+                  const color = thresholdColors[threshold.level] || '#999'
+                  const rows = [
+                    { name: `${thresholdLevelLabels[threshold.level]} ${threshold.value}`, yAxis: threshold.value, lineStyle: { color, type: 'dashed' } }
+                  ]
+                  // direction=BOTH 时高侧阈值也要画参考线，否则图表与阈值配置不一致
+                  if ((threshold.direction || '').toUpperCase() === 'BOTH' && typeof threshold.valueHigh === 'number') {
+                    rows.push({ name: `${thresholdLevelLabels[threshold.level]} ${threshold.valueHigh}`, yAxis: threshold.valueHigh, lineStyle: { color, type: 'dotted' } })
+                  }
+                  return rows
+                })
               }
             : undefined
       }))
     }
 
     import('echarts')
-      .then((echarts) => {
+      .then((module) => {
         if (cancelled || !target) return
-        chart = echarts.init(target)
-        chart.setOption(option, true)
-        chart.resize()
+        const echarts = (module as unknown as { default?: typeof import('echarts') }).default || module
+        const instance = echarts.init(target)
+        chart = instance
+        instance.setOption(option, true)
+        instance.resize()
       })
       .catch(() => {
         if (!cancelled) failed = true
@@ -143,6 +174,13 @@
       <p class="state-desc">趋势数据已返回，但 ECharts 未成功初始化，请刷新页面重试。</p>
     </div>
   {:else}
-    <div class="chart-canvas" bind:this={container} style={`height:${height}px`} data-testid="trend-canvas"></div>
+    <div
+      class="chart-canvas"
+      bind:this={container}
+      style={`height:${height}px`}
+      data-testid="trend-canvas"
+      role="img"
+      aria-label={ariaLabel || `${title}趋势图`}
+    ></div>
   {/if}
 </section>

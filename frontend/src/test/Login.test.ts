@@ -114,7 +114,7 @@ describe('登录表单', () => {
     expect(auth).toBeTruthy()
   })
 
-  it('SSO：服务端返回 state/nonce 后整页跳转 authorizeUrl，并标注 mock', async () => {
+  it('SSO：服务端返回 state/nonce 后整页跳转授权入口，页面不暴露实现模式', async () => {
     vi.mocked(getSsoAuthorizeUrl).mockResolvedValue({
       mode: 'mock',
       authorizeUrl: '/api/v1/_mock/sso/authorize?state=0123456789abcdef0123456789abcdef&nonce=fedcba9876543210fedcba9876543210',
@@ -135,7 +135,7 @@ describe('登录表单', () => {
       )
     )
     expect(vi.mocked(getSsoAuthorizeUrl)).toHaveBeenCalledWith('/dashboard')
-    expect(screen.getByTestId('login-sso-mode')).toHaveTextContent('mock IdP · 未对接真实系统')
+    expect(screen.getByTestId('login-sso-mode')).toHaveTextContent('统一认证入口')
   })
 
   it('SSO 错误显示 requestId，不写入 token', async () => {

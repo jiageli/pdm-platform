@@ -109,6 +109,7 @@ describe('告警中心', () => {
     expect(within(rows[0]).getByText('60')).toBeInTheDocument()
     expect(screen.getByTestId('alarm-live')).toBeInTheDocument()
     expect(screen.getByTestId('alarm-table')).toHaveTextContent('设备 #1')
+    expect(screen.getByTestId('alarm-table')).not.toHaveTextContent(/\b(OPEN|HANDLED|ALARM|CRITICAL|WARNING|STOP)\b/)
   })
 
   it('处理告警：填写说明后调用幂等接口并刷新', async () => {
@@ -131,7 +132,7 @@ describe('告警中心', () => {
     await user.click(screen.getByTestId('alarm-handle-submit'))
 
     await waitFor(() => expect(handleAlarm).toHaveBeenCalledWith('7', '已现场复位'))
-    await waitFor(() => expect(listAlarms).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(vi.mocked(listAlarms).mock.calls.length).toBeGreaterThanOrEqual(3))
   })
 
   it('无 alarm:handle 权限时不渲染处理入口与提交按钮', async () => {

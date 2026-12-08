@@ -22,6 +22,12 @@
   const anyMock = $derived(
     Boolean(status && (status.sso.mock || status.platform.mock || status.model.mock))
   )
+  const circuitLabels: Record<string, string> = {
+    CLOSED: '正常',
+    OPEN: '熔断中',
+    HALF_OPEN: '恢复探测'
+  }
+  const circuitLabel = $derived(circuitLabels[status?.model.circuit || ''] || '未知')
   const circuitClass = $derived(
     status?.model.circuit === 'OPEN'
       ? 'badge-red'
@@ -51,7 +57,7 @@
       if (status) status = { ...status, model: next }
       notify(
         next.circuit === 'CLOSED' ? 'success' : 'warning',
-        `模型探活完成：${next.circuit}（连续失败 ${next.consecutiveFailures} 次）`
+        `模型探活完成：${circuitLabels[next.circuit] || '未知'}（连续失败 ${next.consecutiveFailures} 次）`
       )
     } catch (err) {
       probeError = err
@@ -75,9 +81,9 @@
 </script>
 
 <PageHeader
-  title="集成状态"
+  title="系统管理"
   subtitle="SSO / 平台同步 / 告警出站 / 模型熔断 / 构建证据对齐。mock 模式在响应与页面均显式标注，不写成已对接。"
-  eyebrow="P2 / 平台集成与上线"
+  eyebrow="系统管理"
 >
   <button type="button" class="btn btn-sm" onclick={() => load()} disabled={loading} data-testid="integration-refresh">
     刷新
@@ -116,15 +122,14 @@
   <div class="stat-grid" data-testid="integration-summary">
     <div class="stat-card">
       <div class="stat-label">运行环境</div>
-      <div class="stat-value" style="font-size:20px">
+      <div class="stat-value" style="font-size: var(--font-size-lg)">
         {status.env === 'prod' ? 'prod' : 'dev'}
-        <span class="badge {status.env === 'prod' ? 'badge-blue' : 'badge-gray'}">{status.build.phase}</span>
       </div>
       <div class="stat-foot">配置强校验仅在 prod 生效</div>
     </div>
     <div class="stat-card">
       <div class="stat-label">SSO 模式</div>
-      <div class="stat-value" style="font-size:20px">
+      <div class="stat-value" style="font-size: var(--font-size-lg)">
         {status.sso.mode}
         <span class="badge {status.sso.mock ? 'badge-amber' : 'badge-green'}">{status.sso.mock ? 'mock' : 'live'}</span>
       </div>
@@ -132,7 +137,7 @@
     </div>
     <div class="stat-card">
       <div class="stat-label">平台同步</div>
-      <div class="stat-value" style="font-size:20px">
+      <div class="stat-value" style="font-size: var(--font-size-lg)">
         {status.platform.mode}
         <span class="badge {status.platform.mock ? 'badge-amber' : 'badge-green'}">{status.platform.mock ? 'mock' : 'real'}</span>
       </div>
@@ -140,8 +145,8 @@
     </div>
     <div class="stat-card">
       <div class="stat-label">模型熔断</div>
-      <div class="stat-value" style="font-size:20px">
-        <span class="badge {circuitClass}" data-testid="integration-circuit">{status.model.circuit}</span>
+      <div class="stat-value" style="font-size: var(--font-size-lg)">
+        <span class="badge {circuitClass}" data-testid="integration-circuit">{circuitLabel}</span>
       </div>
       <div class="stat-foot">连续失败 {status.model.consecutiveFailures} 次 · {status.model.mode}</div>
     </div>
@@ -159,8 +164,8 @@
       <div class="card-pad">
         <div class="health-row"><span class="health-label">最近同步批次</span><span class="cell-mono">{status.platform.lastSyncBatchId || '—'}</span></div>
         <div class="health-row"><span class="health-label">最近同步时间</span><span class="cell-muted">{formatDateTime(status.platform.lastSyncAt)}</span></div>
-        <div class="health-row"><span class="health-label">出站 PENDING</span><span class="badge badge-gray">{status.platform.outboxPending}</span></div>
-        <div class="health-row"><span class="health-label">出站 FAILED</span><span class="badge {status.platform.outboxFailed > 0 ? 'badge-red' : 'badge-green'}">{status.platform.outboxFailed}</span></div>
+        <div class="health-row"><span class="health-label">出站待发送</span><span class="badge badge-gray">{status.platform.outboxPending}</span></div>
+        <div class="health-row"><span class="health-label">出站失败</span><span class="badge {status.platform.outboxFailed > 0 ? 'badge-red' : 'badge-green'}">{status.platform.outboxFailed}</span></div>
         <div class="health-row"><span class="health-label">SSE 连接</span><span class="cell-muted">{status.platform.streamClients ?? 0} / 50</span></div>
         <p class="field-hint" style="margin-top:8px">
           失败按 1s/2s/4s 退避，3 次后 FAILED；手动重试复用同一 eventId。平台不可用不影响本地告警事务。
@@ -172,9 +177,9 @@
       <header class="card-header">
         <div>
           <div class="card-title">模型服务心跳 / 熔断</div>
-          <div class="card-subtle">3 次失败 → OPEN 60s → 半开单探</div>
+          <div class="card-subtle">连续 3 次失败进入熔断，60 秒后自动探测</div>
         </div>
-        <span class="badge {circuitClass}">{status.model.circuit}</span>
+        <span class="badge {circuitClass}">{circuitLabel}</span>
       </header>
       <div class="card-pad">
         <div class="health-row"><span class="health-label">运行模式</span><span class="cell-mono">{status.model.mode}{#if status.model.mock} · mock{/if}</span></div>
@@ -185,7 +190,7 @@
         <div class="health-row"><span class="health-label">模型版本</span><span class="cell-mono">{status.model.modelVersion || '—'}</span></div>
         {#if status.model.circuit !== 'CLOSED'}
           <div class="warn-banner" style="margin-top:8px">
-            自动建议 worker 已暂停：任务保持 PENDING，不调用 LLM、不伪造建议。
+            自动建议已暂停：任务保留待处理，不调用模型、不生成未经确认的建议。
           </div>
         {/if}
         {#if probeError}
@@ -207,7 +212,6 @@
       </header>
       <div class="card-pad">
         <div class="health-row"><span class="health-label">服务</span><span class="cell-mono">{status.build.service}</span></div>
-        <div class="health-row"><span class="health-label">阶段</span><span class="cell-muted">{status.build.phase}</span></div>
         <div class="health-row"><span class="health-label">commit</span><span class="cell-mono" style="word-break:break-all">{status.build.commit}</span></div>
         <div class="health-row"><span class="health-label">构建时间</span><span class="cell-muted">{formatDateTime(status.build.builtAt)}</span></div>
         <div class="health-row" style="align-items:flex-start">

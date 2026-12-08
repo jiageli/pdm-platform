@@ -1,1 +1,1 @@
-{"codeCommit":"f808e44854e0e95b309c11ce908dec9be2700141","evidenceCommit":"包含本文件的提交（git log -1 -- test-evidence.json）","note":"evidence commit 仅修改 test-report.md 与 test-evidence.json","generatedAt":"2026-12-07T13:21:01+08:00"}
+{"codeCommit":"0af12b22fab05ca72ffcae4975d72b9e846bb353","evidenceCommit":"包含本文件的提交（git log -1 -- test-evidence.json）","note":"evidence commit 仅修改 test-report.md 与 test-evidence.json，代码内容与被测提交一致","generatedAt":"2026-12-07T20:30:53+08:00"}

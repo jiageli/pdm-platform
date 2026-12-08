@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
-  title: PDM 设备预测性维护平台 API — P2 平台集成与上线
-  version: 0.3.0-p2
-  description: P2 平台集成与上线接口契约（第 5 轮评审 REJECT 后返工版，P0-A/B/C/D + P1 修复口径已固化），在 P0/P1 契约之上新增：SSO 授权码（state/nonce/ticket）、组织/用户/角色同步、菜单挂载、告警出站与 SSE、模型服务心跳/熔断/补偿、集成状态、mock 注入与验收辅助接口。集成服务账号使用 X-Platform-Token + X-Platform-Timestamp + X-Platform-Nonce + X-Platform-Signature（HMAC-SHA256，时间窗 ±300s，nonce 一次性）；人类接口仍用 JWT。所有 mock 能力在响应与示例中标注 mock:true，报告必须写「mock，未对接真实系统」。错误体统一 {code,message,requestId,details?}；分页统一 {items,total,page,size}。D-12 扫描失败不得判通过；D-14 test-report 必须含 D-01～D-15 矩阵且由 SOP 门禁按 artifacts 判定；设备 token 只存 sha256 + 前缀，明文仅在签发时返回一次。
+  title: PDM 设备预测性维护平台 API — P2 平台集成与上线（产品化完善）
+  version: 0.4.0-p2
+  description: P2 平台集成与上线接口契约（产品化完善版，79 paths）。在 P0/P1 契约之上新增：SSO 授权码（state/nonce/ticket）、组织/用户/角色同步、菜单挂载、告警出站与 SSE、模型服务心跳/熔断/补偿、集成状态、mock 注入与验收辅助接口；本轮新增只读 GET /api/v1/health/trend（基于 health_changes 聚合，不新增表/迁移/写入）。集成服务账号使用 X-Platform-Token + X-Platform-Timestamp + X-Platform-Nonce + X-Platform-Signature（HMAC-SHA256，时间窗 ±300s，nonce 一次性）；人类接口仍用 JWT。所有 mock 能力在响应与示例中标注 mock:true，报告必须写「mock，未对接真实系统」。错误体统一 {code,message,requestId,details?}；分页统一 {items,total,page,size}。D-12 扫描失败不得判通过；D-14 test-report 必须含 D-01～D-15 矩阵；U-01～U-14 产品化验收矩阵见 requirement.md；设备 token 只存 sha256 + 前缀，明文仅在签发时返回一次。
   x-write-scope-policy: 所有按 id 的写操作（faults/hazards/workorders 的 PUT、close、transitions）必须在同一事务内 SELECT ... FOR UPDATE 锁定目标行，并在任何 UPDATE/INSERT（含 health_scores、health_changes、equipment_events、audit_logs）之前校验调用者数据范围、设备 org 与关联 fault/hazard org；校验失败 ROLLBACK 返回 403（id 不存在 404），禁止先写后查。TransitionWorkOrder 对工单、设备、关联故障/隐患逐一校验，禁止跨组织级联。ASSIGN 动作要求 workorder:write，MAINTAINER 不得派工。CreateHazard 幂等查询 (source_type,source_id) 必须带 org 条件，跨组织冲突返回 404/409 且不返回记录。CloseFault/CloseHazard 仅 HANDLING 可关闭（CLOSED 幂等 200，其他 409）。POST /ai/advices 必须先解析 diagnosis/fault/alarm 的设备并在任何审计/生成前完成 scope 校验，跨组织 403 且零审计；无机理 409 仅限本组织上下文。
   x-audit-policy: 审计只追加，AI_ASK/AI_REGENERATE/AI_ADVICE/KB_* 的 after_json 仅允许元数据 status/answerLength/questionLength/citationIds/modelVersion/provider/llmCalled/durationMs/degraded/degradedReasonCode/sessionId/messageId/retryable；before_json=null；问题/回答/建议/知识正文/prompt/模型原始响应/base_url/API key 不得写入审计、日志、错误响应、报告或 artifacts。targetType 合法集合为 17 类。
   x-integration-policy: PDM_SSO_MODE=mock|oidc、PDM_PLATFORM_MODE=mock|real、PDM_MODEL_MODE=stub|remote；禁止 oidc/real 静默降级为 mock。平台接口必须验签 + 时间窗 + nonce 防重放；同步批次 (batch_id) 唯一、告警出站 (batch_key,alarm_id) 与 event_id 唯一、补偿 request_id 唯一且重试复用。SSO state/nonce/ticket 均为 Redis 一次性键，错误一律 401 且不建会话。
@@ -78,6 +78,66 @@ paths:
                   db: UP
                   redis: DOWN
       description: 健康检查统一经 nginx /api/v1/health。db/redis 为硬依赖决定 status；ai/model/platform 为信息项，mock 模式显示 MOCK，不因外部平台不可用把主站判 DOWN。
+  /api/v1/health/trend:
+    get:
+      tags:
+      - Health
+      summary: 健康度历史趋势（只读聚合）
+      operationId: getHealthTrend
+      description: 基于 health_changes 账本按固定桶聚合，供运行总览健康趋势、告警页与指标卡 sparkline。按调用者组织闭包过滤，不写库、不新增表。range=24h 使用 1h 桶，有数据时返回 24 点；空桶前向填充；全空返回 hasData=false 且 points=[]，前端必须显示「暂无历史数据」，禁止补点或画假线。
+      x-permission: monitor:read
+      parameters:
+      - name: range
+        in: query
+        required: false
+        description: 时间范围；默认 24h。6h 用 30m 桶，24h 用 1h 桶，7d 用 6h 桶；最大 168 点。
+        schema:
+          type: string
+          enum:
+          - 6h
+          - 24h
+          - 7d
+          default: 24h
+      responses:
+        '200':
+          description: 趋势点与账本汇总；无历史数据时 hasData=false
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthTrendResponse'
+              example:
+                range: 24h
+                bucket: 1h
+                generatedAt: '2026-12-07T00:00:00Z'
+                hasData: true
+                points:
+                - ts: '2026-12-06T01:00:00Z'
+                  score: 96.0
+                  samples: 2
+                  delta: 0
+                - ts: '2026-12-06T12:00:00Z'
+                  score: 78.5
+                  samples: 4
+                  delta: -12
+                - ts: '2026-12-06T20:00:00Z'
+                  score: 91.0
+                  samples: 3
+                  delta: 8
+                summary:
+                  avgScore: 88.4
+                  minScore: 72
+                  maxScore: 100
+                  change: -5.0
+                  sampleCount: 9
+                  equipmentCount: 12
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/DependencyUnavailable'
   /api/v1/auth/login:
     post:
       tags:
@@ -3682,6 +3742,103 @@ components:
               - DOWN
               - MOCK
               - UNKNOWN
+    HealthTrendPoint:
+      type: object
+      required:
+      - ts
+      - score
+      - samples
+      - delta
+      properties:
+        ts:
+          type: string
+          format: date-time
+          description: 桶起始时间（UTC）
+        score:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+          description: 桶内 health_changes.score_after 均值，保留 1 位小数
+        samples:
+          type: integer
+          minimum: 0
+          description: 桶内账本行数；前向填充空桶为 0
+        delta:
+          type: integer
+          description: 桶内 health_changes.delta 合计；空桶为 0
+    HealthTrendSummary:
+      type: object
+      required:
+      - avgScore
+      - minScore
+      - maxScore
+      - change
+      - sampleCount
+      - equipmentCount
+      properties:
+        avgScore:
+          type: number
+          format: double
+          description: 范围内 health_changes.score_after 原始均值
+        minScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: 范围内 score_after 最小值（与账本 SQL 一致）
+        maxScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: 范围内 score_after 最大值（与账本 SQL 一致）
+        change:
+          type: number
+          format: double
+          description: 最后一个非空趋势点 score 减第一个趋势点 score
+        sampleCount:
+          type: integer
+          minimum: 0
+          description: 范围内 health_changes 行数，等于 points[].samples 之和
+        equipmentCount:
+          type: integer
+          minimum: 0
+          description: 范围内 distinct equipment_id 数
+    HealthTrendResponse:
+      type: object
+      required:
+      - range
+      - bucket
+      - generatedAt
+      - hasData
+      - points
+      properties:
+        range:
+          type: string
+          enum:
+          - 6h
+          - 24h
+          - 7d
+        bucket:
+          type: string
+          enum:
+          - 30m
+          - 1h
+          - 6h
+        generatedAt:
+          type: string
+          format: date-time
+        hasData:
+          type: boolean
+          description: false 时 points=[] 且 summary 省略，前端显示「暂无历史数据」
+        points:
+          type: array
+          maxItems: 168
+          items:
+            $ref: '#/components/schemas/HealthTrendPoint'
+        summary:
+          allOf:
+          - $ref: '#/components/schemas/HealthTrendSummary'
+          description: 仅 hasData=true 时返回
     LoginRequest:
       type: object
       required:

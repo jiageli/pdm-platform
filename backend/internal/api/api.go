@@ -60,6 +60,7 @@ func (a *API) routes() {
 	m := a.mux
 
 	m.HandleFunc("GET /api/v1/health", a.public(a.health))
+	m.HandleFunc("GET /api/v1/health/trend", a.authed(auth.PermMonitorRead, a.healthTrend))
 	m.HandleFunc("GET /api/v1/version", a.public(a.version))
 	if a.cfg.MetricsEnabled {
 		m.Handle("GET /metrics", promhttp.HandlerFor(a.metrics.Registry, promhttp.HandlerOpts{}))

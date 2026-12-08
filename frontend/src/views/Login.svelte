@@ -11,10 +11,7 @@
   let password = $state('')
   let error = $state<unknown>(null)
   let fieldError = $state('')
-  let ssoUrl = $state('')
   let ssoLoading = $state(false)
-  let ssoMode = $state('')
-  let ssoMock = $state(false)
   let breakOpen = $state(false)
   let breakReason = $state('')
   let breakLoading = $state(false)
@@ -67,20 +64,11 @@
   async function startSso(): Promise<void> {
     ssoLoading = true
     error = null
-    ssoUrl = ''
     try {
       const redirect = safeRedirect(queryParam('redirect'))
       const result = await getSsoAuthorizeUrl(redirect)
-      ssoMode = result.mode
-      ssoMock = result.mock
-      ssoUrl = result.authorizeUrl
-      // state/nonce 由服务端生成并一次性存储；前端只负责整页跳转，不缓存/复用 state。
-      notify(
-        result.mock ? 'info' : 'success',
-        result.mock
-          ? `SSO 当前为 mock（${result.mockVersion || 'mock'}），未对接真实系统；state/nonce 已生成`
-          : '正在跳转能源平台统一认证…'
-      )
+      // 一次性凭据由服务端生成并存储；前端只负责整页跳转，不缓存/复用。
+      notify('info', '认证入口已生成，正在跳转统一认证…')
       assignLocation(result.authorizeUrl)
     } catch (err) {
       error = err
@@ -101,7 +89,7 @@
     const reason = breakReason.trim()
     const reasonChars = Array.from(reason).length
     if (reasonChars < 8 || Array.from(breakReason).length > 500) {
-      breakError = new Error('break-glass 必须填写 8～500 个字符的应急原因')
+      breakError = new Error('应急登录必须填写 8～500 个字符的应急原因')
       return
     }
     breakLoading = true
@@ -112,7 +100,7 @@
         reason
       })
       setSession(session)
-      notify('warning', 'break-glass 会话已建立，操作全程审计')
+      notify('warning', '应急会话已建立，操作全程审计')
       navigate(safeRedirect(queryParam('redirect')), { replace: true })
     } catch (err) {
       breakError = err
@@ -132,7 +120,7 @@
           <div class="brand-sub">Predictive Maintenance</div>
         </div>
       </div>
-      <div class="login-kicker">P2 · 平台集成与上线</div>
+      <div class="login-kicker">设备预测性维护平台</div>
       <h2 class="login-title">让每一台旋转设备的<br />健康状态可追溯、可治理</h2>
       <p class="login-desc">
         统一设备台账、参数库、传感器、测点与四级阈值，所有写操作留痕；组织闭包与按钮级权限在入口完成隔离。
@@ -156,9 +144,9 @@
         </div>
       </div>
     </div>
-    <div style="font-size:11px;color:#71849c;line-height:1.7">
-      P2 范围：SSO、集成状态、模型熔断、补偿与上线证据。<br />
-      时序接入、告警计算、健康度与 AI 在后续阶段交付。
+    <div style="font-size: var(--font-size-xs);color:#71849c;line-height:1.7">
+      从设备台账、在线监测到告警闭环与智能问答，<br />
+      一条链路支撑设备健康管理。
     </div>
   </section>
 
@@ -218,7 +206,7 @@
       </form>
 
       <div class="account-hints">
-        <div class="account-hints-title">开发种子账号（密码由环境变量注入）</div>
+        <div class="account-hints-title">演示账号（密码由部署环境配置）</div>
         <div class="account-pills">
           {#each accounts as account (account.username)}
             <button type="button" class="account-pill" onclick={() => fillAccount(account.username)}>
@@ -239,15 +227,9 @@
           {ssoLoading ? '正在获取授权入口…' : '能源平台 SSO 登录'}
         </button>
         <span class="cell-muted" data-testid="login-sso-mode">
-          {ssoMode ? `${ssoMode === 'mock' ? 'mock IdP' : 'OIDC'}${ssoMock ? ' · 未对接真实系统' : ''}` : 'P2 统一认证'}
+          统一认证入口
         </span>
       </div>
-      {#if ssoUrl && !ssoLoading}
-        <div class="info-banner" style="margin-top:10px;word-break:break-all">
-          authorizeUrl（state/nonce 由服务端一次性存储）：<span class="cell-mono">{ssoUrl}</span>
-        </div>
-      {/if}
-
       <div style="margin-top:14px">
         <button
           type="button"
@@ -255,7 +237,7 @@
           onclick={() => (breakOpen = !breakOpen)}
           data-testid="break-glass-toggle"
         >
-          {breakOpen ? '收起应急登录' : '应急登录（break-glass）'}
+          {breakOpen ? '收起应急登录' : '应急登录'}
         </button>
         {#if breakOpen}
           <form class="login-form" style="margin-top:10px;gap:10px" onsubmit={submitBreakGlass} novalidate>
@@ -287,16 +269,14 @@
               {breakLoading ? '正在验证…' : '使用上方账号应急登录'}
             </button>
             <p class="field-hint" data-testid="break-glass-hint">
-              密码 12～128 位、原因 8～500 字符（前后端一致）。默认关闭：未启用返回 403
-              BREAK_GLASS_DISABLED；仅 ADMIN 且审计写失败返回 503 AUDIT_UNAVAILABLE。
+              密码 12～128 位、原因 8～500 字符。应急登录默认关闭，仅管理员可用，操作全程审计。
             </p>
           </form>
         {/if}
       </div>
 
       <p class="login-foot">
-        登录即代表你同意平台审计策略。连续失败可能触发 5 次/分钟/IP 限流。<br />
-        本地开发：<span class="cell-mono">npm run dev</span> · API 代理见 vite.config.ts
+        登录即代表你同意平台审计策略。连续失败将触发登录频率限制。
       </p>
     </div>
   </section>

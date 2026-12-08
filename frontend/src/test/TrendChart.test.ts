@@ -18,7 +18,7 @@ describe('TrendChart 空态', () => {
   it('无时序数据时显示空态，不初始化 canvas', () => {
     render(TrendChart, { props: { title: '振动趋势', series: [] } })
     expect(screen.getByTestId('trend-empty')).toBeInTheDocument()
-    expect(screen.getByText('暂无时序数据')).toBeInTheDocument()
+    expect(screen.getByText('暂无历史数据')).toBeInTheDocument()
     expect(screen.queryByTestId('trend-canvas')).not.toBeInTheDocument()
   })
 

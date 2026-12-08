@@ -68,7 +68,7 @@
 <PageHeader
   title="运行档案"
   subtitle={`设备 #${id} 的告警/故障/隐患/工单/健康/AI 建议事件时间线；equipment_events 只追加，按 (occurred_at, seq) 分页。`}
-  eyebrow="P1 / 运行档案"
+  eyebrow="业务闭环"
 >
   <button type="button" class="btn btn-sm" onclick={() => navigate(`/equipments/${id}`)}>返回设备</button>
   <button type="button" class="btn btn-sm" onclick={() => load()} disabled={loading}>刷新</button>
@@ -126,7 +126,7 @@
                 <span class="cell-strong">{event.title}</span>
                 <span class="cell-muted">seq {event.seq}</span>
               </div>
-              <div class="cell-muted" style="font-size:11px;margin-top:3px">{formatDateTime(event.occurredAt)} · ref {event.refType || '—'} / {event.refId}</div>
+              <div class="cell-muted" style="font-size: var(--font-size-xs);margin-top:3px">{formatDateTime(event.occurredAt)} · ref {event.refType || '—'} / {event.refId}</div>
               {#if event.summary}<p class="archive-summary">{event.summary}</p>{/if}
             </div>
           </li>

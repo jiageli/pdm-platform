@@ -82,7 +82,7 @@
           <div class="state-title">平台登录未完成</div>
           <p class="state-desc">{missingTicket ? '缺少 ticket，未建立会话。' : errorMessage}</p>
           {#if errorCode || requestId}
-            <div class="cell-mono" style="font-size:10.5px;color:var(--ink-muted);word-break:break-all;text-align:center">
+            <div class="cell-mono" style="font-size: var(--font-size-xs);color:var(--ink-muted);word-break:break-all;text-align:center">
               {#if errorCode}错误码：{errorCode}{/if}{#if errorCode && requestId} · {/if}{#if requestId}requestId：{requestId}{/if}
             </div>
           {/if}
@@ -91,7 +91,7 @@
               返回账号登录
             </button>
           </div>
-          <p class="state-desc" style="margin-top:12px;font-size:11px">
+          <p class="state-desc" style="margin-top:12px;font-size: var(--font-size-xs)">
             错误 state/nonce 或过期/被重放的 ticket 一律 401，不签发 JWT、不写 LOGIN_SUCCESS 审计。
           </p>
         </div>

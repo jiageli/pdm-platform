@@ -12,6 +12,17 @@ import (
 	"github.com/jiageli/pdm-platform/backend/internal/timeseries"
 )
 
+// healthTrend serves the read-only health_changes aggregation. It is scoped by
+// the authenticated principal and never accepts a client-supplied org filter.
+func (a *API) healthTrend(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	res, aerr := a.svc.HealthTrend(r.Context(), p, r.URL.Query().Get("range"))
+	if aerr != nil {
+		writeError(w, r, aerr)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (a *API) health(w http.ResponseWriter, r *http.Request, _ *auth.Principal) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()

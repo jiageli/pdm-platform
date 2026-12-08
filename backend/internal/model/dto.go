@@ -310,3 +310,33 @@ type HealthResponse struct {
 	Time       string            `json:"time"`
 	Components map[string]string `json:"components"`
 }
+
+// HealthTrendPoint is one fixed-width bucket of the read-only health ledger
+// aggregation. Score is the bucket AVG(health_changes.score_after); empty
+// buckets carry the previous score forward with Samples=0.
+type HealthTrendPoint struct {
+	TS      string  `json:"ts"`
+	Score   float64 `json:"score"`
+	Samples int64   `json:"samples"`
+	Delta   int64   `json:"delta"`
+}
+
+// HealthTrendSummary is computed from the raw ledger rows, never from a
+// client-side accumulation, so it reconciles with health_changes by SQL.
+type HealthTrendSummary struct {
+	AvgScore       float64 `json:"avgScore"`
+	MinScore       int     `json:"minScore"`
+	MaxScore       int     `json:"maxScore"`
+	Change         float64 `json:"change"`
+	SampleCount    int64   `json:"sampleCount"`
+	EquipmentCount int64   `json:"equipmentCount"`
+}
+
+type HealthTrendResponse struct {
+	Range       string              `json:"range"`
+	Bucket      string              `json:"bucket"`
+	GeneratedAt string              `json:"generatedAt"`
+	HasData     bool                `json:"hasData"`
+	Points      []HealthTrendPoint  `json:"points"`
+	Summary     *HealthTrendSummary `json:"summary,omitempty"`
+}

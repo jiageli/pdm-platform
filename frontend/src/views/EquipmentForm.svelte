@@ -193,7 +193,7 @@
   subtitle={editing
     ? '设备编号创建后禁止修改；健康状态由健康度服务写入，本表单不提交该字段。保存使用 version 乐观锁。'
     : '设备编号全局唯一（含软删记录），创建后不可修改；健康状态默认 HEALTHY 且只读。'}
-  eyebrow="P0-A / 设备台账"
+  eyebrow="主数据"
 >
   <button type="button" class="btn btn-sm" onclick={() => navigate(editing ? `/equipments/${id}` : '/equipments')}>返回</button>
 </PageHeader>
@@ -351,7 +351,7 @@
           <div class="field">
             <label for="healthStatus">健康状态（只读）</label>
             <input id="healthStatus" class="input" value={healthStatusLabels[healthStatus as keyof typeof healthStatusLabels] || healthStatus} disabled />
-            <span class="field-hint">healthStatus 由 P1 健康度服务写入；请求体出现即返回 400 READ_ONLY_FIELD。</span>
+            <span class="field-hint">健康状态由诊断服务写入；请求体出现即返回只读字段错误。</span>
           </div>
           <div class="field span-2">
             <label for="tags">标签</label>

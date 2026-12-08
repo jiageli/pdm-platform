@@ -25,6 +25,7 @@
   import PageHeader from '../components/PageHeader.svelte'
   import TrendChart from '../components/TrendChart.svelte'
   import { navigate } from '../router'
+  import { abnormalWindowByThresholds } from '../utils/chartData'
   import { seriesMaxPoints } from '../utils/series'
   import { can } from '../stores/auth'
   import { notify } from '../stores/notifications'
@@ -47,10 +48,11 @@
   let pending = $state<'delete' | 'restore' | null>(null)
   let busy = $state(false)
 
-  // P0-B 趋势：point 选择 + 1h/24h/7d 范围；阈值线来自 P0-A 四级阈值表。
+  // 趋势：测点选择 + 1h/24h/7d 范围；默认 24h 且聚焦越阈值异常区间。
   let points = $state<Point[]>([])
   let selectedPointId = $state('')
-  let range = $state<SeriesRange>('1h')
+  let range = $state<SeriesRange>('24h')
+  let abnormalOnly = $state(true)
   let series = $state<SeriesResponse | null>(null)
   let thresholds = $state<Threshold[]>([])
   let seriesLoading = $state(false)
@@ -71,17 +73,35 @@
 
   const selectedPoint = $derived(points.find((point) => point.id === selectedPointId) || null)
   const pointById = $derived(new Map(points.map((point) => [point.id, point])))
+  const activeThresholds = $derived(thresholds.filter((threshold) => threshold.enabled !== false))
+  const thresholdValues = $derived(activeThresholds.map((threshold) => threshold.value))
+  const abnormal = $derived(
+    abnormalWindowByThresholds(
+      (series?.samples || []).map((sample) => ({ ...sample, value: sample.value })),
+      thresholdValues,
+      2
+    )
+  )
+  const displaySamples = $derived(abnormalOnly ? abnormal.samples : (series?.samples || []))
   const trendSeries = $derived(
-    series && series.samples.length > 0
+    series && displaySamples.length > 0
       ? [
           {
             name: `${series.paramCode || selectedPoint?.paramCode || '测点'}${series.unit ? ` (${series.unit})` : ''}`,
-            data: series.samples.map((sample) => ({ time: sample.ts, value: sample.value }))
+            data: displaySamples.map((sample) => ({ time: sample.ts, value: sample.value }))
           }
         ]
       : []
   )
-  const activeThresholds = $derived(thresholds.filter((threshold) => threshold.enabled !== false))
+  const trendSummary = $derived(
+    series
+      ? abnormalOnly && abnormal.abnormalCount > 0
+        ? `已聚焦 ${abnormal.abnormalCount} 个越阈值点，显示 ${displaySamples.length} 个样本`
+        : abnormalOnly
+          ? '窗口内无越阈值点，已展示完整趋势'
+          : `显示 ${displaySamples.length} 个样本`
+      : ''
+  )
 
   async function load(): Promise<void> {
     loading = true
@@ -264,7 +284,7 @@
 <PageHeader
   title={equipment ? `${equipment.name}` : '设备详情'}
   subtitle={equipment ? `设备编号 ${equipment.code} · 组织 ${equipment.orgName || equipment.orgId} · version ${equipment.version}` : '加载中…'}
-  eyebrow="P0-A / 设备台账"
+  eyebrow="主数据"
 >
   <button type="button" class="btn btn-sm" onclick={() => navigate('/equipments')}>返回列表</button>
   {#if equipment && !equipment.deletedAt && can('equipment:write')}
@@ -375,12 +395,12 @@
         <header class="card-header">
           <div>
             <div class="card-title">测点最新值</div>
-            <div class="card-subtle">3 s 轮询 /telemetry/latest；乱序旧点不覆盖 latest，离线测点显示置灰</div>
+            <div class="card-subtle">自动刷新最新值；乱序旧点不覆盖，离线测点置灰</div>
           </div>
           {#if latestError}
             <span class="badge badge-amber">最新值暂不可用</span>
           {:else}
-            <span class="badge badge-green">3 s</span>
+            <span class="badge badge-green">实时</span>
           {/if}
         </header>
         {#if latest.length === 0}
@@ -412,7 +432,7 @@
                     </td>
                     <td class="cell-mono">{item.paramCode}</td>
                     <td class="cell-strong">{formatNumber(item.value, item.unit ? ` ${item.unit}` : '')}</td>
-                    <td><span class="badge {item.quality === 'GOOD' ? 'badge-green' : 'badge-red'}">{item.quality}</span></td>
+                    <td><span class="badge {item.quality === 'GOOD' ? 'badge-green' : 'badge-red'}">{item.quality === 'GOOD' ? '正常' : '异常'}</span></td>
                     <td class="cell-muted">{formatDateTime(item.ts)}</td>
                     <td>{#if item.online}<span class="badge badge-green">在线</span>{:else}<span class="badge badge-gray">离线</span>{/if}</td>
                     <td class="cell-muted">{formatDateTime(item.lastSeenAt)}</td>
@@ -428,7 +448,7 @@
         <header class="card-header">
           <div>
             <div class="card-title">趋势与阈值线</div>
-            <div class="card-subtle">1 h → 10 s、24 h → 1 min、7 d → 5 min 降采样；按范围请求最新 1200/1500/2100 桶</div>
+            <div class="card-subtle">默认聚焦越阈值异常区间；阈值线与均值带叠加展示</div>
           </div>
           <div class="tabs" style="margin:0;border-bottom:none">
             {#each ['1h', '24h', '7d'] as item (item)}
@@ -465,9 +485,14 @@
                   {/each}
                 </select>
               </div>
+              <label class="checkbox-row" style="align-self:end;min-height:36px">
+                <input type="checkbox" bind:checked={abnormalOnly} data-testid="trend-abnormal-only" />
+                仅看异常
+              </label>
               <button type="button" class="btn btn-sm" onclick={() => loadPointTrend()} disabled={seriesLoading}>
                 {seriesLoading ? '加载中…' : '刷新趋势'}
               </button>
+              {#if trendSummary}<span class="field-hint" data-testid="trend-abnormal-summary">{trendSummary}</span>{/if}
               {#if series}<span class="badge badge-gray" data-testid="trend-sample-count">{series.samples.length} 点</span>{/if}
               {#if series}<span class="field-hint">{series.interval} 桶</span>{/if}
               {#if series?.truncated}<span class="badge badge-amber" data-testid="trend-truncated">已截断：仅保留最新 {series.samples.length} 点</span>{/if}
@@ -477,12 +502,14 @@
             {:else}
               <TrendChart
                 title={`${selectedPoint?.pointCode || '测点'} 趋势`}
-                subtitle={series ? `${series.paramCode || selectedPoint?.paramCode || ''} · ${series.unit || selectedPoint?.unit || ''} · ${range}` : '按测点查询；无数据时展示空态，不伪造时序'}
+                subtitle={series ? `${series.paramCode || selectedPoint?.paramCode || ''} · ${series.unit || selectedPoint?.unit || ''} · ${range === '1h' ? '近 1 小时' : range === '24h' ? '近 24 小时' : '近 7 天'}` : '按测点查询；无数据时展示空态，不伪造时序'}
                 series={trendSeries}
                 thresholds={activeThresholds}
                 loading={seriesLoading}
-                emptyTitle="该时间范围暂无时序数据"
-                emptyHint="服务端按 from/to 查询 TimeSeriesStore；BACKFILL 24 h 只补趋势，不生成历史告警。"
+                meanBand
+                ariaLabel="设备测点趋势图，含阈值参考线与均值带"
+                emptyTitle="暂无历史数据"
+                emptyHint="该测点在此时间范围没有时序数据；接入上报后自动展示。"
               />
             {/if}
             {#if activeThresholds.length > 0}
@@ -497,14 +524,14 @@
       <section class="card">
         <header class="card-header">
           <div class="card-title">健康度趋势</div>
-          <span class="card-subtle">P1 健康快照 · 首页已按 3 s 采样展示均值趋势</span>
+          <span class="card-subtle">设备健康快照</span>
         </header>
         <div class="chart-empty" data-testid="health-trend-empty">
           <div class="chart-empty-icon" aria-hidden="true">♡</div>
           <strong>暂无按日健康快照</strong>
           <span style="max-width:460px;text-align:center;line-height:1.6">
-            当前 healthStatus 为 {healthStatusLabels[equipment.healthStatus] || equipment.healthStatus}；P0-B 已按告警 scoreDelta 扣分/回补，
-            按日快照与设备级健康趋势在 P1 接入；首页只展示本次会话的真实轮询采样，不补造历史点。
+            当前健康状态为 {healthStatusLabels[equipment.healthStatus] || equipment.healthStatus}；告警处理后会按规则扣分与回补。
+            设备级历史快照写入后自动展示，不使用当前值补造历史点。
           </span>
         </div>
       </section>

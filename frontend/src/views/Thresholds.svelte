@@ -92,7 +92,7 @@
 <PageHeader
   title={point ? `四级阈值 · ${point.pointCode}` : '四级阈值'}
   subtitle="每个测点必须恰好四级：预警 / 报警 / 严重 / 停机。方向、比较符、上下限、持续点数与顺序均由服务端再次校验。"
-  eyebrow="P0-A / 阈值"
+  eyebrow="主数据"
 >
   <button type="button" class="btn btn-sm" onclick={() => navigate('/points')}>返回测点</button>
   {#if can('threshold:write')}
@@ -164,11 +164,11 @@
 
       <TrendChart
         title="阈值线预览"
-        subtitle="阈值线随测点配置渲染；P0-A 没有时序数据，故图表显示空态"
+        subtitle="四级阈值随测点配置；无时序数据时图表显示空态"
         series={[]}
         thresholds={levels}
         emptyTitle="暂无时序数据"
-        emptyHint="P0-B 接入 1Hz 时序后，本图叠加四级阈值线；当前仅展示阈值配置摘要。"
+        emptyHint="接入测点时序后，本图自动叠加四级阈值线；当前仅展示阈值配置摘要。"
       />
 
       <section class="card">

@@ -2,6 +2,11 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup } from '@testing-library/svelte'
 import { afterEach, vi } from 'vitest'
 
+const echartsMock = {
+  init: vi.fn(() => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() }))
+}
+vi.mock('echarts', () => ({ default: echartsMock, ...echartsMock }))
+
 class ResizeObserverMock {
   observe(): void {}
   unobserve(): void {}

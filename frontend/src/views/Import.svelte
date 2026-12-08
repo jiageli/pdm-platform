@@ -147,7 +147,7 @@
 <PageHeader
   title="设备批量导入"
   subtitle="zip 模板两阶段导入：校验阶段只解析和逐行校验、不写业务表；提交阶段单事务全有或全无，同一 batchNo 幂等。"
-  eyebrow="P0-A / 治理"
+  eyebrow="治理"
 >
   <button type="button" class="btn btn-sm" onclick={() => navigate('/equipments')}>返回台账</button>
   <button type="button" class="btn btn-sm" onclick={downloadTemplate}>下载模板 zip</button>

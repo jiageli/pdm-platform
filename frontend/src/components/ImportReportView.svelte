@@ -40,7 +40,7 @@
       </div>
       <div class="report-metric">
         <div class="report-metric-label">批次状态</div>
-        <div class="report-metric-value" style="font-size:14px;padding-top:5px">{statusLabel}</div>
+        <div class="report-metric-value" style="font-size: var(--font-size-sm);padding-top:5px">{statusLabel}</div>
       </div>
     </div>
 

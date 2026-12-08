@@ -32,18 +32,15 @@
   }
 
 
-  // 服务端菜单的 icon 是英文标识（dashboard/monitor/alarm…），
-  // 直接当文本渲染会溢出并压住中文标签。统一映射为符号，未知则用圆点。
+  // 服务端菜单 icon 为英文标识（dashboard/monitor/alarm…），直接当文本会溢出压住中文标签
   const ICON_GLYPHS: Record<string, string> = {
-    dashboard: '▦', monitor: '◉', alarm: '⚠', equipment: '⚙', parameter: '≡',
-    sensor: '◈', point: '◆', import: '⇄', workorder: '🛠', fault: '✖',
-    hazard: '△', ai: '✦', knowledge: '📖', audit: '📋', integration: '🔗',
-    org: '🏢', user: '👤', menu: '☰'
+    pdm: 'P', dashboard: '▦', monitor: '◉', alarm: '⚠', equipment: '⚙', parameter: '≡',
+    sensor: '◈', point: '◆', import: '⇄', workorder: '🛠', fault: '✖', hazard: '△',
+    ai: '✦', knowledge: '📖', audit: '📋', integration: '🔗', org: '🏢', user: '👤', menu: '☰'
   }
   function iconGlyph(icon?: string | null): string {
     if (!icon) return '•'
-    const key = String(icon).toLowerCase()
-    return ICON_GLYPHS[key] || '•'
+    return ICON_GLYPHS[String(icon).toLowerCase()] || '•'
   }
 
   const staticGroups: NavGroup[] = [
@@ -87,13 +84,12 @@
       items: [
         { path: '/equipments/import', label: '批量导入', icon: '⇪', permission: 'equipment:import' },
         { path: '/audits', label: '审计日志', icon: '☰', permission: 'audit:read' },
-        { path: '/integration', label: '集成状态', icon: '⇄', permission: 'integration:read' }
+        { path: '/integration', label: '系统管理', icon: '⇄', permission: 'integration:read' }
       ]
     }
   ]
 
-  // P2 菜单挂载：服务端 /api/v1/menus（含 platformCode/sort）优先；
-  // 菜单为空时回退到本地静态导航，二者都走同一份权限过滤。
+  // 菜单挂载：服务端菜单树优先；为空时回退本地静态导航，二者走同一份权限过滤。
   const visibleGroups = $derived.by(() =>
     mountMenuGroups($auth.menus, staticGroups)
       .map((group) => ({
@@ -128,7 +124,7 @@
       <div class="brand-mark">P</div>
       <div>
         <div class="brand-title">PDM 预测性维护</div>
-        <div class="brand-sub">P2 · Integration &amp; Release</div>
+        <div class="brand-sub">设备预测性维护平台</div>
       </div>
     </div>
 
@@ -142,7 +138,7 @@
               class="nav-link"
               class:active={isActive(item.path)}
               aria-current={isActive(item.path) ? 'page' : undefined}
-              title={item.platformCode ? `平台菜单：${item.platformCode}` : undefined}
+              title={item.label}
               data-platform-code={item.platformCode || undefined}
               onclick={(event) => {
                 event.preventDefault()
@@ -158,8 +154,7 @@
     {/each}
 
     <div class="sidebar-foot">
-      <div><strong>阶段</strong> P2 平台集成与上线</div>
-      <div>SSO · 组织/用户同步 · 菜单挂载 · 告警出站 · 模型熔断 · 构建证据对齐</div>
+      <div>统一设备台账 · 四级告警 · 健康诊断 · AI 助手</div>
     </div>
   </aside>
 

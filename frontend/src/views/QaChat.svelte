@@ -304,7 +304,7 @@
 <PageHeader
   title="智能问答"
   subtitle="知识库多选、引用只能来自本次检索 Top5、联网检索固定关闭；会话仅本人可见，消息列表最新优先分页。"
-  eyebrow="P1 / AI 问答"
+  eyebrow="AI 助手"
 >
   <span class="badge badge-gray" data-testid="qa-web-disabled">联网检索：已关闭</span>
   <button type="button" class="btn btn-sm" onclick={() => loadSessions()} disabled={sessionsLoading}>刷新会话</button>
@@ -409,7 +409,7 @@
                   {message.role === 'USER' ? '我' : aiStatusLabels[message.status || 'OK']}
                 </span>
                 {#if message.source}<span class="cell-muted">{aiSourceLabels[message.source] || message.source}</span>{/if}
-                {#if message.modelVersion}<span class="cell-muted">{message.modelVersion}</span>{/if}
+                
                 <span class="cell-muted">{formatDateTime(message.createdAt)}</span>
               </div>
               <div class="qa-content">{message.content}</div>
@@ -496,7 +496,7 @@
             {/each}
           {/if}
         </div>
-        <label class="checkbox-row" title="P1 不接联网检索 provider；webEnabled=true 会被后端 400 WEB_DISABLED">
+        <label class="checkbox-row" title="当前未接入联网检索；开启联网会被服务端拒绝">
           <input type="checkbox" bind:checked={webEnabled} disabled />
           联网检索（固定关闭）
         </label>

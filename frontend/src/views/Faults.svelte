@@ -34,6 +34,7 @@
   import { can } from '../stores/auth'
   import { notify } from '../stores/notifications'
   import { formatDateTime } from '../utils/format'
+  import { mechanismModeLabels } from '../utils/labels'
   import {
     aiStatusClass,
     aiStatusLabels,
@@ -336,7 +337,7 @@
 <PageHeader
   title="故障清单"
   subtitle="来源（告警/机理/人工）、置信度落点与状态机；关闭故障时服务端按 health_changes 唯一键幂等回补健康分。"
-  eyebrow="P1 / 故障"
+  eyebrow="业务闭环"
 >
   <button type="button" class="btn btn-sm" onclick={() => load()} disabled={loading}>刷新</button>
   {#if can('fault:write')}
@@ -396,7 +397,7 @@
     <EmptyState
       icon="⚑"
       title="当前条件下没有故障"
-      description="严重告警可一键转故障；机理诊断 ≥0.75 会自动生成 CONFIRMED 故障，0.60～0.75 进入观察中。"
+      description="严重告警可一键转故障；置信度 ≥0.75 自动确认故障，0.60～0.75 进入观察中。"
     />
   {:else if data}
     <div class="table-wrap">
@@ -520,7 +521,7 @@
       <div class="kv"><div class="kv-label">故障编码 / 名称</div><div class="kv-value">{selected.faultCode} / {selected.faultName || '—'}</div></div>
       <div class="kv"><div class="kv-label">置信度</div><div class="kv-value">{selected.confidence !== undefined ? Number(selected.confidence).toFixed(2) : '—'}（{confidenceLabelLabels[selected.confidenceLabel]}）</div></div>
       <div class="kv"><div class="kv-label">等级</div><div class="kv-value">{severityDisplayLabel(selected.severity)}</div></div>
-      <div class="kv"><div class="kv-label">机理模式</div><div class="kv-value">{selected.mechanismMode || '—'} {selected.modelVersion ? `· ${selected.modelVersion}` : ''}</div></div>
+      <div class="kv"><div class="kv-label">机理来源</div><div class="kv-value">{mechanismModeLabels[selected.mechanismMode || ''] || '规则推理'}</div></div>
       <div class="kv"><div class="kv-label">版本</div><div class="kv-value">{selected.version ?? '—'}</div></div>
       <div class="kv"><div class="kv-label">发生时间</div><div class="kv-value">{formatDateTime(selected.occurredAt)}</div></div>
       <div class="kv"><div class="kv-label">关闭时间</div><div class="kv-value">{formatDateTime(selected.closedAt)}</div></div>
@@ -555,7 +556,7 @@
         </div>
       </div>
       {#if selected.status === 'CONFIRMED'}
-        <div class="field-hint" style="margin-top:8px">关闭故障前需先「转处理中」，状态机只允许 HANDLING → CLOSED。</div>
+        <div class="field-hint" style="margin-top:8px">关闭故障前需先「转处理中」，状态机只允许「处理中 → 已关闭」。</div>
       {/if}
     {/if}
 
@@ -611,7 +612,7 @@
         {#if diagnosis}
           <div class="kv-grid" style="margin-top:10px">
             <div class="kv"><div class="kv-label">诊断状态</div><div class="kv-value"><span class="badge {aiStatusClass(diagnosis.status)}">{aiStatusLabels[diagnosis.status]}</span></div></div>
-            <div class="kv"><div class="kv-label">机理模式</div><div class="kv-value">{diagnosis.mechanism.mode} {diagnosis.mechanism.mock ? '（mock/规则桩）' : ''}</div></div>
+            <div class="kv"><div class="kv-label">机理来源</div><div class="kv-value">{mechanismModeLabels[diagnosis.mechanism.mode] || '规则推理'}</div></div>
             <div class="kv"><div class="kv-label">工况</div><div class="kv-value">{diagnosis.mechanism.condition || '—'}</div></div>
             <div class="kv"><div class="kv-label">置信度</div><div class="kv-value">{diagnosis.confidence !== undefined ? Number(diagnosis.confidence).toFixed(2) : '—'}（{confidenceLabelLabels[diagnosis.confidenceLabel]}）</div></div>
           </div>

@@ -1,79 +1,24 @@
-import type {
-  AlarmLevel,
-  AlarmStatus,
-  AlarmType,
-  ConditionCode,
-  EquipmentStatus,
-  EquipmentType,
-  HealthStatus,
-  PointStatus,
-  QualityEventType,
-  SensorStatus,
-  ThresholdDirection,
-  ThresholdLevel,
-  ThresholdOp,
-  ValueType
-} from '../api/types'
+import type { AlarmLevel } from '../api/types'
 
-export const equipmentTypeLabels: Record<EquipmentType, string> = {
-  PUMP: '泵',
-  MOTOR: '电机',
-  COMPRESSOR: '压缩机',
-  FAN: '风机',
-  OTHER: '其他'
-}
-
-export const equipmentStatusLabels: Record<EquipmentStatus, string> = {
-  RUNNING: '运行',
-  STOPPED: '停机',
-  MAINTENANCE: '检修',
-  RETIRED: '退役'
-}
-
-export const healthStatusLabels: Record<HealthStatus, string> = {
-  HEALTHY: '健康',
-  SUB_HEALTHY: '亚健康',
-  FAULT: '故障',
-  SEVERE_FAULT: '严重故障'
-}
-
-export const sensorStatusLabels: Record<SensorStatus, string> = {
-  ENABLED: '启用',
-  DISABLED: '停用'
-}
-
-export const pointStatusLabels: Record<PointStatus, string> = {
-  ENABLED: '启用',
-  DISABLED: '停用'
-}
-
-export const valueTypeLabels: Record<ValueType, string> = {
-  FLOAT: '浮点',
-  INT: '整数',
-  BOOL: '布尔'
-}
-
-export const thresholdLevelLabels: Record<ThresholdLevel, string> = {
-  WARNING: '预警',
-  ALARM: '报警',
-  CRITICAL: '严重',
-  STOP: '停机'
-}
-
-export const thresholdDirectionLabels: Record<ThresholdDirection, string> = {
-  HIGH: '上限',
-  LOW: '下限',
-  BOTH: '双侧'
-}
-
-export const thresholdOpLabels: Record<ThresholdOp, string> = {
-  GT: '>',
-  GE: '≥',
-  LT: '<',
-  LE: '≤',
-  OUTSIDE: '区间外',
-  INSIDE: '区间内'
-}
+// 中文枚举唯一来源在 labels.ts；这里保留 re-export 兼容既有页面与测试。
+export {
+  equipmentTypeLabels,
+  equipmentStatusLabels,
+  healthStatusLabels,
+  sensorStatusLabels,
+  pointStatusLabels,
+  valueTypeLabels,
+  thresholdLevelLabels,
+  thresholdDirectionLabels,
+  thresholdOpLabels,
+  alarmLevelLabels,
+  alarmTypeLabels,
+  alarmStatusLabels,
+  conditionLabels,
+  qualityEventLabels,
+  auditTargetTypeLabels,
+  auditTargetTypeLabel
+} from './labels'
 
 const pad = (value: number): string => String(value).padStart(2, '0')
 
@@ -137,40 +82,6 @@ export function safeRedirect(target: string | null | undefined): string {
   if (target.startsWith('/login')) return '/dashboard'
   if (target === '/' || target.startsWith('/?')) return '/dashboard'
   return target
-}
-
-export const alarmLevelLabels: Record<AlarmLevel, string> = {
-  WARNING: '预警',
-  ALARM: '报警',
-  CRITICAL: '严重',
-  STOP: '停机'
-}
-
-export const alarmTypeLabels: Record<AlarmType, string> = {
-  THRESHOLD: '阈值告警',
-  OFFLINE: '离线告警',
-  FLAT_VALUES: '恒值异常'
-}
-
-export const alarmStatusLabels: Record<AlarmStatus, string> = {
-  OPEN: '待处理',
-  HANDLED: '已处理'
-}
-
-export const conditionLabels: Record<ConditionCode, string> = {
-  '20HZ': '20 Hz 工况',
-  '30HZ': '30 Hz 工况',
-  '40HZ': '40 Hz 工况',
-  UNKNOWN: '工况未知'
-}
-
-export const qualityEventLabels: Record<QualityEventType, string> = {
-  OUT_OF_ORDER: '乱序',
-  OUT_OF_RANGE: '超量程',
-  BAD_QUALITY: '坏质量位',
-  FLAT_VALUES: '恒值',
-  WINDOW_SKIPPED_MISSING: '缺失窗口',
-  OFFLINE: '离线'
 }
 
 export function alarmLevelClass(level?: AlarmLevel | null): string {

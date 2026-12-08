@@ -124,7 +124,7 @@
 <PageHeader
   title="在线监测"
   subtitle="设备在线状态、健康分/等级、告警标识与最后更新时间，每 3 s 轮询；离线设备及其测点整行置灰，不伪造最新值。"
-  eyebrow="P0-B / 监测"
+  eyebrow="监测"
 >
   <span class="live-chip" class:live-on={!polling} data-testid="monitor-poll-state">
     <span class="live-dot" aria-hidden="true"></span>
@@ -138,7 +138,7 @@
 
 {#if overviewError}
   <div class="warn-banner" role="status" style="margin-bottom:14px" data-testid="monitor-overview-error">
-    概览暂不可用，设备列表仍按 3 s 轮询；请检查 /api/v1/monitor/overview。
+    概览暂不可用，设备列表仍按 3 s 轮询；恢复后本页自动刷新。
   </div>
 {/if}
 
@@ -155,9 +155,9 @@
       <div class="stat-foot">离线依据 60 s 无有效数据</div>
     </div>
     <div class="stat-card">
-      <div class="stat-label"><span aria-hidden="true">⚠</span> OPEN 告警</div>
+      <div class="stat-label"><span aria-hidden="true">⚠</span> 待处理告警</div>
       <div class="stat-value">{overview.openAlarmCount}</div>
-      <div class="stat-foot">含 OFFLINE；严重 {overview.criticalAlarmCount} 条</div>
+      <div class="stat-foot">含离线告警；严重 {overview.criticalAlarmCount} 条</div>
     </div>
     <div class="stat-card">
       <div class="stat-label"><span aria-hidden="true">♡</span> 健康均值</div>
@@ -288,7 +288,7 @@
               </td>
               <td class="cell-muted">
                 <div>{formatDateTime(device.lastSeenAt)}</div>
-                <div class="cell-mono" style="font-size:10.5px">{formatRelativeTime(device.lastSeenAt)}</div>
+                <div class="cell-mono" style="font-size: var(--font-size-xs)">{formatRelativeTime(device.lastSeenAt)}</div>
               </td>
               <td>
                 <div class="cell-actions">

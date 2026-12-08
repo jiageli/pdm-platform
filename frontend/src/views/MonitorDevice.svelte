@@ -86,7 +86,7 @@
 <PageHeader
   title={device ? device.name : '设备监测详情'}
   subtitle={device ? `设备编号 ${device.code} · 组织 ${device.orgId} · ${conditionLabels[device.condition] || device.condition}` : '加载中…'}
-  eyebrow="P0-B / 监测"
+  eyebrow="监测"
 >
   <span class="live-chip" class:live-on={!polling}><span class="live-dot" aria-hidden="true"></span>{polling ? '刷新中…' : '3 s 自动刷新'}</span>
   <button type="button" class="btn btn-sm" onclick={() => navigate('/monitor')}>返回监测列表</button>
@@ -131,7 +131,7 @@
       <div class="stat-foot">{healthStatusLabels[device.healthStatus] || device.healthStatus} · 处理告警后回补</div>
     </div>
     <div class="stat-card">
-      <div class="stat-label">OPEN 告警</div>
+      <div class="stat-label">待处理告警</div>
       <div class="stat-value">{device.openAlarmCount}</div>
       <div class="stat-foot">
         {#if device.highestAlarmLevel}
@@ -141,7 +141,7 @@
     </div>
     <div class="stat-card">
       <div class="stat-label">工况匹配</div>
-      <div class="stat-value" style="font-size:18px">{conditionLabels[device.condition] || device.condition}</div>
+      <div class="stat-value" style="font-size: var(--font-size-md)">{conditionLabels[device.condition] || device.condition}</div>
       <div class="stat-foot">
         {device.diagnosisEligible ? '可进入诊断范围' : '缺失/带外，仅展示不推理'}
       </div>
@@ -247,7 +247,7 @@
                 <td class="cell-mono">{event.pointId || '设备级'}</td>
                 <td class="cell-muted">{formatDateTime(event.ts)}</td>
                 <td class="cell-muted" style="max-width:360px;word-break:break-word">{detailText(event.detail)}</td>
-                <td class="cell-mono" style="font-size:10.5px">{event.requestId || '—'}</td>
+                <td class="cell-mono" style="font-size: var(--font-size-xs)">{event.requestId || '—'}</td>
               </tr>
             {/each}
           </tbody>

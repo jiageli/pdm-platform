@@ -62,26 +62,28 @@ describe('模型熔断 banner（/ai 页）', () => {
     vi.mocked(getIntegrationStatus).mockReset()
   })
 
-  it('OPEN 展示熔断、连续失败次数与 PENDING 语义', async () => {
+  it('熔断中展示连续失败次数与待处理语义，且不暴露英文枚举', async () => {
     vi.mocked(getModelStatus).mockResolvedValue(
       status({ circuit: 'OPEN', consecutiveFailures: 3, lastSuccessAt: null, cooldownUntil: '2026-12-06T00:01:00Z' })
     )
     render(ModelCircuitBanner)
 
     const banner = await screen.findByTestId('model-circuit-banner')
-    expect(banner).toHaveTextContent('模型服务熔断（OPEN）')
+    expect(banner).toHaveTextContent('智能建议服务暂不可用（熔断中）')
     expect(banner).toHaveTextContent('连续失败 3 次')
-    expect(banner).toHaveTextContent('PENDING')
-    expect(banner).toHaveTextContent('mock')
+    expect(banner).toHaveTextContent('任务保留待处理')
+    expect(banner).not.toHaveTextContent('OPEN')
+    expect(banner).not.toHaveTextContent('mock')
   })
 
-  it('HALF_OPEN 展示半开单探提示', async () => {
+  it('恢复探测阶段展示自动探测提示', async () => {
     vi.mocked(getModelStatus).mockResolvedValue(status({ circuit: 'HALF_OPEN', consecutiveFailures: 3 }))
     render(ModelCircuitBanner)
 
     const banner = await screen.findByTestId('model-circuit-banner')
-    expect(banner).toHaveTextContent('HALF_OPEN')
-    expect(banner).toHaveTextContent('半开单探')
+    expect(banner).toHaveTextContent('恢复探测')
+    expect(banner).toHaveTextContent('正在自动探测')
+    expect(banner).not.toHaveTextContent('HALF_OPEN')
   })
 
   it('CLOSED 不渲染 banner', async () => {
@@ -98,7 +100,7 @@ describe('模型熔断 banner（/ai 页）', () => {
     render(ModelCircuitBanner)
 
     const banner = await screen.findByTestId('model-circuit-banner')
-    expect(banner).toHaveTextContent('OPEN')
+    expect(banner).toHaveTextContent('熔断中')
     expect(banner).toHaveTextContent('已暂停')
     // 只读角色没有 integration:read，不展示跳转集成页按钮，但提示本身仍可见。
     expect(screen.queryByTestId('model-circuit-detail')).not.toBeInTheDocument()
@@ -114,7 +116,7 @@ describe('模型熔断 banner（/ai 页）', () => {
     render(ModelCircuitBanner)
 
     const banner = await screen.findByTestId('model-circuit-banner')
-    expect(banner).toHaveTextContent('OPEN')
+    expect(banner).toHaveTextContent('熔断中')
     expect(vi.mocked(getIntegrationStatus)).toHaveBeenCalledTimes(1)
   })
 
@@ -125,8 +127,8 @@ describe('模型熔断 banner（/ai 页）', () => {
     render(ModelCircuitBanner)
 
     const notice = await screen.findByTestId('model-circuit-unavailable')
-    expect(notice).toHaveTextContent('模型服务熔断状态当前不可读')
-    expect(notice).toHaveTextContent('PENDING')
+    expect(notice).toHaveTextContent('智能建议服务状态当前不可读')
+    expect(notice).toHaveTextContent('保留待处理状态')
     expect(screen.queryByTestId('model-circuit-banner')).not.toBeInTheDocument()
     expect(notice).not.toHaveTextContent('req-model-403')
   })

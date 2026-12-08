@@ -1,8 +1,14 @@
 import { api } from './client'
-import type { HealthResponse, OrgNode, StatsOverview } from './types'
+import type { HealthResponse, HealthTrendRange, HealthTrendResponse, OrgNode, StatsOverview } from './types'
 
 export async function getHealth(): Promise<HealthResponse> {
   const { data } = await api.get<HealthResponse>('/api/v1/health')
+  return data
+}
+
+/** 健康度历史趋势：只读 health_changes 聚合；无数据返回 hasData=false。 */
+export async function getHealthTrend(range: HealthTrendRange = '24h'): Promise<HealthTrendResponse> {
+  const { data } = await api.get<HealthTrendResponse>('/api/v1/health/trend', { params: { range } })
   return data
 }
 

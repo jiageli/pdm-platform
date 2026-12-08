@@ -246,6 +246,10 @@ class AI02P2ContractTest(unittest.TestCase):
         self.assertEqual(body["mechanism"]["modelVersion"], "rules-stub-v1")
         self.assertEqual(body["source"], "RULES")
         self.assertIn("AI 生成失败", body["degradedReason"])
+        # U-02: user-facing prose must not leak engineering/phase jargon;
+        # the truthful stub/version labels stay in the structured mechanism.
+        for jargon in ("stub", "mock", "规则桩"):
+            self.assertNotIn(jargon, body["analysis"].lower())
 
     def test_no_citation_marks_general_advice(self) -> None:
         from app.config import Settings

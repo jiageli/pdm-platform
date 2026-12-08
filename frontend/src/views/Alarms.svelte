@@ -6,6 +6,7 @@
   import { isApiError } from '../api/client'
   import type { Advice, Alarm, AlarmLevel, AlarmStatus, AlarmType, MonitorOverview, Page } from '../api/types'
   import AdviceCard from '../components/AdviceCard.svelte'
+  import ChartPanel from '../components/ChartPanel.svelte'
   import EmptyState from '../components/EmptyState.svelte'
   import ErrorState from '../components/ErrorState.svelte'
   import LoadingState from '../components/LoadingState.svelte'
@@ -16,6 +17,12 @@
   import { alarmFeed, dedupeAlarms, resetAlarmFeed, startAlarmFeed, stopAlarmFeed } from '../stores/alarmFeed'
   import { can } from '../stores/auth'
   import { notify } from '../stores/notifications'
+  import {
+    ALARM_LEVELS,
+    alarmLevelDistribution,
+    alarmTrendHasData,
+    buildAlarmTrend
+  } from '../utils/chartData'
   import {
     alarmLevelClass,
     alarmLevelLabels,
@@ -60,6 +67,9 @@
   let adviceLoading = $state(false)
   let adviceError = $state<unknown>(null)
   let convertBusy = $state<string>('')
+  let trendAlarms = $state<Alarm[]>([])
+  let trendLoading = $state(false)
+  let trendError = $state<unknown>(null)
 
   const rows = $derived.by(() => {
     const items = dedupeAlarms(data?.items ?? [])
@@ -98,8 +108,40 @@
     }
   }
 
+  async function loadTrend(): Promise<void> {
+    if (!can('alarm:read')) return
+    trendLoading = true
+    trendError = null
+    const end = to ? new Date(to) : new Date()
+    const start = from ? new Date(from) : new Date(end.getTime() - 24 * 3600 * 1000)
+    const items: Alarm[] = []
+    try {
+      for (let nextPage = 1; nextPage <= 3; nextPage += 1) {
+        const result = await listAlarms({
+          deviceId,
+          level,
+          type,
+          status,
+          from: start.toISOString(),
+          to: end.toISOString(),
+          page: nextPage,
+          size: 200
+        })
+        items.push(...result.items)
+        if (items.length >= result.total || result.items.length === 0) break
+      }
+      trendAlarms = items
+    } catch (err) {
+      trendAlarms = []
+      trendError = err
+    } finally {
+      trendLoading = false
+    }
+  }
+
   onMount(() => {
     void load()
+    void loadTrend()
     if (can('monitor:read')) {
       getMonitorOverview()
         .then((value) => {
@@ -119,6 +161,7 @@
     event.preventDefault()
     page = 1
     void load()
+    void loadTrend()
   }
 
   function reset(): void {
@@ -130,6 +173,7 @@
     to = ''
     page = 1
     void load()
+    void loadTrend()
   }
 
   function changePage(next: number): void {
@@ -219,7 +263,7 @@
     convertBusy = alarm.id
     try {
       const fault = await convertAlarmToFault(alarm.id, { note: '由告警中心转故障' })
-      notify('success', `告警已转故障 ${fault.faultNo}，状态 ${fault.status}`)
+      notify('success', `告警已转故障 ${fault.faultNo}，已进入处理流程`)
       navigate(`/faults/${fault.id}`)
     } catch (err) {
       notify('error', isApiError(err) ? err.display() : '告警转故障失败', isApiError(err) ? err.requestId : undefined)
@@ -231,12 +275,89 @@
   function requestIdOf(err: unknown): string {
     return isApiError(err) ? err.requestId : ''
   }
+
+  const trendBuckets = $derived(buildAlarmTrend(trendAlarms))
+  const trendHasData = $derived(alarmTrendHasData(trendBuckets))
+  const distribution = $derived(alarmLevelDistribution(trendAlarms))
+
+  const trendOption = $derived(
+    !trendHasData
+      ? null
+      : {
+          grid: { left: 42, right: 16, top: 40, bottom: 28 },
+          tooltip: { trigger: 'axis' },
+          legend: { top: 0, right: 0, textStyle: { fontSize: 12, color: '#6b7280' } },
+          xAxis: {
+            type: 'category',
+            data: trendBuckets.map((bucket) => bucket.label),
+            axisLabel: { color: '#6b7280', fontSize: 12, interval: 3 },
+            axisLine: { lineStyle: { color: '#e5e7eb' } }
+          },
+          yAxis: {
+            type: 'value',
+            minInterval: 1,
+            axisLabel: { color: '#6b7280', fontSize: 12 },
+            splitLine: { lineStyle: { color: '#e5e7eb', type: 'dashed' } }
+          },
+          series: ALARM_LEVELS.map((level) => ({
+            name: alarmLevelLabels[level],
+            type: 'bar',
+            stack: 'alarm',
+            barMaxWidth: 18,
+            data: trendBuckets.map((bucket) => bucket[level]),
+            itemStyle: {
+              color:
+                level === 'WARNING'
+                  ? '#d97706'
+                  : level === 'ALARM'
+                    ? '#dc2626'
+                    : level === 'CRITICAL'
+                      ? '#7c3aed'
+                      : '#6b7280'
+            }
+          }))
+        }
+  )
+
+  const donutOption = $derived(
+    trendAlarms.length === 0
+      ? null
+      : {
+          tooltip: { trigger: 'item', formatter: '{b}：{c} 条（{d}%）' },
+          legend: { bottom: 0, textStyle: { fontSize: 12, color: '#6b7280' } },
+          series: [
+            {
+              name: '告警等级',
+              type: 'pie',
+              radius: ['52%', '74%'],
+              center: ['50%', '44%'],
+              avoidLabelOverlap: true,
+              label: { show: false },
+              emphasis: { label: { show: true, fontSize: 14, fontWeight: 600 } },
+              data: distribution.map((item) => ({
+                name: alarmLevelLabels[item.level],
+                value: item.count,
+                itemStyle: {
+                  color:
+                    item.level === 'WARNING'
+                      ? '#d97706'
+                      : item.level === 'ALARM'
+                        ? '#dc2626'
+                        : item.level === 'CRITICAL'
+                          ? '#7c3aed'
+                          : '#6b7280'
+                }
+              }))
+            }
+          ]
+        }
+  )
 </script>
 
 <PageHeader
   title="告警中心"
-  subtitle="阈值/离线/恒值告警按 dedupKey 同日去重；处理告警幂等回补健康度。列表受组织闭包约束，OPEN 告警含 OFFLINE。"
-  eyebrow="P0-B / 告警"
+  subtitle="阈值、离线与恒值告警统一分级；处理告警只回补一次健康度。列表与图表均受组织数据范围约束。"
+  eyebrow="告警"
 >
   {#if newCount > 0}
     <span class="badge badge-amber" data-testid="alarm-new-count">增量 {newCount} 条</span>
@@ -247,28 +368,59 @@
 {#if overview}
   <div class="stat-grid">
     <div class="stat-card">
-      <div class="stat-label">OPEN 告警</div>
+      <div class="stat-label">待处理告警</div>
       <div class="stat-value">{overview.openAlarmCount}</div>
       <div class="stat-foot">含阈值与离线告警</div>
     </div>
     <div class="stat-card">
       <div class="stat-label">严重告警</div>
       <div class="stat-value">{overview.criticalAlarmCount}</div>
-      <div class="stat-foot">CRITICAL + STOP 合计</div>
+      <div class="stat-foot">严重与停机合计</div>
     </div>
     <div class="stat-card">
       <div class="stat-label">在线 / 离线设备</div>
-      <div class="stat-value" style="font-size:22px">{overview.onlineCount} / {overview.offlineCount}</div>
-      <div class="stat-foot">3 s 监测刷新</div>
+      <div class="stat-value" style="font-size: var(--font-size-lg)">{overview.onlineCount} / {overview.offlineCount}</div>
+      <div class="stat-foot">自动刷新</div>
     </div>
     <div class="stat-card">
       <div class="stat-label">健康均值</div>
       <div class="stat-value">{overview.healthAvg.toFixed(1)}</div>
-      <div class="stat-foot">处理后按 scoreDelta 回补</div>
+      <div class="stat-foot">处理后按规则回补</div>
     </div>
   </div>
+
 {/if}
 
+  <div class="chart-row">
+    <ChartPanel
+      title="告警等级分布"
+      subtitle="近 24 小时，随筛选同步刷新"
+      option={donutOption}
+      height={260}
+      loading={trendLoading}
+      error={trendError}
+      empty={!trendLoading && !trendError && trendAlarms.length === 0}
+      emptyTitle="暂无历史数据"
+      emptyHint="当前筛选条件下近 24 小时没有告警记录。"
+      ariaLabel="告警等级分布环形图"
+      summary={trendAlarms.length ? `共 ${trendAlarms.length} 条` : '暂无告警'}
+      onretry={loadTrend}
+    />
+    <ChartPanel
+      title="近 24 小时告警趋势"
+      subtitle="按小时堆叠，四级告警分色"
+      option={trendOption}
+      height={260}
+      loading={trendLoading}
+      error={trendError}
+      empty={!trendLoading && !trendError && !trendHasData}
+      emptyTitle="暂无历史数据"
+      emptyHint="当前筛选条件下没有按小时的告警记录。"
+      ariaLabel="近 24 小时告警趋势图"
+      summary={trendHasData ? `峰值时段已标注，共 ${trendAlarms.length} 条` : '暂无告警'}
+      onretry={loadTrend}
+    />
+  </div>
 {#if actionError}
   <div class="error-banner" role="alert" style="margin:14px 0">
     <span aria-hidden="true">!</span>
@@ -392,7 +544,7 @@
                   </td>
                   <td>
                     <span class="badge badge-gray">{alarm.scoreDelta}</span>
-                    {#if alarm.restored}<div class="cell-muted" style="font-size:10.5px">已回补</div>{/if}
+                    {#if alarm.restored}<div class="cell-muted" style="font-size: var(--font-size-xs)">已回补</div>{/if}
                   </td>
                   <td>
                     <div class="cell-actions">
@@ -425,11 +577,11 @@
   <aside class="card alarm-live" data-testid="alarm-live">
     <header class="card-header">
       <div>
-        <div class="card-title">增量变更</div>
-        <div class="card-subtle">SSE 主通道 + 10 s 游标轮询兜底</div>
+        <div class="card-title">实时增量</div>
+        <div class="card-subtle">实时推送优先，断线自动恢复</div>
       </div>
       <span class="badge {$alarmFeed.status === 'live' ? 'badge-green' : $alarmFeed.status === 'error' ? 'badge-red' : 'badge-amber'}">
-        {$alarmFeed.status === 'live' ? 'SSE' : $alarmFeed.status === 'error' ? '异常' : '轮询'}
+        {$alarmFeed.status === 'live' ? '实时' : $alarmFeed.status === 'error' ? '异常' : '轮询'}
       </span>
     </header>
     <div class="card-pad">
@@ -444,7 +596,7 @@
       {#if liveItems.length === 0}
         <div class="chart-empty" style="padding:18px 8px">
           <strong>暂无增量</strong>
-          <span style="text-align:center">收到 CREATED / ESCALATED / HANDLED 事件后会出现在这里；同键重复事件不重复展示。</span>
+          <span style="text-align:center">收到新增、升级或处理完成事件后会出现在这里；同一条告警不重复展示。</span>
         </div>
       {:else}
         <ul class="alarm-live-list">
@@ -461,7 +613,7 @@
       {/if}
       <div class="timeline-note" style="margin-top:10px">
         <span aria-hidden="true">ⓘ</span>
-        <span>刷新列表会同步游标与接收计数；SSE 断线使用 Last-Event-ID/游标续传，不重复处理同一 dedupKey。</span>
+        <span>刷新列表会同步接收计数；推送断线后自动续传，不重复展示同一条告警。</span>
       </div>
     </div>
   </aside>
@@ -494,7 +646,7 @@
 
     <div class="timeline-note" style="margin-top:12px">
       <span aria-hidden="true">ⓘ</span>
-      <span>处理完成后状态置为 HANDLED 并首次回补该告警 scoreDelta；重复调用 idempotent=true，不重复回补。操作写审计（before/after、actor、IP、requestId）。</span>
+      <span>处理完成后状态置为「已处理」并首次回补该告警扣分；重复提交只返回幂等结果，不重复回补。操作全程审计。</span>
     </div>
 
     {#if selected.status === 'OPEN' && can('alarm:handle')}
@@ -539,7 +691,7 @@
   {:else if adviceError}
     <ErrorState error={adviceError} title="AI 建议不可用" />
     <div class="info-banner" style="margin-top:10px">
-      若返回 MECHANISM_REQUIRED，请先在故障/诊断中补齐机理结论；P1 不会在无机理时调用大模型。
+      请先在故障/诊断中补齐机理结论；没有机理结论时不会调用大模型。
     </div>
   {:else if advice}
     <AdviceCard {advice} onupdated={(next) => (advice = next)} />
