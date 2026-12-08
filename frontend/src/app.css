@@ -2025,9 +2025,10 @@ button:disabled {
 .safety-notice strong { font-size: var(--font-size-xs); letter-spacing: .04em; }
 
 .qa-layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 14px; align-items: stretch;
-  height: calc(100vh - 190px); min-height: 560px; }
-.qa-sidebar { position: sticky; top: 76px; display: flex; flex-direction: column; overflow: hidden; max-height: calc(100vh - 96px); }
-.qa-session-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; overflow-y: auto; flex: 1 1 auto; min-height: 0; padding-right: 4px; }
+  height: calc(100vh - 176px); min-height: 520px; }
+.qa-sidebar { position: sticky; top: 76px; display: flex; flex-direction: column; overflow: hidden; max-height: 100%; }
+.qa-sidebar-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.qa-session-list { list-style: none; margin: 0; padding: 0 4px 0 0; display: grid; gap: 5px; overflow-y: auto; flex: 1 1 auto; min-height: 0; max-height: 100%; overscroll-behavior: contain; }
 .qa-session {
   width: 100%;
   text-align: left;
