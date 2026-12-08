@@ -247,11 +247,9 @@ func (a *API) mockModelRecover(w http.ResponseWriter, r *http.Request, _ *auth.P
 // platformAlarmStream is the platform data-plane SSE endpoint. It enforces
 // the 50-client ceiling and a per-write deadline for slow consumers.
 func (a *API) platformAlarmStream(w http.ResponseWriter, r *http.Request, _ *auth.Principal) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		writeError(w, r, model.NewError(500, model.CodeInternal, "当前服务器不支持 SSE"))
-		return
-	}
+	// 用 ResponseController 穿透中间件包装；某些包装实现不暴露 http.Flusher，
+	// 直接类型断言会误判为"不支持 SSE"。
+	rc := http.NewResponseController(w)
 	if a.svc.StreamClients() > 50 {
 		writeError(w, r, model.NewError(429, model.CodeTooManyRequests, "SSE 并发超过 50"))
 		return
@@ -290,7 +288,7 @@ func (a *API) platformAlarmStream(w http.ResponseWriter, r *http.Request, _ *aut
 		if next != "" {
 			last = next
 		}
-		flusher.Flush()
+		_ = rc.Flush()
 		return true
 	}
 	if !writeEvents() {
@@ -314,7 +312,7 @@ func (a *API) platformAlarmStream(w http.ResponseWriter, r *http.Request, _ *aut
 			if _, err := io.WriteString(w, ": heartbeat\n\n"); err != nil {
 				return
 			}
-			flusher.Flush()
+			_ = rc.Flush()
 		}
 	}
 }

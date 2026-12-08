@@ -488,12 +488,17 @@
           {#if kbOptions.length === 0}
             <span class="cell-muted">暂无可见知识库，空选=全部可见库</span>
           {:else}
-            {#each kbOptions as kb (kb.id)}
-              <label class="checkbox-row">
-                <input type="checkbox" checked={selectedKbs.includes(kb.code)} onchange={() => toggleKb(kb.code)} />
-                {kb.name} <span class="cell-mono cell-muted">{kb.code}</span>
-              </label>
-            {/each}
+            <div class="kb-grid">
+              {#each kbOptions as kb (kb.id)}
+                <label class="checkbox-row kb-option" title={kb.code}>
+                  <input type="checkbox" checked={selectedKbs.includes(kb.code)} onchange={() => toggleKb(kb.code)} />
+                  <span class="kb-name">{kb.name || kb.code}</span>
+                  {#if kb.code && kb.code !== kb.name}
+                    <span class="cell-mono cell-muted kb-code">{kb.code}</span>
+                  {/if}
+                </label>
+              {/each}
+            </div>
           {/if}
         </div>
         <label class="checkbox-row" title="当前未接入联网检索；开启联网会被服务端拒绝">
@@ -528,3 +533,17 @@
   onconfirm={confirmDelete}
   oncancel={() => (deleteOpen = false)}
 />
+<style>
+  .kb-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 6px 12px;
+    max-height: 168px;
+    overflow: auto;
+    padding: 4px 2px;
+    border-radius: 8px;
+  }
+  .kb-option { align-items: center; }
+  .kb-name { font-weight: 500; }
+  .kb-code { font-size: 11px; }
+</style>
