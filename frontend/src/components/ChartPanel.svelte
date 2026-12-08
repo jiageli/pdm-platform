@@ -36,7 +36,13 @@
   let failed = $state(false)
 
   $effect(() => {
-    if (loading || error || empty || !option || !container) return
+    if (loading || error || empty || !option || !container) {
+      // loading/empty/error 切换后 DOM 会被卸载重挂，旧实例指向已脱离的节点，
+      // 必须销毁，否则下次初始化会复用失效实例导致空图。
+      try { chart?.dispose() } catch { /* 忽略销毁异常 */ }
+      chart = null
+      return
+    }
     const target = container
     const nextOption = option
     let cancelled = false

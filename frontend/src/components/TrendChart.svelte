@@ -95,11 +95,17 @@
                 silent: true,
                 symbol: 'none',
                 label: { fontSize: 10, formatter: '{b}' },
-                data: thresholds.map((threshold) => ({
-                  name: `${thresholdLevelLabels[threshold.level]} ${threshold.value}`,
-                  yAxis: threshold.value,
-                  lineStyle: { color: thresholdColors[threshold.level] || '#999', type: 'dashed' }
-                }))
+                data: thresholds.flatMap((threshold) => {
+                  const color = thresholdColors[threshold.level] || '#999'
+                  const rows = [
+                    { name: `${thresholdLevelLabels[threshold.level]} ${threshold.value}`, yAxis: threshold.value, lineStyle: { color, type: 'dashed' } }
+                  ]
+                  // direction=BOTH 时高侧阈值也要画参考线，否则图表与阈值配置不一致
+                  if ((threshold.direction || '').toUpperCase() === 'BOTH' && typeof threshold.valueHigh === 'number') {
+                    rows.push({ name: `${thresholdLevelLabels[threshold.level]} ${threshold.valueHigh}`, yAxis: threshold.valueHigh, lineStyle: { color, type: 'dotted' } })
+                  }
+                  return rows
+                })
               }
             : undefined
       }))

@@ -263,7 +263,7 @@
     convertBusy = alarm.id
     try {
       const fault = await convertAlarmToFault(alarm.id, { note: '由告警中心转故障' })
-      notify('success', `告警已转故障 ${fault.faultNo}，状态 ${fault.status}`)
+      notify('success', `告警已转故障 ${fault.faultNo}，已进入处理流程`)
       navigate(`/faults/${fault.id}`)
     } catch (err) {
       notify('error', isApiError(err) ? err.display() : '告警转故障失败', isApiError(err) ? err.requestId : undefined)

@@ -409,7 +409,7 @@
                   {message.role === 'USER' ? '我' : aiStatusLabels[message.status || 'OK']}
                 </span>
                 {#if message.source}<span class="cell-muted">{aiSourceLabels[message.source] || message.source}</span>{/if}
-                {#if message.modelVersion}<span class="cell-muted">{message.modelVersion}</span>{/if}
+                
                 <span class="cell-muted">{formatDateTime(message.createdAt)}</span>
               </div>
               <div class="qa-content">{message.content}</div>

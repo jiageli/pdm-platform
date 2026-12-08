@@ -35,6 +35,7 @@
     formatDate,
     formatDateTime,
     formatNumber,
+    abnormalWindowByThresholds,
     healthStatusLabels,
     thresholdLevelLabels
   } from '../utils/format'
@@ -76,7 +77,7 @@
   const activeThresholds = $derived(thresholds.filter((threshold) => threshold.enabled !== false))
   const thresholdValues = $derived(activeThresholds.map((threshold) => threshold.value))
   const abnormal = $derived(
-    abnormalWindow(
+    abnormalWindowByThresholds(
       (series?.samples || []).map((sample) => ({ ...sample, value: sample.value })),
       thresholdValues,
       2

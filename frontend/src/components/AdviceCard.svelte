@@ -63,7 +63,7 @@
     try {
       const result = await compensateAdvice(view.id)
       compensation = result
-      notify('success', `模型补偿已提交：${result.requestId}（${result.status}）`)
+      notify('success', `模型补偿已提交：${result.requestId}`)
     } catch (err) {
       error = err
       if (isApiError(err)) notify('error', err.display(), err.requestId)
@@ -81,7 +81,7 @@
       </div>
       <div class="card-subtle">
         {view.source ? aiSourceLabels[view.source] || view.source : '—'}
-        {#if view.modelVersion}· {view.modelVersion}{/if}
+        
         {#if view.latencyMs !== undefined}· {view.latencyMs} ms{/if}
       </div>
     </div>

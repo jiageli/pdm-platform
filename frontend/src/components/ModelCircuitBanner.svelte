@@ -76,7 +76,7 @@
       <div class="cell-muted" style="font-size: var(--font-size-xs);margin-top:4px">
         最近探活：{formatDateTime(status?.lastProbeAt)}
         {#if status?.lastSuccessAt}· 最近成功：{formatDateTime(status.lastSuccessAt)}{/if}
-        {#if status?.modelVersion}· 模型版本：{status.modelVersion}{/if}
+        
       </div>
     </div>
     {#if can('integration:read')}

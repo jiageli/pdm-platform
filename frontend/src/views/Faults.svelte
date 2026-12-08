@@ -521,7 +521,7 @@
       <div class="kv"><div class="kv-label">故障编码 / 名称</div><div class="kv-value">{selected.faultCode} / {selected.faultName || '—'}</div></div>
       <div class="kv"><div class="kv-label">置信度</div><div class="kv-value">{selected.confidence !== undefined ? Number(selected.confidence).toFixed(2) : '—'}（{confidenceLabelLabels[selected.confidenceLabel]}）</div></div>
       <div class="kv"><div class="kv-label">等级</div><div class="kv-value">{severityDisplayLabel(selected.severity)}</div></div>
-      <div class="kv"><div class="kv-label">机理来源</div><div class="kv-value">{mechanismModeLabels[selected.mechanismMode || ''] || '规则推理'} {selected.modelVersion ? `· ${selected.modelVersion}` : ''}</div></div>
+      <div class="kv"><div class="kv-label">机理来源</div><div class="kv-value">{mechanismModeLabels[selected.mechanismMode || ''] || '规则推理'}</div></div>
       <div class="kv"><div class="kv-label">版本</div><div class="kv-value">{selected.version ?? '—'}</div></div>
       <div class="kv"><div class="kv-label">发生时间</div><div class="kv-value">{formatDateTime(selected.occurredAt)}</div></div>
       <div class="kv"><div class="kv-label">关闭时间</div><div class="kv-value">{formatDateTime(selected.closedAt)}</div></div>

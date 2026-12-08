@@ -136,6 +136,38 @@ export function healthTrendSummary(response: HealthTrendResponse | null): string
 }
 
 /** 设备趋势“仅看异常”：保留越阈值点及其前后各一桶，避免丢失异常上下文。 */
+export type ThresholdLike = { value: number; valueHigh?: number | null; direction?: string }
+
+/**
+ * 按阈值方向判定异常窗口：HIGH(默认) 上越限、LOW 下越限、BOTH 任一侧越限。
+ * 与后端告警判定口径一致，避免 LOW/BOTH 设备的"仅看异常"漏判。
+ */
+export function abnormalWindowByThresholds<T extends { value: number }>(
+  samples: T[],
+  thresholds: ThresholdLike[],
+  context = 1
+): { samples: T[]; abnormalCount: number; focused: boolean } {
+  if (samples.length === 0 || thresholds.length === 0) {
+    return { samples, abnormalCount: 0, focused: false }
+  }
+  const violated = (value: number): boolean =>
+    thresholds.some((threshold) => {
+      const direction = (threshold.direction || 'HIGH').toUpperCase()
+      const high = typeof threshold.valueHigh === 'number' ? threshold.valueHigh : null
+      if (direction === 'LOW') return value <= threshold.value
+      if (direction === 'BOTH') return (high !== null && value >= high) || value <= threshold.value
+      return value >= threshold.value
+    })
+  const flags = samples.map((sample) => violated(sample.value))
+  const abnormalCount = flags.filter(Boolean).length
+  if (abnormalCount === 0) return { samples, abnormalCount, focused: false }
+  const first = flags.indexOf(true)
+  const last = flags.lastIndexOf(true)
+  const start = Math.max(0, first - context)
+  const end = Math.min(samples.length, last + context + 1)
+  return { samples: samples.slice(start, end), abnormalCount, focused: start > 0 || end < samples.length }
+}
+
 export function abnormalWindow<T extends { value: number }>(
   samples: T[],
   thresholds: number[],
