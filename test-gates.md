@@ -1,8 +1,8 @@
 # 测试门禁报告
 
-- 时间：2026-12-08 15:10:55 +0800
-- 分支：p2-productization-ui-spec-01151430
-- 被测代码提交：4ade566
+- 时间：2026-12-08 18:39:47 +0800
+- 分支：p1-frontend-prototype-alignment-12081710
+- 被测代码提交：000801a
 - 说明：本报告随「证据提交」入库，证据提交仅改动 test-report.md 与 test-evidence.json，代码内容与被测提交一致（映射见 test-evidence.json）
 
 ## 门禁结果
@@ -20,22 +20,22 @@ CONTRACT_OK
 ?   	github.com/jiageli/pdm-platform/backend/cmd/server	[no test files]
 ok  	github.com/jiageli/pdm-platform/backend/internal/ai	0.004s
 ?   	github.com/jiageli/pdm-platform/backend/internal/alarm	[no test files]
-ok  	github.com/jiageli/pdm-platform/backend/internal/api	208.990s
-ok  	github.com/jiageli/pdm-platform/backend/internal/auth	0.775s
+ok  	github.com/jiageli/pdm-platform/backend/internal/api	202.123s
+ok  	github.com/jiageli/pdm-platform/backend/internal/auth	0.774s
 ?   	github.com/jiageli/pdm-platform/backend/internal/buildinfo	[no test files]
 ok  	github.com/jiageli/pdm-platform/backend/internal/collector	0.008s
-ok  	github.com/jiageli/pdm-platform/backend/internal/config	0.007s
-ok  	github.com/jiageli/pdm-platform/backend/internal/integration	0.004s
+ok  	github.com/jiageli/pdm-platform/backend/internal/config	0.010s
+ok  	github.com/jiageli/pdm-platform/backend/internal/integration	0.010s
 ?   	github.com/jiageli/pdm-platform/backend/internal/jobs	[no test files]
 ?   	github.com/jiageli/pdm-platform/backend/internal/knowledge	[no test files]
-ok  	github.com/jiageli/pdm-platform/backend/internal/model	0.003s
-ok  	github.com/jiageli/pdm-platform/backend/internal/monitor	0.003s
+ok  	github.com/jiageli/pdm-platform/backend/internal/model	0.009s
+ok  	github.com/jiageli/pdm-platform/backend/internal/monitor	0.008s
 ?   	github.com/jiageli/pdm-platform/backend/internal/observability	[no test files]
-ok  	github.com/jiageli/pdm-platform/backend/internal/service	16.264s
-ok  	github.com/jiageli/pdm-platform/backend/internal/service/health	0.008s
+ok  	github.com/jiageli/pdm-platform/backend/internal/service	15.746s
+ok  	github.com/jiageli/pdm-platform/backend/internal/service/health	0.009s
 ?   	github.com/jiageli/pdm-platform/backend/internal/store	[no test files]
-ok  	github.com/jiageli/pdm-platform/backend/internal/telemetry	69.016s
-ok  	github.com/jiageli/pdm-platform/backend/internal/timeseries	0.116s
+ok  	github.com/jiageli/pdm-platform/backend/internal/telemetry	65.651s
+ok  	github.com/jiageli/pdm-platform/backend/internal/timeseries	0.131s
 ?   	github.com/jiageli/pdm-platform/backend/migrations	[no test files]
 ```
 - 结果：PASS
@@ -45,21 +45,21 @@ ok  	github.com/jiageli/pdm-platform/backend/internal/timeseries	0.116s
 npm warn deprecated whatwg-encoding@3.1.1: Use @exodus/bytes instead for a more spec-conformant and faster implementation
 npm warn deprecated @testing-library/jest-dom@6.10.0: Incorrect minor release with breaking changes (Node >=22 and required @testing-library/dom peer). Use 6.9.1 for the 6.x line, or upgrade to 7.0.0.
 
-added 155 packages in 25s
+added 155 packages in 27s
 
 > pdm-frontend@0.2.0 build
 > node scripts/build.mjs
 
 vite v6.4.6 building for production...
 transforming...
-✓ 839 modules transformed.
+✓ 840 modules transformed.
 rendering chunks...
 computing gzip size...
 dist/index.html                      0.58 kB │ gzip:   0.39 kB
-dist/assets/index-CotqCFq7.css      33.33 kB │ gzip:   7.13 kB
-dist/assets/index-SqTPZEFh.js      514.89 kB │ gzip: 166.97 kB
+dist/assets/index-D0krZtcY.css      41.06 kB │ gzip:   8.42 kB
+dist/assets/index-BD5FGrjv.js      537.99 kB │ gzip: 173.94 kB
 dist/assets/echarts-CzJ1nSGZ.js  1,135.53 kB │ gzip: 382.15 kB
-✓ built in 5.49s
+✓ built in 5.85s
 
 > pdm-frontend@0.2.0 test
 > node scripts/test.mjs --run
@@ -67,52 +67,99 @@ dist/assets/echarts-CzJ1nSGZ.js  1,135.53 kB │ gzip: 382.15 kB
 
 [1m[30m[46m RUN [49m[39m[22m [36mv5.1.2 [39m[90m/workspace/pdm-platform/frontend[39m
 
- [32m✓[39m src/test/ui-charts.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 100[2mms[22m[39m
- [32m✓[39m src/test/unit.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 28[2mms[22m[39m
- [32m✓[39m src/test/ModelCircuitBanner.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 173[2mms[22m[39m
- [32m✓[39m src/test/AdviceCard.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 214[2mms[22m[39m
- [32m✓[39m src/test/Dashboard.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 389[2mms[22m[39m
- [32m✓[39m src/test/Monitor.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 474[2mms[22m[39m
- [32m✓[39m src/test/Alarms.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 580[2mms[22m[39m
- [32m✓[39m src/test/EquipmentTrend.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 718[2mms[22m[39m
- [32m✓[39m src/test/Login.test.ts [2m([22m[2m11 tests[22m[2m)[22m[33m 983[2mms[22m[39m
- [32m✓[39m src/test/EquipmentList.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 252[2mms[22m[39m
- [32m✓[39m src/test/IntegrationStatus.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 200[2mms[22m[39m
- [32m✓[39m src/test/api-client.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 40[2mms[22m[39m
- [32m✓[39m src/test/AlarmFeed.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 27[2mms[22m[39m
- [32m✓[39m src/test/severity-compat.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 75[2mms[22m[39m
- [32m✓[39m src/test/MonitorDevice.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 171[2mms[22m[39m
+ [32m✓[39m src/test/ui-charts.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 62[2mms[22m[39m
+ [32m✓[39m src/test/unit.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 34[2mms[22m[39m
+ [32m✓[39m src/test/ModelCircuitBanner.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 163[2mms[22m[39m
+ [32m✓[39m src/test/AdviceCard.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 170[2mms[22m[39m
+ [32m✓[39m src/test/Monitor.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 407[2mms[22m[39m
+Error: Error: connect ECONNREFUSED 127.0.0.1:3000
+    at Object.dispatchError (/workspace/pdm-platform/frontend/node_modules/jsdom/lib/jsdom/living/xhr/xhr-utils.js:62:19)
+    at Request.<anonymous> (/workspace/pdm-platform/frontend/node_modules/jsdom/lib/jsdom/living/xhr/XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:531:35)
+    at ClientRequest.<anonymous> (/workspace/pdm-platform/frontend/node_modules/jsdom/lib/jsdom/living/helpers/http-request.js:127:14)
+    at ClientRequest.emit (node:events:519:28)
+    at emitErrorEvent (node:_http_client:108:11)
+    at Socket.socketErrorListener (node:_http_client:575:5)
+    at Socket.emit (node:events:519:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+Error: Error: connect ECONNREFUSED 127.0.0.1:3000
+    at Object.dispatchError (/workspace/pdm-platform/frontend/node_modules/jsdom/lib/jsdom/living/xhr/xhr-utils.js:62:19)
+    at Request.<anonymous> (/workspace/pdm-platform/frontend/node_modules/jsdom/lib/jsdom/living/xhr/XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:531:35)
+    at ClientRequest.<anonymous> (/workspace/pdm-platform/frontend/node_modules/jsdom/lib/jsdom/living/helpers/http-request.js:127:14)
+    at ClientRequest.emit (node:events:519:28)
+    at emitErrorEvent (node:_http_client:108:11)
+    at Socket.socketErrorListener (node:_http_client:575:5)
+    at Socket.emit (node:events:519:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+ [32m✓[39m src/test/Dashboard.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 503[2mms[22m[39m
+   [32m✓[39m 运行总览 [2m(3)[22m
+     [33m[2m✓[22m[39m 展示在线/告警/健康均值卡片与历史趋势[33m 319[2mms[22m[39m
+Error: Error: connect ECONNREFUSED 127.0.0.1:3000
+    at Object.dispatchError (/workspace/pdm-platform/frontend/node_modules/jsdom/lib/jsdom/living/xhr/xhr-utils.js:62:19)
+    at Request.<anonymous> (/workspace/pdm-platform/frontend/node_modules/jsdom/lib/jsdom/living/xhr/XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:531:35)
+    at ClientRequest.<anonymous> (/workspace/pdm-platform/frontend/node_modules/jsdom/lib/jsdom/living/helpers/http-request.js:127:14)
+    at ClientRequest.emit (node:events:519:28)
+    at emitErrorEvent (node:_http_client:108:11)
+    at Socket.socketErrorListener (node:_http_client:575:5)
+    at Socket.emit (node:events:519:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+Error: Error: connect ECONNREFUSED 127.0.0.1:3000
+    at Object.dispatchError (/workspace/pdm-platform/frontend/node_modules/jsdom/lib/jsdom/living/xhr/xhr-utils.js:62:19)
+    at Request.<anonymous> (/workspace/pdm-platform/frontend/node_modules/jsdom/lib/jsdom/living/xhr/XMLHttpRequest-impl.js:655:18)
+    at Request.emit (node:events:531:35)
+    at ClientRequest.<anonymous> (/workspace/pdm-platform/frontend/node_modules/jsdom/lib/jsdom/living/helpers/http-request.js:127:14)
+    at ClientRequest.emit (node:events:519:28)
+    at emitErrorEvent (node:_http_client:108:11)
+    at Socket.socketErrorListener (node:_http_client:575:5)
+    at Socket.emit (node:events:519:28)
+    at emitErrorNT (node:internal/streams/destroy:170:8)
+    at emitErrorCloseNT (node:internal/streams/destroy:129:3) undefined
+ [32m✓[39m src/test/Alarms.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 636[2mms[22m[39m
+ [32m✓[39m src/test/EquipmentTrend.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 729[2mms[22m[39m
+ [32m✓[39m src/test/Login.test.ts [2m([22m[2m11 tests[22m[2m)[22m[33m 956[2mms[22m[39m
+ [32m✓[39m src/test/EquipmentList.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 306[2mms[22m[39m
+ [32m✓[39m src/test/IntegrationStatus.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 165[2mms[22m[39m
+ [32m✓[39m src/test/MonitorDevice.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 147[2mms[22m[39m
+ [32m✓[39m src/test/api-client.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 42[2mms[22m[39m
+ [32m✓[39m src/test/severity-compat.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 80[2mms[22m[39m
+ [32m✓[39m src/test/AlarmFeed.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 23[2mms[22m[39m
  [2m[90m↓[39m[22m src/test/e2e-real.test.ts [2m([22m[2m4 tests[22m[2m | [22m[33m4 skipped[39m[2m)[22m
  [2m[90m↓[39m[22m src/test/e2e-p1-real.test.ts [2m([22m[2m3 tests[22m[2m | [22m[33m3 skipped[39m[2m)[22m
- [32m✓[39m src/test/EquipmentHealth.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 126[2mms[22m[39m
- [32m✓[39m src/test/SsoCallback.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 102[2mms[22m[39m
- [32m✓[39m src/test/menus.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 23[2mms[22m[39m
- [32m✓[39m src/test/ParameterLibrary.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 174[2mms[22m[39m
- [32m✓[39m src/test/AppAccess.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 394[2mms[22m[39m
- [32m✓[39m src/test/ui-chinese.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 19[2mms[22m[39m
- [32m✓[39m src/test/Audits.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 657[2mms[22m[39m
+ [32m✓[39m src/test/Algorithm.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 391[2mms[22m[39m
+ [32m✓[39m src/test/EquipmentHealth.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 124[2mms[22m[39m
+ [32m✓[39m src/test/menus.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 21[2mms[22m[39m
+ [32m✓[39m src/test/AppAccess.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 425[2mms[22m[39m
+ [32m✓[39m src/test/SsoCallback.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 92[2mms[22m[39m
+ [32m✓[39m src/test/ui-chinese.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 22[2mms[22m[39m
+ [32m✓[39m src/test/ParameterLibrary.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 150[2mms[22m[39m
+ [32m✓[39m src/test/ui-states.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 137[2mms[22m[39m
+ [32m✓[39m src/test/Audits.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 633[2mms[22m[39m
    [32m✓[39m 审计日志页面 [2m(3)[22m
-     [33m[2m✓[22m[39m 渲染中文操作/对象/操作人/IP，并可按条件查询[33m 333[2mms[22m[39m
- [32m✓[39m src/test/PermissionGate.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 49[2mms[22m[39m
- [32m✓[39m src/test/ui-states.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 123[2mms[22m[39m
- [32m✓[39m src/test/TrendChart.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 65[2mms[22m[39m
- [32m✓[39m src/test/Thresholds.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 333[2mms[22m[39m
- [32m✓[39m src/test/pages-mock.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 794[2mms[22m[39m
+     [33m[2m✓[22m[39m 渲染中文操作/对象/操作人/IP，并可按条件查询[33m 340[2mms[22m[39m
+ [32m✓[39m src/test/PermissionGate.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 53[2mms[22m[39m
+ [32m✓[39m src/test/TrendChart.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 74[2mms[22m[39m
+ [32m✓[39m src/test/pages-mock.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 866[2mms[22m[39m
    [32m✓[39m mock API 页面流程（真实 HTTP + axios + Svelte 页面） [2m(3)[22m
-     [33m[2m✓[22m[39m 流程 2：/alarms 告警列表 → 详情 → 处理说明 → HANDLED 状态[33m 314[2mms[22m[39m
- [32m✓[39m src/test/pages-p2-mock.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 6644[2mms[22m[39m
- [32m✓[39m src/test/pages-p1-mock.test.ts [2m([22m[2m11 tests[22m[2m)[22m[33m 8384[2mms[22m[39m
+     [33m[2m✓[22m[39m 流程 2：/alarms 告警列表 → 详情 → 处理说明 → HANDLED 状态[33m 380[2mms[22m[39m
+ [32m✓[39m src/test/Thresholds.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 342[2mms[22m[39m
+ [32m✓[39m src/test/pages-p2-mock.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 6705[2mms[22m[39m
+ [32m✓[39m src/test/pages-p1-mock.test.ts [2m([22m[2m11 tests[22m[2m)[22m[33m 8393[2mms[22m[39m
    [32m✓[39m P1 页面流程（真实 HTTP mock + Svelte 页面） [2m(11)[22m
-     [33m[2m✓[22m[39m 流程 1：/faults 人工上报 → 详情 → 转处理中 → 关闭[33m 790[2mms[22m[39m
-     [33m[2m✓[22m[39m 流程 4：/knowledge 新建 KB → 新增文档 → Top5 检索 → 软删后不可检索[33m 381[2mms[22m[39m
+     [33m[2m✓[22m[39m 流程 1：/faults 人工上报 → 详情 → 转处理中 → 关闭[33m 852[2mms[22m[39m
+     [33m[2m✓[22m[39m 流程 4：/knowledge 新建 KB → 新增文档 → Top5 检索 → 软删后不可检索[33m 375[2mms[22m[39m
 
-[2m Test Files [22m [1m[32m29 passed[39m[22m[2m | [22m[33m2 skipped[39m[90m (31)[39m
-[2m      Tests [22m [1m[32m147 passed[39m[22m[2m | [22m[33m7 skipped[39m[90m (154)[39m
-[2m   Start at [22m 15:14:57
-[2m   Duration [22m 13.12s[2m (transform 40%, tests 27%, environment 19%, setup 9%, import 5%)[22m
+[2m Test Files [22m [1m[32m30 passed[39m[22m[2m | [22m[33m2 skipped[39m[90m (32)[39m
+[2m      Tests [22m [1m[32m150 passed[39m[22m[2m | [22m[33m7 skipped[39m[90m (157)[39m
+[2m   Start at [22m 18:43:43
+[2m   Duration [22m 12.83s[2m (transform 38%, tests 28%, environment 19%, setup 9%, import 5%)[22m
 
-[2m    Isolate [22m [33m31 workers spawned[39m[2m · ~652ms startup each (spawn + environment, per file)[22m
-[2m            [22m [2mat least ~696ms faster with [22m[33misolate: false[39m[2m — reuses workers across files instead of one per file[22m
+[2m    Isolate [22m [33m32 workers spawned[39m[2m · ~641ms startup each (spawn + environment, per file)[22m
+[2m            [22m [2mat least ~726ms faster with [22m[33misolate: false[39m[2m — reuses workers across files instead of one per file[22m
 
 ```
 - 结果：PASS
@@ -140,64 +187,64 @@ Traceback (most recent call last):
 ModuleNotFoundError: No module named 'fastapi'
 
 ----------------------------------------------------------------------
-Ran 112 tests in 0.104s
+Ran 112 tests in 0.099s
 
 FAILED (errors=2, skipped=76)
 首轮未通过或存在 76 项 skip，落 venv 安装依赖后重跑
 /workspace/pdm-platform/ai/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
   _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
-{"categories": ["FORBIDDEN_OPERATION"], "contract": "AI-02", "event": "ai_safety_block", "requestId": "57e74966eca4486c876e254e8040a203", "status": "BLOCKED"}
-{"durationMs": 7, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "57e74966eca4486c876e254e8040a203", "status": 200}
-{"confidence": 0.55, "contract": "AI-02", "event": "ai_diagnose_rules", "llmCalled": false, "reason": "LOW_CONFIDENCE", "requestId": "19e9f3e2d7d049878295a48374f16085", "source": "RULES", "status": "NO_MECHANISM"}
-{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "19e9f3e2d7d049878295a48374f16085", "status": 200}
-{"confidence": 0.0, "contract": "AI-02", "event": "ai_diagnose_rules", "llmCalled": false, "reason": "NO_MECHANISM", "requestId": "e33b862b0ddc4d05bf3731cb9fa8782e", "source": "RULES", "status": "NO_MECHANISM"}
-{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "e33b862b0ddc4d05bf3731cb9fa8782e", "status": 200}
-{"contract": "AI-02", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_diagnose_degraded", "llmCalled": false, "reason": "NOT_CONFIGURED", "requestId": "4b98d6a3f4f141beabd3dd853770c818", "retryable": true, "status": "DEGRADED"}
-{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "4b98d6a3f4f141beabd3dd853770c818", "status": 200}
+{"categories": ["FORBIDDEN_OPERATION"], "contract": "AI-02", "event": "ai_safety_block", "requestId": "c40cf20abdad406798f9345e6f21e715", "status": "BLOCKED"}
+{"durationMs": 7, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "c40cf20abdad406798f9345e6f21e715", "status": 200}
+{"confidence": 0.55, "contract": "AI-02", "event": "ai_diagnose_rules", "llmCalled": false, "reason": "LOW_CONFIDENCE", "requestId": "de8f07f6edbc4cdd94abad8fa23581c5", "source": "RULES", "status": "NO_MECHANISM"}
+{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "de8f07f6edbc4cdd94abad8fa23581c5", "status": 200}
+{"confidence": 0.0, "contract": "AI-02", "event": "ai_diagnose_rules", "llmCalled": false, "reason": "NO_MECHANISM", "requestId": "5b7eea997b154a7f9e3d4e8af346ecf8", "source": "RULES", "status": "NO_MECHANISM"}
+{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "5b7eea997b154a7f9e3d4e8af346ecf8", "status": 200}
+{"contract": "AI-02", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_diagnose_degraded", "llmCalled": false, "reason": "NOT_CONFIGURED", "requestId": "bcec1d6ddb3148318b5676d035e2a9f7", "retryable": true, "status": "DEGRADED"}
+{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "bcec1d6ddb3148318b5676d035e2a9f7", "status": 200}
 {"contract": "AI-02", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_diagnose_degraded", "llmCalled": false, "reason": "NOT_CONFIGURED", "requestId": "ai02-req-1", "retryable": true, "status": "DEGRADED"}
 {"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "ai02-req-1", "status": 200}
-{"categories": ["FORBIDDEN_OPERATION"], "contract": "AI-03", "event": "ai_safety_block", "llmCalled": false, "requestId": "bce420b5ea7549b5a9d57275f3f0db6b", "status": "BLOCKED"}
-{"durationMs": 2, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "bce420b5ea7549b5a9d57275f3f0db6b", "status": 200}
-{"contract": "AI-03", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_qa_degraded", "llmCalled": false, "reason": "NOT_CONFIGURED", "requestId": "47fa5335947d4f61b873551ffeefc3be", "retryable": true, "status": "DEGRADED"}
-{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "47fa5335947d4f61b873551ffeefc3be", "status": 200}
-{"contract": "AI-03", "event": "ai_qa_no_hit", "knowledgeBases": [], "llmCalled": false, "questionLength": 24, "requestId": "f40cad723ca04c758a6b59643511c2ef", "status": "NO_HIT"}
-{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "f40cad723ca04c758a6b59643511c2ef", "status": 200}
-{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/v1/contracts", "requestId": "cb7e1f41727348919932ba163c221c75", "status": 200}
-{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/health", "requestId": "7cbd4c211b1340c980f7cfce2b93cd52", "status": 200}
-{"contract": "AI-03", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_qa_degraded", "llmCalled": false, "reason": "NOT_CONFIGURED", "requestId": "6c05687996a04ed59df755612a63f876", "retryable": true, "status": "DEGRADED"}
-{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "6c05687996a04ed59df755612a63f876", "status": 200}
-{"durationMs": 3, "event": "ai_request", "method": "POST", "path": "/v1/rag/search", "requestId": "46eff73c83bf464eb5f841e9e5ffef44", "status": 200}
+{"categories": ["FORBIDDEN_OPERATION"], "contract": "AI-03", "event": "ai_safety_block", "llmCalled": false, "requestId": "1c665b4253e44790b92263dc7eb1ba44", "status": "BLOCKED"}
+{"durationMs": 2, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "1c665b4253e44790b92263dc7eb1ba44", "status": 200}
+{"contract": "AI-03", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_qa_degraded", "llmCalled": false, "reason": "NOT_CONFIGURED", "requestId": "db6a5138257741fcb0bec87dc8af83da", "retryable": true, "status": "DEGRADED"}
+{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "db6a5138257741fcb0bec87dc8af83da", "status": 200}
+{"contract": "AI-03", "event": "ai_qa_no_hit", "knowledgeBases": [], "llmCalled": false, "questionLength": 24, "requestId": "6b1b682713e14c96995331a9da7bf0df", "status": "NO_HIT"}
+{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "6b1b682713e14c96995331a9da7bf0df", "status": 200}
+{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/v1/contracts", "requestId": "5ea1293bfec74ab882aa55654f671e1a", "status": 200}
+{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/health", "requestId": "8597bd5f18c74bdd8be26de1440d56cd", "status": 200}
+{"contract": "AI-03", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_qa_degraded", "llmCalled": false, "reason": "NOT_CONFIGURED", "requestId": "a316ddceff4d4ea9b5a3a479021a7b08", "retryable": true, "status": "DEGRADED"}
+{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "a316ddceff4d4ea9b5a3a479021a7b08", "status": 200}
+{"durationMs": 3, "event": "ai_request", "method": "POST", "path": "/v1/rag/search", "requestId": "e3e8fece5e9343719520e8d0d38f536a", "status": 200}
 {"confidence": 0.0, "contract": "AI-02", "event": "ai_diagnose_rules", "llmCalled": false, "reason": "NO_MECHANISM", "requestId": "hdr-request-1", "source": "RULES", "status": "NO_MECHANISM"}
 {"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "hdr-request-1", "status": 200}
-{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "45e7639da6564a42aa1aeb709a9e7d49", "status": 422}
-{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/health", "requestId": "6c020311075c43f4a3e1fb3b33c1813c", "status": 200}
-{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/v1/contracts", "requestId": "8e06354073274aa5b3eea09116ac5670", "status": 404}
-{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/v1/diagnose", "requestId": "7d3556c65011489890f6af1f23dab2ec", "status": 404}
-{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/v1/qa", "requestId": "16cf945fe81e4f138fa198018ddd7a27", "status": 404}
-{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "11db2879f66645e2b06a4099ffaeec83", "status": 413}
-{"durationMs": 2, "event": "ai_request", "method": "GET", "path": "/health", "requestId": "ff338fffcbde4d0ea01d06b61845a61a", "status": 200}
-{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/v1/contracts", "requestId": "0e44ab3cce764620a4bccfb2a32a3c04", "status": 401}
-{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/v1/contracts", "requestId": "2066d01be1404c16b68936e82f76a482", "status": 401}
-{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/v1/contracts", "requestId": "d0d2a0d8c79845d982614eb88295e417", "status": 200}
+{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "e90043baa12b4bf4942df6ea269a248d", "status": 422}
+{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/health", "requestId": "d27b1d037fd14e5a86091f0e1f902024", "status": 200}
+{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/v1/contracts", "requestId": "7b687eb3beef4bed83973d1d8062e8b3", "status": 404}
+{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/v1/diagnose", "requestId": "c44586674ae1449f932ebf987264cd49", "status": 404}
+{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/v1/qa", "requestId": "884cde706f9442c4bd646c05d3453d14", "status": 404}
+{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "21ae3f5522bd4a59ba18319885caf688", "status": 413}
+{"durationMs": 1, "event": "ai_request", "method": "GET", "path": "/health", "requestId": "ac3692fac86b4b04b05d2987e1e9d68c", "status": 200}
+{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/v1/contracts", "requestId": "c673420ebab54eda862914d2b0bb171c", "status": 401}
+{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/v1/contracts", "requestId": "5794926e0b764b14812892526b0942f5", "status": 401}
+{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/v1/contracts", "requestId": "8eda6954924642a1b6f7ff557750caa5", "status": 200}
 {"attempt": 1, "contract": "AI-02", "degradedReasonCode": "OUTPUT_INCOMPLETE", "errorCode": "INVALID_JSON", "event": "ai_diagnose_model_failed", "llmCalled": true, "provider": "qwen", "requestId": "mock-diag"}
 {"contract": "AI-02", "degradedReasonCode": "OUTPUT_INCOMPLETE", "event": "ai_diagnose_degraded", "llmCalled": true, "requestId": "mock-diag", "retryable": true, "status": "DEGRADED"}
 {"durationMs": 2, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "mock-diag", "status": 200}
-{"attempt": 1, "contract": "AI-03", "degradedReasonCode": "CITATION_OUT_OF_SCOPE", "event": "ai_qa_citation_out_of_scope", "invalidCitationIds": ["KB-FAKE-999"], "llmCalled": true, "provider": "qwen", "requestId": "ef53ec449786454b8e3097415422f474"}
-{"citationIds": ["KB-ROT-001", "KB-ROT-002"], "contract": "AI-03", "degradedReasonCode": "CITATION_OUT_OF_SCOPE", "event": "ai_qa_degraded", "llmCalled": true, "requestId": "ef53ec449786454b8e3097415422f474", "retryable": true, "status": "DEGRADED"}
-{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "ef53ec449786454b8e3097415422f474", "status": 200}
-{"answerLength": 500, "citationIds": ["KB-ROT-001", "KB-ROT-002"], "contract": "AI-03", "degraded": false, "event": "ai_qa_model_ok", "llmCalled": true, "modelVersion": "qwen:qwen-test", "provider": "qwen", "questionLength": 11, "requestId": "11dced42548a4d2d9c81cb45a1b563f9", "safetyRetries": 0, "status": "OK"}
-{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "11dced42548a4d2d9c81cb45a1b563f9", "status": 200}
+{"attempt": 1, "contract": "AI-03", "degradedReasonCode": "CITATION_OUT_OF_SCOPE", "event": "ai_qa_citation_out_of_scope", "invalidCitationIds": ["KB-FAKE-999"], "llmCalled": true, "provider": "qwen", "requestId": "8bd7da2179284cf79a1ca559bc4ed6c2"}
+{"citationIds": ["KB-ROT-001", "KB-ROT-002"], "contract": "AI-03", "degradedReasonCode": "CITATION_OUT_OF_SCOPE", "event": "ai_qa_degraded", "llmCalled": true, "requestId": "8bd7da2179284cf79a1ca559bc4ed6c2", "retryable": true, "status": "DEGRADED"}
+{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "8bd7da2179284cf79a1ca559bc4ed6c2", "status": 200}
+{"answerLength": 500, "citationIds": ["KB-ROT-001", "KB-ROT-002"], "contract": "AI-03", "degraded": false, "event": "ai_qa_model_ok", "llmCalled": true, "modelVersion": "qwen:qwen-test", "provider": "qwen", "questionLength": 11, "requestId": "9596bd5214d140e48b2a36c37bd8f26b", "safetyRetries": 0, "status": "OK"}
+{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "9596bd5214d140e48b2a36c37bd8f26b", "status": 200}
 {"analysisLength": 27, "citationIds": ["KB-ROT-002", "KB-ROT-001"], "contract": "AI-02", "degraded": false, "event": "ai_diagnose_model_ok", "llmCalled": true, "modelVersion": "qwen:qwen-test", "provider": "qwen", "requestId": "mock-diag", "safetyRetries": 0, "status": "OK", "suggestionLength": 52}
-{"durationMs": 3, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "mock-diag", "status": 200}
+{"durationMs": 2, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "mock-diag", "status": 200}
 {"analysisLength": 30, "citationIds": ["KB-ROT-002", "KB-ROT-001"], "contract": "AI-02", "degraded": false, "event": "ai_diagnose_model_ok", "llmCalled": true, "modelVersion": "qwen:qwen-test", "provider": "qwen", "requestId": "mock-diag", "safetyRetries": 0, "status": "OK", "suggestionLength": 88}
 {"durationMs": 2, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "mock-diag", "status": 200}
-{"answerLength": 36, "citationIds": ["KB-ROT-001", "KB-ROT-002"], "contract": "AI-03", "degraded": false, "event": "ai_qa_model_ok", "llmCalled": true, "modelVersion": "qwen:qwen-test", "provider": "qwen", "questionLength": 11, "requestId": "c834dee3f2c14f1398ac7840bac5f251", "safetyRetries": 0, "status": "OK"}
-{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "c834dee3f2c14f1398ac7840bac5f251", "status": 200}
-{"attempt": 1, "categories": ["ABSOLUTE_CLAIM", "FORBIDDEN_OPERATION"], "contract": "AI-03", "event": "ai_qa_safety_retry", "llmCalled": true, "requestId": "49517004a3ca4e9cba17d66991796d4b"}
-{"attempt": 2, "categories": ["ABSOLUTE_CLAIM", "FORBIDDEN_OPERATION"], "contract": "AI-03", "event": "ai_qa_safety_retry", "llmCalled": true, "requestId": "49517004a3ca4e9cba17d66991796d4b"}
-{"contract": "AI-03", "degradedReasonCode": "SAFETY_DEGRADED", "event": "ai_qa_safety_degraded", "llmCalled": true, "requestId": "49517004a3ca4e9cba17d66991796d4b", "status": "DEGRADED"}
-{"citationIds": ["KB-ROT-001", "KB-ROT-002", "KB-GEN-001"], "contract": "AI-03", "degradedReasonCode": "SAFETY_DEGRADED", "event": "ai_qa_degraded", "llmCalled": true, "requestId": "49517004a3ca4e9cba17d66991796d4b", "retryable": true, "status": "DEGRADED"}
-{"durationMs": 2, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "49517004a3ca4e9cba17d66991796d4b", "status": 200}
+{"answerLength": 36, "citationIds": ["KB-ROT-001", "KB-ROT-002"], "contract": "AI-03", "degraded": false, "event": "ai_qa_model_ok", "llmCalled": true, "modelVersion": "qwen:qwen-test", "provider": "qwen", "questionLength": 11, "requestId": "a644dcff9d5f4eb78a1157034964dedf", "safetyRetries": 0, "status": "OK"}
+{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "a644dcff9d5f4eb78a1157034964dedf", "status": 200}
+{"attempt": 1, "categories": ["ABSOLUTE_CLAIM", "FORBIDDEN_OPERATION"], "contract": "AI-03", "event": "ai_qa_safety_retry", "llmCalled": true, "requestId": "24e3833b3e1544f293b02314215bb50d"}
+{"attempt": 2, "categories": ["ABSOLUTE_CLAIM", "FORBIDDEN_OPERATION"], "contract": "AI-03", "event": "ai_qa_safety_retry", "llmCalled": true, "requestId": "24e3833b3e1544f293b02314215bb50d"}
+{"contract": "AI-03", "degradedReasonCode": "SAFETY_DEGRADED", "event": "ai_qa_safety_degraded", "llmCalled": true, "requestId": "24e3833b3e1544f293b02314215bb50d", "status": "DEGRADED"}
+{"citationIds": ["KB-ROT-001", "KB-ROT-002", "KB-GEN-001"], "contract": "AI-03", "degradedReasonCode": "SAFETY_DEGRADED", "event": "ai_qa_degraded", "llmCalled": true, "requestId": "24e3833b3e1544f293b02314215bb50d", "retryable": true, "status": "DEGRADED"}
+{"durationMs": 3, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "24e3833b3e1544f293b02314215bb50d", "status": 200}
 {"attempt": 1, "categories": ["ABSOLUTE_CLAIM", "FORBIDDEN_OPERATION"], "contract": "AI-02", "event": "ai_diagnose_safety_retry", "llmCalled": true, "requestId": "mock-diag"}
 {"attempt": 2, "categories": ["ABSOLUTE_CLAIM", "FORBIDDEN_OPERATION"], "contract": "AI-02", "event": "ai_diagnose_safety_retry", "llmCalled": true, "requestId": "mock-diag"}
 {"contract": "AI-02", "degradedReasonCode": "SAFETY_DEGRADED", "event": "ai_diagnose_safety_degraded", "llmCalled": true, "requestId": "mock-diag", "status": "DEGRADED"}
@@ -206,47 +253,47 @@ FAILED (errors=2, skipped=76)
 {"attempt": 1, "categories": ["ABSOLUTE_CLAIM", "FORBIDDEN_OPERATION"], "contract": "AI-02", "event": "ai_diagnose_safety_retry", "llmCalled": true, "requestId": "mock-diag"}
 {"analysisLength": 16, "citationIds": ["KB-ROT-002", "KB-ROT-001"], "contract": "AI-02", "degraded": false, "event": "ai_diagnose_model_ok", "llmCalled": true, "modelVersion": "qwen:qwen-test", "provider": "qwen", "requestId": "mock-diag", "safetyRetries": 1, "status": "OK", "suggestionLength": 43}
 {"durationMs": 3, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "mock-diag", "status": 200}
-{"attempt": 1, "contract": "AI-03", "degradedReasonCode": "CITATION_OUT_OF_SCOPE", "event": "ai_qa_citation_out_of_scope", "invalidCitationIds": ["KB-P1-001"], "llmCalled": true, "provider": "qwen", "requestId": "9bca3f17c0c7445b89d5a2b803121d6e"}
-{"citationIds": ["KB-ROT-001"], "contract": "AI-03", "degradedReasonCode": "CITATION_OUT_OF_SCOPE", "event": "ai_qa_degraded", "llmCalled": true, "requestId": "9bca3f17c0c7445b89d5a2b803121d6e", "retryable": true, "status": "DEGRADED"}
-{"durationMs": 2, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "9bca3f17c0c7445b89d5a2b803121d6e", "status": 200}
-{"attempt": 1, "contract": "AI-03", "degradedReasonCode": "CITATION_OUT_OF_SCOPE", "event": "ai_qa_citation_out_of_scope", "invalidCitationIds": ["KB-FAKE-999"], "llmCalled": true, "provider": "qwen", "requestId": "ae38c7be605b4e23bdd4edb40ee55e73"}
-{"citationIds": ["KB-ROT-001"], "contract": "AI-03", "degradedReasonCode": "CITATION_OUT_OF_SCOPE", "event": "ai_qa_degraded", "llmCalled": true, "requestId": "ae38c7be605b4e23bdd4edb40ee55e73", "retryable": true, "status": "DEGRADED"}
-{"durationMs": 2, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "ae38c7be605b4e23bdd4edb40ee55e73", "status": 200}
-{"attempt": 1, "contract": "AI-02", "degradedReasonCode": "LLM_TIMEOUT", "errorCode": "TIMEOUT", "event": "ai_diagnose_model_failed", "llmCalled": true, "provider": "", "requestId": "54a22349767547938b030720532d4211"}
-{"contract": "AI-02", "degradedReasonCode": "LLM_TIMEOUT", "event": "ai_diagnose_degraded", "llmCalled": true, "requestId": "54a22349767547938b030720532d4211", "retryable": true, "status": "DEGRADED"}
-{"durationMs": 2, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "54a22349767547938b030720532d4211", "status": 200}
-{"confidence": 0.55, "contract": "AI-02", "event": "ai_diagnose_rules", "llmCalled": false, "reason": "LOW_CONFIDENCE", "requestId": "57d5dfd724be415e8087e04483174374", "source": "RULES", "status": "NO_MECHANISM"}
-{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "57d5dfd724be415e8087e04483174374", "status": 200}
-{"analysisLength": 36, "citationIds": [], "contract": "AI-02", "degraded": false, "event": "ai_diagnose_model_ok", "llmCalled": true, "modelVersion": "qwen:qwen-test", "provider": "qwen", "requestId": "33b927343f864eaf8fd16053c6816869", "safetyRetries": 0, "status": "OK", "suggestionLength": 46}
-{"durationMs": 3, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "33b927343f864eaf8fd16053c6816869", "status": 200}
-{"confidence": 0.0, "contract": "AI-02", "event": "ai_diagnose_rules", "llmCalled": false, "reason": "NO_MECHANISM", "requestId": "1e3ff929e2284fc59736b3f28ca4a044", "source": "RULES", "status": "NO_MECHANISM"}
-{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "1e3ff929e2284fc59736b3f28ca4a044", "status": 200}
-{"contract": "AI-02", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_diagnose_degraded", "llmCalled": false, "reason": "NOT_CONFIGURED", "requestId": "82a06c9af01748a7b6f1a1f185d2b4f5", "retryable": true, "status": "DEGRADED"}
-{"durationMs": 2, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "82a06c9af01748a7b6f1a1f185d2b4f5", "status": 200}
-{"contract": "AI-03", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_qa_degraded", "llmCalled": false, "reason": "NOT_CONFIGURED", "requestId": "2e8c5d81c7524a8ab2b171e0db7ec8ec", "retryable": true, "status": "DEGRADED"}
-{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "2e8c5d81c7524a8ab2b171e0db7ec8ec", "status": 200}
-{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "df67c3ae2f694c7d951f759954be08c9", "status": 422}
-{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "08504eaaaf924bfb86312ae6c7286966", "status": 422}
-{"contract": "AI-03", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_qa_degraded", "llmCalled": false, "reason": "NOT_CONFIGURED", "requestId": "32a53060538546dd8aecedb741ebe13d", "retryable": true, "status": "DEGRADED"}
-{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "32a53060538546dd8aecedb741ebe13d", "status": 200}
-{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "2e40be575398496bbadb8005e173a19a", "status": 400}
-{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/rag/search", "requestId": "2fad4953bf88431597a1f44b9aa5f998", "status": 400}
+{"attempt": 1, "contract": "AI-03", "degradedReasonCode": "CITATION_OUT_OF_SCOPE", "event": "ai_qa_citation_out_of_scope", "invalidCitationIds": ["KB-P1-001"], "llmCalled": true, "provider": "qwen", "requestId": "c04e4eb63a294e2c8a1688a771262040"}
+{"citationIds": ["KB-ROT-001"], "contract": "AI-03", "degradedReasonCode": "CITATION_OUT_OF_SCOPE", "event": "ai_qa_degraded", "llmCalled": true, "requestId": "c04e4eb63a294e2c8a1688a771262040", "retryable": true, "status": "DEGRADED"}
+{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "c04e4eb63a294e2c8a1688a771262040", "status": 200}
+{"attempt": 1, "contract": "AI-03", "degradedReasonCode": "CITATION_OUT_OF_SCOPE", "event": "ai_qa_citation_out_of_scope", "invalidCitationIds": ["KB-FAKE-999"], "llmCalled": true, "provider": "qwen", "requestId": "7338148c1287422a94e1f85b4e9769ef"}
+{"citationIds": ["KB-ROT-001"], "contract": "AI-03", "degradedReasonCode": "CITATION_OUT_OF_SCOPE", "event": "ai_qa_degraded", "llmCalled": true, "requestId": "7338148c1287422a94e1f85b4e9769ef", "retryable": true, "status": "DEGRADED"}
+{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "7338148c1287422a94e1f85b4e9769ef", "status": 200}
+{"attempt": 1, "contract": "AI-02", "degradedReasonCode": "LLM_TIMEOUT", "errorCode": "TIMEOUT", "event": "ai_diagnose_model_failed", "llmCalled": true, "provider": "", "requestId": "d8e11f82df7941bd9fe5a92c356a7bef"}
+{"contract": "AI-02", "degradedReasonCode": "LLM_TIMEOUT", "event": "ai_diagnose_degraded", "llmCalled": true, "requestId": "d8e11f82df7941bd9fe5a92c356a7bef", "retryable": true, "status": "DEGRADED"}
+{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "d8e11f82df7941bd9fe5a92c356a7bef", "status": 200}
+{"confidence": 0.55, "contract": "AI-02", "event": "ai_diagnose_rules", "llmCalled": false, "reason": "LOW_CONFIDENCE", "requestId": "2d2bb1e0f18a4bafa6449e407c72f771", "source": "RULES", "status": "NO_MECHANISM"}
+{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "2d2bb1e0f18a4bafa6449e407c72f771", "status": 200}
+{"analysisLength": 36, "citationIds": [], "contract": "AI-02", "degraded": false, "event": "ai_diagnose_model_ok", "llmCalled": true, "modelVersion": "qwen:qwen-test", "provider": "qwen", "requestId": "1dc14d4382f44f80995867a409a62cc3", "safetyRetries": 0, "status": "OK", "suggestionLength": 46}
+{"durationMs": 2, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "1dc14d4382f44f80995867a409a62cc3", "status": 200}
+{"confidence": 0.0, "contract": "AI-02", "event": "ai_diagnose_rules", "llmCalled": false, "reason": "NO_MECHANISM", "requestId": "878500160de74f15bf01657a5fbd19a9", "source": "RULES", "status": "NO_MECHANISM"}
+{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "878500160de74f15bf01657a5fbd19a9", "status": 200}
+{"contract": "AI-02", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_diagnose_degraded", "llmCalled": false, "reason": "NOT_CONFIGURED", "requestId": "eab996e3c0384ad5ac6a70b63b392a86", "retryable": true, "status": "DEGRADED"}
+{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "eab996e3c0384ad5ac6a70b63b392a86", "status": 200}
+{"contract": "AI-03", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_qa_degraded", "llmCalled": false, "reason": "NOT_CONFIGURED", "requestId": "ef9b3b4732594f10a932b35f6fe5c97e", "retryable": true, "status": "DEGRADED"}
+{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "ef9b3b4732594f10a932b35f6fe5c97e", "status": 200}
+{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "255f92de141045d98b0e31f3b81f196c", "status": 422}
+{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "131dc1a676aa4c728d75d04dbc719812", "status": 422}
+{"contract": "AI-03", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_qa_degraded", "llmCalled": false, "reason": "NOT_CONFIGURED", "requestId": "3c4f7b0504644d72a84efd13155cd680", "retryable": true, "status": "DEGRADED"}
+{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "3c4f7b0504644d72a84efd13155cd680", "status": 200}
+{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "1902efa3c0414cda9e094b345062c9bd", "status": 400}
+{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/rag/search", "requestId": "c7e7da5b610548b1b8b6a114e5575233", "status": 400}
 {"contract": "AI-02", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_diagnose_degraded", "llmCalled": false, "reason": "NOT_CONFIGURED", "requestId": "p2-mock-1", "retryable": true, "status": "DEGRADED"}
 {"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "p2-mock-1", "status": 200}
-{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/v1/contracts", "requestId": "405f867665294faeb15ecf69890f0773", "status": 200}
-{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/v1/contracts", "requestId": "2a19719ba34046ca94a57a564efa90b8", "status": 200}
+{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/v1/contracts", "requestId": "405d49df79dc4315adee4240904feb35", "status": 200}
+{"durationMs": 0, "event": "ai_request", "method": "GET", "path": "/v1/contracts", "requestId": "35ba1727a40348b8a5c13717f52cd340", "status": 200}
 {"contract": "AI-02", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_diagnose_degraded", "llmCalled": false, "reason": "NOT_CONFIGURED", "requestId": "p2-stub-1", "retryable": true, "status": "DEGRADED"}
-{"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "p2-stub-1", "status": 200}
+{"durationMs": 2, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "p2-stub-1", "status": 200}
 {"contract": "AI-02", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_diagnose_degraded", "llmCalled": false, "reason": "NOT_CONFIGURED", "requestId": "p2-caps", "retryable": true, "status": "DEGRADED"}
 {"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/diagnose", "requestId": "p2-caps", "status": 200}
 {"contract": "AI-02", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_diagnose_degraded", "llmCalled": false, "reason": "NOT_CONFIGURED", "requestId": "p2-general", "retryable": true, "status": "DEGRADED"}
 {"contract": "AI-03", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_qa_degraded", "llmCalled": false, "reason": "NOT_CONFIGURED", "requestId": "p2-qa", "retryable": true, "status": "DEGRADED"}
 {"durationMs": 1, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "p2-qa", "status": 200}
-{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "c762b0d9f1344213ac3b2c96c5d2948f", "status": 400}
+{"durationMs": 0, "event": "ai_request", "method": "POST", "path": "/v1/qa", "requestId": "82ec6819434b4fc2bccf138f01e29b70", "status": 400}
 {"attempt": 1, "contract": "AI-02", "degradedReasonCode": "LLM_UNAVAILABLE", "errorCode": "HTTP_503", "event": "ai_diagnose_model_failed", "llmCalled": true, "provider": "", "requestId": "p2-llm-failure"}
 {"contract": "AI-02", "degradedReasonCode": "LLM_UNAVAILABLE", "event": "ai_diagnose_degraded", "llmCalled": true, "requestId": "p2-llm-failure", "retryable": true, "status": "DEGRADED"}
 ----------------------------------------------------------------------
-Ran 112 tests in 2.785s
+Ran 112 tests in 2.774s
 
 OK
 venv 后: exit=0 skip=0
@@ -309,7 +356,7 @@ venv 后: exit=0 skip=0
 其他证据目录：
 - p1：70 个文件
 - p2：39 个文件
-- ui：23 个文件
+- ui：22 个文件
 
 > 逐项结论与 HTTP 细节见 `backend-report.md`、`ai-report.md`、`ui-report.md` 与 `artifacts/`；本索引只列实际存在的产物。
 

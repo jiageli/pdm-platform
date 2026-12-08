@@ -1,8 +1,8 @@
 # PDM 产品化验收报告（U-01～U-14）
 
-- 生成时间：2026-12-08T07:27:33Z
-- 分支：p2-productization-ui-spec-01151430
-- 代码提交（codeCommit）：4ade5669bcf045fbdbaacd0f4049af7100f91807
+- 生成时间：2026-12-08T10:44:00Z
+- 分支：p1-frontend-prototype-alignment-12081710
+- 代码提交（codeCommit）：000801a2c65988a62a8891cd52795857e549d86f
 - 镜像 digest：`sha256:c725b281050a9228eab8144a5dc274baaf2ee5d1d3a0d1b720dc306792e7772c`
 - 证据目录：`p1`
 
