@@ -150,7 +150,7 @@ func TestHealthTrendAggregationAndScope(t *testing.T) {
 // (no fake line) and the 503 mapping when the ledger is unavailable.
 func TestHealthTrendEmptyRangeAndDependencyFailure(t *testing.T) {
 	e := newTestEnv(t)
-	cases := map[string]string{"": "1h", "6h": "30m", "24h": "1h", "7d": "6h"}
+	cases := map[string]string{"": "1h", "2h": "1m", "6h": "30m", "24h": "1h", "7d": "6h"}
 	for rng, bucket := range cases {
 		path := "/api/v1/health/trend"
 		if rng != "" {
@@ -180,6 +180,40 @@ func TestHealthTrendEmptyRangeAndDependencyFailure(t *testing.T) {
 	}
 	if body["requestId"] == "" || body["message"] == "" {
 		t.Fatalf("503 must keep the unified error body: %v", body)
+	}
+}
+
+// TestHealthTrendTwoHourMinuteBuckets locks the 2h real-time window: 1-minute
+// buckets, 120 points, and the same forward-fill/no-fabrication rules.
+func TestHealthTrendTwoHourMinuteBuckets(t *testing.T) {
+	e := newTestEnv(t)
+	now := time.Now().UTC()
+	windowStart := now.Truncate(time.Minute).Add(-119 * time.Minute)
+	e.seedHealthChange(t, "TREND-2H-001", 2, 101, 100, 82, -18, windowStart.Add(30*time.Second))
+	e.seedHealthChange(t, "TREND-2H-002", 2, 101, 82, 71, -11, windowStart.Add(61*time.Minute))
+
+	code, body := e.request(t, http.MethodGet, "/api/v1/health/trend?range=2h", e.tokens["admin"], nil)
+	if code != http.StatusOK {
+		t.Fatalf("health/trend 2h: %d %v", code, body)
+	}
+	if body["range"] != "2h" || body["bucket"] != "1m" || body["hasData"] != true {
+		t.Fatalf("unexpected 2h envelope: %v", body)
+	}
+	points := trendPoints(t, body)
+	if len(points) != 120 {
+		t.Fatalf("2h trend must return 120 points, got %d", len(points))
+	}
+	if got := points[0].(map[string]any)["ts"]; got != windowStart.Format(time.RFC3339) {
+		t.Fatalf("first 2h point ts=%v want %s", got, windowStart.Format(time.RFC3339))
+	}
+	if got := points[0].(map[string]any)["score"].(float64); got != 82 {
+		t.Fatalf("first 2h score=%v want 82", got)
+	}
+	if got := points[61].(map[string]any)["score"].(float64); got != 71 {
+		t.Fatalf("2h bucket 61 score=%v want 71", got)
+	}
+	if got := points[119].(map[string]any)["samples"].(float64); got != 0 {
+		t.Fatalf("forward-filled 2h samples=%v want 0", got)
 	}
 }
 

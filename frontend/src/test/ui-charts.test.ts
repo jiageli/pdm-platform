@@ -3,9 +3,12 @@ import type { Alarm, MonitorDevice } from '../api/types'
 import {
   abnormalWindow,
   abnormalWindowByThresholds,
+  alarmDelta,
   alarmLevelDistribution,
+  alarmPeak,
   alarmTrendHasData,
   buildAlarmTrend,
+  healthAlarmOverlay,
   healthTrendPoints,
   healthTrendSummary,
   topAbnormalDevices,
@@ -139,5 +142,55 @@ describe('U-04 图表数据有信息量（非平直）', () => {
     expect(focused.focused).toBe(true)
     expect(focused.samples.length).toBe(7)
     expect(focused.samples.some((sample) => sample.value >= 80)).toBe(true)
+  })
+})
+
+
+describe('UI-CH-10/11 告警区间、告警点与峰值标记', () => {
+  it('健康趋势叠加告警点与合并后的告警区间，坐标落在真实趋势桶', () => {
+    const points = Array.from({ length: 8 }, (_, index) => ({
+      ts: new Date(now - (7 - index) * 3600_000).toISOString(),
+      score: 95 - index * 3,
+      samples: 1,
+      delta: index ? -3 : 0
+    }))
+    const labels = points.map((point) => new Date(point.ts).toISOString().slice(11, 16))
+    const overlay = healthAlarmOverlay(points, labels, [
+      alarm('a', 'ALARM', points[2].ts),
+      { ...alarm('b', 'CRITICAL', points[3].ts), lastTs: points[4].ts, occurrenceCount: 3 }
+    ])
+    expect(overlay.markerCount).toBe(2)
+    expect(overlay.points[0].coord[0]).toBe(labels[2])
+    expect(overlay.points[0].coord[1]).toBe(points[2].score)
+    expect(overlay.areaCount).toBe(1)
+    expect(overlay.areas[0][0].xAxis).toBe(labels[3])
+    expect(overlay.areas[0][1].xAxis).toBe(labels[4])
+  })
+
+  it('无告警时不制造标记；全零趋势不产生峰值', () => {
+    const points = Array.from({ length: 4 }, (_, index) => ({
+      ts: new Date(now - index * 3600_000).toISOString(),
+      score: 90,
+      samples: 1,
+      delta: 0
+    }))
+    const labels = ['10:00', '09:00', '08:00', '07:00']
+    expect(healthAlarmOverlay(points, labels, []).markerCount).toBe(0)
+    const empty = buildAlarmTrend([], now)
+    expect(alarmPeak(empty)).toBeNull()
+    expect(alarmDelta(0, 0, false)).toBeNull()
+  })
+
+  it('告警趋势峰值返回真实最大桶，较昨日差值为正负整数', () => {
+    const buckets = buildAlarmTrend([
+      alarm('p1', 'ALARM', new Date(now - 3 * 3600_000).toISOString()),
+      alarm('p2', 'STOP', new Date(now - 3 * 3600_000).toISOString()),
+      alarm('p3', 'WARNING', new Date(now - 6 * 3600_000).toISOString())
+    ], now)
+    const peak = alarmPeak(buckets)
+    expect(peak?.total).toBe(2)
+    expect(peak?.label).toBe(buckets[peak!.index].label)
+    expect(alarmDelta(5, 3, true)).toBe(2)
+    expect(alarmDelta(3, 5, true)).toBe(-2)
   })
 })

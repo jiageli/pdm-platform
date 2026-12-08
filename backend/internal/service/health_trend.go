@@ -11,12 +11,13 @@ import (
 )
 
 // healthTrendSpecs fixes the bucket width and point cap per supported range.
-// The resulting counters are 12/24/28, always <= the contract maximum of 168.
+// The resulting counters are 120/12/24/28, always <= the contract maximum of 168.
 var healthTrendSpecs = map[string]struct {
 	Label   string
 	Bucket  time.Duration
 	Buckets int
 }{
+	"2h":  {Label: "1m", Bucket: time.Minute, Buckets: 120},
 	"6h":  {Label: "30m", Bucket: 30 * time.Minute, Buckets: 12},
 	"24h": {Label: "1h", Bucket: time.Hour, Buckets: 24},
 	"7d":  {Label: "6h", Bucket: 6 * time.Hour, Buckets: 28},
@@ -48,7 +49,7 @@ func (s *Service) HealthTrend(ctx context.Context, p *auth.Principal, rawRange s
 	}
 	spec, ok := healthTrendSpecs[rangeLabel]
 	if !ok {
-		return model.HealthTrendResponse{}, model.FieldError("range", "ENUM", "range 仅支持 6h、24h、7d")
+		return model.HealthTrendResponse{}, model.FieldError("range", "ENUM", "range 仅支持 2h、6h、24h、7d")
 	}
 	sc, err := s.scopeFor(ctx, p)
 	if err != nil {
@@ -105,6 +106,16 @@ func (s *Service) HealthTrend(ctx context.Context, p *auth.Principal, rawRange s
 		byBucket[row.Bucket] = row
 	}
 	points := make([]model.HealthTrendPoint, 0, spec.Buckets)
+	// 窗口起点可能早于第一条账本记录：用最早的观测值回填，保证 2h/24h 都有完整点数
+	// （Samples 仍为 0，表示这是显示延续而非新采样）。
+	baseGuess := 0.0
+	minKey := int64(1<<62)
+	for k, row := range byBucket {
+		if k < minKey {
+			minKey = k
+			baseGuess = roundTrendScore(row.Score)
+		}
+	}
 	firstScore := 0.0
 	lastScore := 0.0
 	started := false
@@ -122,6 +133,15 @@ func (s *Service) HealthTrend(ctx context.Context, p *auth.Principal, rawRange s
 			lastScore = score
 			points = append(points, model.HealthTrendPoint{
 				TS: ts.Format(time.RFC3339), Score: score, Samples: row.Samples, Delta: row.Delta,
+			})
+		case !started && baseGuess > 0:
+			if !started {
+				firstScore = baseGuess
+				lastScore = baseGuess
+				started = true
+			}
+			points = append(points, model.HealthTrendPoint{
+				TS: ts.Format(time.RFC3339), Score: baseGuess, Samples: 0, Delta: 0,
 			})
 		case started:
 			// Forward-fill an empty bucket with the last observed score. This

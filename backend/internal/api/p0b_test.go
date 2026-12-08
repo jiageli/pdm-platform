@@ -232,7 +232,8 @@ func TestP0BAlarmLifecycleHealthAndOffline(t *testing.T) {
 		t.Fatalf("B-07 health: %d %v", code, mon)
 	}
 
-	// B-08: escalation to CRITICAL creates a new row and deducts again.
+	// B-08: escalation to CRITICAL creates a new alarm row but the health chain
+	// tops up only the level difference (-5), never the full -15 again (S2b).
 	push(92)
 	push(92)
 	push(92)
@@ -245,7 +246,7 @@ func TestP0BAlarmLifecycleHealthAndOffline(t *testing.T) {
 		t.Fatalf("B-08 changes: %d %v", code, changes)
 	}
 	code, mon = e.request(t, http.MethodGet, "/api/v1/monitor/devices/"+f.eqID, e.tokens["admin"], nil)
-	if code != 200 || mon["healthScore"].(float64) != 75 {
+	if code != 200 || mon["healthScore"].(float64) != 85 {
 		t.Fatalf("B-08 health: %d %v", code, mon)
 	}
 
@@ -261,7 +262,7 @@ func TestP0BAlarmLifecycleHealthAndOffline(t *testing.T) {
 		t.Fatalf("B-09 repeat: %d %v", code, handledAgain)
 	}
 	code, mon = e.request(t, http.MethodGet, "/api/v1/monitor/devices/"+f.eqID, e.tokens["admin"], nil)
-	if code != 200 || mon["healthScore"].(float64) != 90 {
+	if code != 200 || mon["healthScore"].(float64) != 100 {
 		t.Fatalf("B-09 health: %d %v", code, mon)
 	}
 

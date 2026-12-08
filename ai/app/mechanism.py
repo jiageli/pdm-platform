@@ -376,11 +376,11 @@ def _stub_result(payload: Mapping[str, Any], mode: str = "STUB") -> dict[str, An
             notes.append("未发现越限或有效告警，机理桩无故障结论")
         elif observations or list(_iter_alarms(payload)):
             notes.append(
-                f"规则桩依据 {observations} 个测点与告警信号生成候选，"
+                f"规则推导依据 {observations} 个测点与告警信号生成候选，"
                 "未使用训练模型"
             )
     if mode == "STUB_FALLBACK":
-        notes.append("机理模型服务不可用，已降级为规则桩")
+        notes.append("机理模型服务不可用，已降级为规则推导")
 
     top = faults[0]["probability"] if faults else 0.0
     return {
@@ -573,7 +573,7 @@ class MechanismAdapter:
                 fallback = _stub_result(payload, mode="STUB_FALLBACK")
                 fallback["fallbackReason"] = "MODEL_SERVICE_UNAVAILABLE"
                 fallback["notes"].append(
-                    "PDM_MECHANISM_MODE=remote 但未配置机理服务，已降级为规则桩"
+                    "PDM_MECHANISM_MODE=remote 但未配置机理服务，已降级为规则推导"
                 )
                 return fallback
             try:

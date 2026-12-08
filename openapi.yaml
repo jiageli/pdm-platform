@@ -84,16 +84,17 @@ paths:
       - Health
       summary: 健康度历史趋势（只读聚合）
       operationId: getHealthTrend
-      description: 基于 health_changes 账本按固定桶聚合，供运行总览健康趋势、告警页与指标卡 sparkline。按调用者组织闭包过滤，不写库、不新增表。range=24h 使用 1h 桶，有数据时返回 24 点；空桶前向填充；全空返回 hasData=false 且 points=[]，前端必须显示「暂无历史数据」，禁止补点或画假线。
+      description: 基于 health_changes 账本按固定桶聚合，供运行总览健康趋势、告警页与指标卡 sparkline。按调用者组织闭包过滤，不写库、不新增表。range=2h 使用 1m 桶返回 120 点，range=24h 使用 1h 桶返回 24 点；空桶前向填充且 samples=0，首个样本前不补造；全空返回 hasData=false 且 points=[]，前端必须显示「暂无历史数据」，禁止补点或画假线。首页告警区间/告警点由同窗口 /alarms 叠加，不改本响应结构。
       x-permission: monitor:read
       parameters:
       - name: range
         in: query
         required: false
-        description: 时间范围；默认 24h。6h 用 30m 桶，24h 用 1h 桶，7d 用 6h 桶；最大 168 点。
+        description: 时间范围；默认 24h。2h 用 1m 桶（120 点），6h 用 30m 桶，24h 用 1h 桶（24 点），7d 用 6h 桶；最大 168 点。
         schema:
           type: string
           enum:
+          - 2h
           - 6h
           - 24h
           - 7d
@@ -3815,12 +3816,14 @@ components:
         range:
           type: string
           enum:
+          - 2h
           - 6h
           - 24h
           - 7d
         bucket:
           type: string
           enum:
+          - 1m
           - 30m
           - 1h
           - 6h

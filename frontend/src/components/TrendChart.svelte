@@ -114,7 +114,7 @@
     import('echarts')
       .then((module) => {
         if (cancelled || !target) return
-        const echarts = (module as unknown as { default?: typeof import('echarts') }).default || module
+        const echarts = ('default' in module ? (module as unknown as { default: typeof import('echarts') }).default : module) as typeof import('echarts')
         const instance = echarts.init(target)
         chart = instance
         instance.setOption(option, true)

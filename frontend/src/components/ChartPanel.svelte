@@ -1,5 +1,12 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte'
   import ErrorState from './ErrorState.svelte'
+
+  export interface ChartClickParams {
+    dataIndex?: number
+    name?: string
+    seriesName?: string
+  }
 
   export interface ChartPanelProps {
     title: string
@@ -28,8 +35,10 @@
     emptyHint = '有数据后自动展示；不使用当前值补点或绘制假线。',
     ariaLabel = '',
     summary = '',
-    onretry
-  }: ChartPanelProps = $props()
+    actions,
+    onretry,
+    onpointclick
+  }: ChartPanelProps & { actions?: Snippet; onpointclick?: (params: ChartClickParams) => void } = $props()
 
   let container = $state<HTMLDivElement | null>(null)
   let chart: import('echarts').ECharts | null = null
@@ -51,11 +60,19 @@
     import('echarts')
       .then((module) => {
         if (cancelled || !target) return
-        const echarts = (module as unknown as { default?: typeof import('echarts') }).default || module
+        const echarts = ('default' in module ? (module as unknown as { default: typeof import('echarts') }).default : module) as typeof import('echarts')
         const instance = chart ?? echarts.init(target)
         chart = instance
         instance.setOption(nextOption, true)
         instance.resize()
+        const clickable = instance as unknown as {
+          off?: (event: string) => void
+          on?: (event: string, handler: (params: ChartClickParams) => void) => void
+        }
+        if (onpointclick && typeof clickable.on === 'function') {
+          clickable.off?.('click')
+          clickable.on('click', (params) => onpointclick(params))
+        }
       })
       .catch((error) => {
         if (!cancelled) {
@@ -90,7 +107,12 @@
       <div class="card-title">{title}</div>
       {#if subtitle}<div class="card-subtle chart-subtitle">{subtitle}</div>{/if}
     </div>
-    {#if summary}<span class="chart-summary">{summary}</span>{/if}
+    {#if summary || actions}
+      <div class="chart-header-actions">
+        {#if summary}<span class="chart-summary">{summary}</span>{/if}
+        {#if actions}{@render actions()}{/if}
+      </div>
+    {/if}
   </header>
   {#if loading}
     <div class="card-pad" aria-busy="true">
@@ -112,6 +134,13 @@
       <p class="state-desc">数据已返回，但图表未成功初始化，请刷新页面重试。</p>
     </div>
   {:else}
-    <div class="chart-canvas" bind:this={container} style={`height:${height}px`} data-testid="chart-canvas"></div>
+    <div
+      class="chart-canvas"
+      bind:this={container}
+      style={`height:${height}px`}
+      data-testid="chart-canvas"
+      role="img"
+      aria-label={ariaLabel || `${title}图表`}
+    ></div>
   {/if}
 </section>

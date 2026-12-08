@@ -105,6 +105,7 @@ func (s *Service) Diagnose(ctx context.Context, p *auth.Principal, in model.Diag
 		return model.DiagnosisDetail{}, aerr
 	}
 	var alarmID *model.ID
+	alarmParam := ""
 	if strings.TrimSpace(in.AlarmID) != "" {
 		id, aerr := pathID(in.AlarmID)
 		if aerr != nil {
@@ -121,6 +122,7 @@ func (s *Service) Diagnose(ctx context.Context, p *auth.Principal, in model.Diag
 			return model.DiagnosisDetail{}, model.FieldError("alarmId", "MISMATCH", "告警不属于该设备")
 		}
 		alarmID = &id
+		alarmParam = alarm.ParamCode
 	}
 	dc := s.buildDiagnosisContext(ctx, eq)
 	mech := s.Mechanism.Analyze(ctx, ai.MechanismInput{
@@ -182,7 +184,11 @@ func (s *Service) Diagnose(ctx context.Context, p *auth.Principal, in model.Diag
 			}
 			diag.FaultIDs = append(diag.FaultIDs, fault.ID.String())
 			if i == 0 && c.ConfidenceLabel == model.ConfidenceConfirmed {
-				if _, err := s.applyHealthDelta(tx, eq, -30, "FAULT", fault.ID.String(), "DIAG:"+diag.DiagnosisNo+":FAULT", "机理诊断故障扣分", now); err != nil {
+				chainParam := alarmParam
+				if strings.TrimSpace(chainParam) == "" {
+					chainParam = fault.FaultCode
+				}
+				if _, err := s.applyHealthChainDelta(tx, eq, -30, "FAULT", fault.ID.String(), "FAULT", chainParam, "机理诊断故障扣分", now); err != nil {
 					return err
 				}
 			}

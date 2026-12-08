@@ -8,6 +8,7 @@
   } from '../api/equipments'
   import type { ImportCommitResult, ImportReport } from '../api/types'
   import LoadingState from '../components/LoadingState.svelte'
+  import ErrorState from '../components/ErrorState.svelte'
   import ImportReportView from '../components/ImportReportView.svelte'
   import PageHeader from '../components/PageHeader.svelte'
   import { navigate } from '../router'
@@ -134,6 +135,22 @@
     }
   }
 
+  function retryImport(): void {
+    if (report && report.invalidRows === 0 && report.status !== 'COMMITTED') {
+      void commit()
+      return
+    }
+    if (file) {
+      void validate()
+      return
+    }
+    if (batchLookup.trim()) {
+      void lookupBatch()
+      return
+    }
+    void downloadTemplate()
+  }
+
   function detailText(err: unknown): string {
     if (!isApiError(err) || !err.details) return ''
     const details = err.details
@@ -157,22 +174,18 @@
 
 <div class="section-stack">
   {#if error}
-    <div class="card">
-      <div class="card-pad">
-        <div class="error-banner" role="alert" data-testid="import-error">
-          <span aria-hidden="true">!</span>
-          <div>
-            <strong>{isApiError(error) ? error.message : error instanceof Error ? error.message : '导入失败'}</strong>
-            {#if detailText(error)}<div style="margin-top:4px">{detailText(error)}</div>{/if}
-            {#if isApiError(error) && error.requestId}
-              <span class="request-id">requestId: {error.requestId}</span>
-            {/if}
-            {#if isApiError(error) && error.code === 'IMPORT_HEADER_MISSING'}
-              <div style="margin-top:4px">模板缺少必需表头。请下载最新模板，确保 equipments.xlsx 首行包含「设备编号、设备名称、设备类型、所属组织」。</div>
-            {/if}
-          </div>
+    <div class="card" data-testid="import-error">
+      <ErrorState error={error} title="导入操作失败" onretry={retryImport} />
+      {#if detailText(error)}
+        <div class="card-pad" style="padding-top:0">
+          <div class="field-hint">定位：{detailText(error)}</div>
+          {#if isApiError(error) && error.code === 'IMPORT_HEADER_MISSING'}
+            <div class="info-banner" style="margin-top:8px">
+              模板缺少必需表头。请下载最新模板，确保 equipments.xlsx 首行包含「设备编号、设备名称、设备类型、所属组织」。
+            </div>
+          {/if}
         </div>
-      </div>
+      {/if}
     </div>
   {/if}
 

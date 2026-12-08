@@ -28,6 +28,14 @@ func DedupKey(deviceID, pointID, paramCode, alarmType, level string, at time.Tim
 	return Hash(deviceID, pointID, paramCode, alarmType, level, date)
 }
 
+// DeductionKey is the S2b health-score merge identity:
+// SHA-256(设备|来源类型|测点或参数|UTC 日期). Alarm levels are deliberately not
+// part of the key so an escalation in the same chain tops up the difference
+// instead of deducting the full amount again.
+func DeductionKey(equipmentID, sourceType, pointOrParam string, at time.Time) string {
+	return Hash(equipmentID, sourceType, pointOrParam, at.UTC().Format("2006-01-02"))
+}
+
 func Hash(parts ...string) string {
 	h := sha256.New()
 	for i, p := range parts {

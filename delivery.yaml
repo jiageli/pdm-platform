@@ -39,11 +39,13 @@ commands:
   ai: 'cd ai && PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v'
   composeUp: 'test -n "$PDM_DB_ROOT_PASSWORD" && test -n "$PDM_DB_PASSWORD" && test -n "$PDM_REDIS_PASSWORD" && test -n "$PDM_JWT_SECRET" && test -n "$PDM_SEED_PASSWORD" && docker compose -f deploy/docker-compose.yml up -d'
   health: "bash scripts/healthcheck.sh http://127.0.0.1:30030/api/v1/health"
-  openapi: "python3 -c \"import yaml; d=yaml.safe_load(open('openapi.yaml')); assert d.get('openapi','').startswith('3.'); assert '/api/v1/health/trend' in d['paths']; assert len(d['paths'])==79\""
-  # 产品化门禁：ui-spec 五章齐备；生产源码无阶段痕迹/演示字样（实现前应失败，修复后必须通过）
-  uiSpec: "python3 -c \"import pathlib; t=pathlib.Path('docs/ui-spec.md').read_text(); assert all(k in t for k in ['布局','组件','文案','图表','状态'])\""
+  openapi: "python3 -c \"import yaml; d=yaml.safe_load(open('openapi.yaml')); assert d.get('openapi','').startswith('3.'); assert '/api/v1/health/trend' in d['paths']; assert '2h' in d['paths']['/api/v1/health/trend']['get']['parameters'][0]['schema']['enum']; assert len(d['paths'])==79\""
+  # 产品化门禁：ui-spec 七章齐备；生产源码无阶段痕迹/演示字样（实现前应失败，修复后必须通过）
+  uiSpec: "python3 -c \"import pathlib; t=pathlib.Path('docs/ui-spec.md').read_text(); assert all(k in t for k in ['布局栅格','组件清单','文案规范','图表规范','状态与交互','配色与字号','页面级检查清单'])\""
   uiNoStage: "! grep -rnE -e 'P0-A' -e 'P0-B' -e 'P1' -e 'P2' -e '阶段边界' -e 'Integration & Release' frontend/src --exclude='*.test.ts' --exclude-dir=test | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|/[*]|[*])' | grep -q ."
   uiNoMock: "! grep -rniE -e 'mock' -e 'stub' -e '规则桩' frontend/src/views frontend/src/components --exclude='*.test.ts' --exclude='IntegrationStatus.svelte'"
+  uiStates: "bash scripts/ui-check.sh --only u08 --out artifacts/ui"
+  permissionNegative: "cd backend && go test ./internal/api -run 'TestP1CrossOrgWritesAreForbidden|TestP1AdviceCrossOrgForbiddenNoAudit|TestHealthTrendAggregationAndScope' -count=1"
   acceptance: "bash backend/scripts/p2_acceptance.sh d01"
   p1Acceptance: "bash backend/scripts/p1_acceptance.sh"
   # ---- P2 验收（真实 MySQL 8 + Redis 7；证据 artifacts/p2） ----

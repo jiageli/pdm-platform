@@ -164,7 +164,7 @@ func (s *Service) CreateHazard(ctx context.Context, p *auth.Principal, in model.
 			}
 			return err
 		}
-		if _, err := s.applyHealthDelta(tx, eq, -15, "HIDDEN", out.ID.String(), "HAZARD:"+out.ID.String()+":DEDUCT", "隐患扣分", now); err != nil {
+		if _, err := s.applyHealthChainDelta(tx, eq, -15, "HIDDEN", out.ID.String(), "HIDDEN", out.Title, "隐患扣分", now); err != nil {
 			return err
 		}
 		if err := s.writeEquipmentEvent(tx, eq, model.ArchiveHazard, "HAZARD", out.ID.String(), "隐患上报："+out.Title, out.Description, now); err != nil {
@@ -321,7 +321,7 @@ func (s *Service) CloseHazard(ctx context.Context, p *auth.Principal, rawID stri
 		if err := tx.Save(&cur).Error; err != nil {
 			return err
 		}
-		if _, err := s.applyHealthDelta(tx, eq, 15, "HIDDEN_RESTORE", cur.ID.String(), "HAZARD:"+cur.ID.String()+":RESTORE", "隐患关闭回补", now); err != nil {
+		if _, err := s.restoreHealthChainDelta(tx, eq, 15, "HIDDEN_RESTORE", cur.ID.String(), "HIDDEN", cur.Title, "隐患关闭回补", cur.CreatedAt, now); err != nil {
 			return err
 		}
 		if err := s.writeEquipmentEvent(tx, eq, model.ArchiveHazard, "HAZARD", cur.ID.String()+":CLOSE", "隐患关闭："+cur.Title, in.CloseNote, now); err != nil {

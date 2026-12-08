@@ -19,7 +19,9 @@
   import { notify } from '../stores/notifications'
   import {
     ALARM_LEVELS,
+    alarmDelta,
     alarmLevelDistribution,
+    alarmPeak,
     alarmTrendHasData,
     buildAlarmTrend
   } from '../utils/chartData'
@@ -29,7 +31,8 @@
     alarmStatusLabels,
     alarmTypeLabels,
     formatDateTime,
-    formatNumber
+    formatNumber,
+    toDateTimeInput
   } from '../utils/format'
 
   const levels: AlarmLevel[] = ['WARNING', 'ALARM', 'CRITICAL', 'STOP']
@@ -47,8 +50,8 @@
   let level = $state<AlarmLevel | ''>('')
   let type = $state<AlarmType | ''>('')
   let status = $state<AlarmStatus | ''>('')
-  let from = $state('')
-  let to = $state('')
+  let from = $state(queryParam('from') ? toDateTimeInput(queryParam('from')) : '')
+  let to = $state(queryParam('to') ? toDateTimeInput(queryParam('to')) : '')
   let sort = $state<'lastTs' | 'occurrence' | 'level'>('lastTs')
   let page = $state(1)
   let size = $state(20)
@@ -68,6 +71,8 @@
   let adviceError = $state<unknown>(null)
   let convertBusy = $state<string>('')
   let trendAlarms = $state<Alarm[]>([])
+  let previousAlarms = $state<Alarm[]>([])
+  let previousLoaded = $state(false)
   let trendLoading = $state(false)
   let trendError = $state<unknown>(null)
 
@@ -108,35 +113,61 @@
     }
   }
 
+  async function fetchAlarmWindow(start: Date, end: Date): Promise<Alarm[]> {
+    const items: Alarm[] = []
+    for (let nextPage = 1; nextPage <= 3; nextPage += 1) {
+      const result = await listAlarms({
+        deviceId,
+        level,
+        type,
+        status,
+        from: start.toISOString(),
+        to: end.toISOString(),
+        page: nextPage,
+        size: 200
+      })
+      items.push(...result.items)
+      if (items.length >= result.total || result.items.length === 0) break
+    }
+    return items
+  }
+
   async function loadTrend(): Promise<void> {
     if (!can('alarm:read')) return
     trendLoading = true
     trendError = null
     const end = to ? new Date(to) : new Date()
     const start = from ? new Date(from) : new Date(end.getTime() - 24 * 3600 * 1000)
-    const items: Alarm[] = []
+    const customWindow = Boolean(from || to)
     try {
-      for (let nextPage = 1; nextPage <= 3; nextPage += 1) {
-        const result = await listAlarms({
-          deviceId,
-          level,
-          type,
-          status,
-          from: start.toISOString(),
-          to: end.toISOString(),
-          page: nextPage,
-          size: 200
-        })
-        items.push(...result.items)
-        if (items.length >= result.total || result.items.length === 0) break
+      trendAlarms = await fetchAlarmWindow(start, end)
+      if (customWindow) {
+        previousAlarms = []
+        previousLoaded = false
+      } else {
+        const span = Math.max(3600 * 1000, end.getTime() - start.getTime())
+        previousAlarms = await fetchAlarmWindow(new Date(start.getTime() - span), start)
+        previousLoaded = true
       }
-      trendAlarms = items
     } catch (err) {
       trendAlarms = []
+      previousAlarms = []
+      previousLoaded = false
       trendError = err
     } finally {
       trendLoading = false
     }
+  }
+
+  function drillTrend(params: { dataIndex?: number }): void {
+    const bucket = trendBuckets[params.dataIndex ?? -1]
+    if (!bucket) return
+    const start = new Date(bucket.key)
+    from = toDateTimeInput(start.toISOString())
+    to = toDateTimeInput(new Date(start.getTime() + 3600 * 1000).toISOString())
+    page = 1
+    void load()
+    void loadTrend()
   }
 
   onMount(() => {
@@ -279,11 +310,15 @@
   const trendBuckets = $derived(buildAlarmTrend(trendAlarms))
   const trendHasData = $derived(alarmTrendHasData(trendBuckets))
   const distribution = $derived(alarmLevelDistribution(trendAlarms))
+  const trendPeak = $derived(alarmPeak(trendBuckets))
+  const customWindow = $derived(Boolean(from || to))
+  const donutDelta = $derived(
+    alarmDelta(trendAlarms.length, previousAlarms.length, previousLoaded && !customWindow)
+  )
 
-  const trendOption = $derived(
-    !trendHasData
-      ? null
-      : {
+  const trendOption = $derived.by(() => {
+    if (!trendHasData) return null
+    return {
           grid: { left: 42, right: 16, top: 40, bottom: 28 },
           tooltip: { trigger: 'axis' },
           legend: { top: 0, right: 0, textStyle: { fontSize: 12, color: '#6b7280' } },
@@ -299,7 +334,7 @@
             axisLabel: { color: '#6b7280', fontSize: 12 },
             splitLine: { lineStyle: { color: '#e5e7eb', type: 'dashed' } }
           },
-          series: ALARM_LEVELS.map((level) => ({
+          series: ALARM_LEVELS.map((level, index) => ({
             name: alarmLevelLabels[level],
             type: 'bar',
             stack: 'alarm',
@@ -314,16 +349,42 @@
                     : level === 'CRITICAL'
                       ? '#7c3aed'
                       : '#6b7280'
-            }
+            },
+            ...(index === 0 && trendPeak
+              ? {
+                  markPoint: {
+                    symbol: 'pin',
+                    symbolSize: 42,
+                    itemStyle: { color: '#b91c1c' },
+                    label: { fontSize: 10, color: '#ffffff', formatter: '峰值 {c}' },
+                    data: [{ name: '峰值时段', coord: [trendPeak.label, trendPeak.total], value: trendPeak.total }]
+                  }
+                }
+              : {})
           }))
         }
-  )
+  })
 
   const donutOption = $derived(
     trendAlarms.length === 0
       ? null
       : {
           tooltip: { trigger: 'item', formatter: '{b}：{c} 条（{d}%）' },
+          title: {
+            text: String(trendAlarms.length),
+            subtext:
+              donutDelta === null
+                ? '告警总数'
+                : `较昨日 ${donutDelta >= 0 ? '+' : ''}${donutDelta}`,
+            left: '50%',
+            top: '34%',
+            textAlign: 'center',
+            textStyle: { fontSize: 20, fontWeight: 600, color: '#182235' },
+            subtextStyle: {
+              fontSize: 12,
+              color: donutDelta !== null && donutDelta > 0 ? '#dc2626' : '#16a34a'
+            }
+          },
           legend: { bottom: 0, textStyle: { fontSize: 12, color: '#6b7280' } },
           series: [
             {
@@ -394,21 +455,21 @@
   <div class="chart-row">
     <ChartPanel
       title="告警等级分布"
-      subtitle="近 24 小时，随筛选同步刷新"
+      subtitle={customWindow ? '当前筛选窗口，随筛选同步刷新' : '近 24 小时，随筛选同步刷新'}
       option={donutOption}
       height={260}
       loading={trendLoading}
       error={trendError}
       empty={!trendLoading && !trendError && trendAlarms.length === 0}
       emptyTitle="暂无历史数据"
-      emptyHint="当前筛选条件下近 24 小时没有告警记录。"
-      ariaLabel="告警等级分布环形图"
-      summary={trendAlarms.length ? `共 ${trendAlarms.length} 条` : '暂无告警'}
+      emptyHint="当前筛选条件下没有告警记录。"
+      ariaLabel="告警等级分布环形图，中心显示总数与较昨日变化"
+      summary={trendAlarms.length ? `共 ${trendAlarms.length} 条${donutDelta === null ? '' : ` · 较昨日 ${donutDelta >= 0 ? '+' : ''}${donutDelta}`}` : '暂无告警'}
       onretry={loadTrend}
     />
     <ChartPanel
-      title="近 24 小时告警趋势"
-      subtitle="按小时堆叠，四级告警分色"
+      title={customWindow ? '筛选窗口告警趋势' : '近 24 小时告警趋势'}
+      subtitle="按小时堆叠、四级分色，点击柱体下钻"
       option={trendOption}
       height={260}
       loading={trendLoading}
@@ -416,8 +477,9 @@
       empty={!trendLoading && !trendError && !trendHasData}
       emptyTitle="暂无历史数据"
       emptyHint="当前筛选条件下没有按小时的告警记录。"
-      ariaLabel="近 24 小时告警趋势图"
-      summary={trendHasData ? `峰值时段已标注，共 ${trendAlarms.length} 条` : '暂无告警'}
+      ariaLabel="告警趋势图，含峰值标记，可点击下钻"
+      summary={trendHasData ? `峰值 ${trendPeak?.total ?? 0} 条（${trendPeak?.label ?? '—'}），共 ${trendAlarms.length} 条` : '暂无告警'}
+      onpointclick={drillTrend}
       onretry={loadTrend}
     />
   </div>
@@ -512,7 +574,7 @@
                 <th>值 / 阈值</th>
                 <th>次数</th>
                 <th>首次 / 最后</th>
-                <th>健康分变化</th>
+                <th>健康影响</th>
                 <th style="width:130px">操作</th>
               </tr>
             </thead>
@@ -543,8 +605,13 @@
                     <div>{formatDateTime(alarm.lastTs)}</div>
                   </td>
                   <td>
-                    <span class="badge badge-gray">{alarm.scoreDelta}</span>
-                    {#if alarm.restored}<div class="cell-muted" style="font-size: var(--font-size-xs)">已回补</div>{/if}
+                    {#if alarm.restored}
+                      <span class="badge badge-green">已回补</span>
+                    {:else if alarm.scoreDelta === 0}
+                      <span class="badge badge-gray">无影响</span>
+                    {:else}
+                      <span class="badge badge-gray">扣 {Math.abs(alarm.scoreDelta)} 分</span>
+                    {/if}
                   </td>
                   <td>
                     <div class="cell-actions">
@@ -633,7 +700,7 @@
       <div class="kv"><div class="kv-label">参数</div><div class="kv-value cell-mono">{selected.paramCode}</div></div>
       <div class="kv"><div class="kv-label">值 / 阈值</div><div class="kv-value">{formatNumber(selected.value)} / {formatNumber(selected.thresholdValue)}</div></div>
       <div class="kv"><div class="kv-label">连续点数</div><div class="kv-value">{selected.occurrenceCount}</div></div>
-      <div class="kv"><div class="kv-label">健康扣分</div><div class="kv-value">{selected.scoreDelta} {selected.restored ? '（已回补）' : ''}</div></div>
+      <div class="kv"><div class="kv-label">健康影响</div><div class="kv-value">{selected.scoreDelta === 0 ? '无影响' : `扣 ${Math.abs(selected.scoreDelta)} 分`} {selected.restored ? '（已回补）' : ''}</div></div>
       <div class="kv"><div class="kv-label">首次发生</div><div class="kv-value">{formatDateTime(selected.firstTs)}</div></div>
       <div class="kv"><div class="kv-label">最后发生</div><div class="kv-value">{formatDateTime(selected.lastTs)}</div></div>
       {#if selected.handledAt}

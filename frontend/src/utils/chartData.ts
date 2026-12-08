@@ -127,12 +127,15 @@ export function trendStats(points: HealthTrendPoint[]): TrendStats {
   }
 }
 
-export function healthTrendSummary(response: HealthTrendResponse | null): string {
+export function healthTrendSummary(
+  response: HealthTrendResponse | null,
+  windowLabel = '近 24 小时'
+): string {
   const points = healthTrendPoints(response)
   if (points.length === 0) return '暂无历史数据'
   const stats = trendStats(points)
   const direction = stats.change < 0 ? '下降' : stats.change > 0 ? '回升' : '持平'
-  return `近 24 小时健康均值 ${stats.avg}，最低 ${stats.min}，最高 ${stats.max}，首尾${direction} ${Math.abs(stats.change)}`
+  return `${windowLabel}健康均值 ${stats.avg}，最低 ${stats.min}，最高 ${stats.max}，首尾${direction} ${Math.abs(stats.change)}`
 }
 
 /** 设备趋势“仅看异常”：保留越阈值点及其前后各一桶，避免丢失异常上下文。 */
@@ -184,4 +187,104 @@ export function abnormalWindow<T extends { value: number }>(
   const start = Math.max(0, first - context)
   const end = Math.min(samples.length, last + context + 1)
   return { samples: samples.slice(start, end), abnormalCount, focused: start > 0 || end < samples.length }
+}
+
+export interface AlarmPeak {
+  index: number
+  label: string
+  total: number
+}
+
+/** 告警趋势峰值桶：用于 markPoint 标注；全零返回 null，禁止在空图上标假峰值。 */
+export function alarmPeak(buckets: AlarmBucket[]): AlarmPeak | null {
+  let index = -1
+  let total = 0
+  buckets.forEach((bucket, current) => {
+    if (bucket.total > total) {
+      total = bucket.total
+      index = current
+    }
+  })
+  if (index < 0 || total <= 0) return null
+  return { index, label: buckets[index].label, total }
+}
+
+export interface HealthAlarmOverlay {
+  points: Array<{ coord: [string, number]; value: number; name: string }>
+  areas: Array<Array<{ xAxis: string; name?: string }>>
+  markerCount: number
+  areaCount: number
+}
+
+function nearestIndex(points: HealthTrendPoint[], ts: string): number {
+  const target = new Date(ts).getTime()
+  if (!Number.isFinite(target)) return -1
+  let best = -1
+  let diff = Number.POSITIVE_INFINITY
+  points.forEach((point, index) => {
+    const current = new Date(point.ts).getTime()
+    if (!Number.isFinite(current)) return
+    const distance = Math.abs(current - target)
+    if (distance < diff) {
+      diff = distance
+      best = index
+    }
+  })
+  return best
+}
+
+/**
+ * 健康趋势叠加层：把同窗口告警映射到最近的趋势桶，输出告警点与合并后的告警区间。
+ * labels 必须与趋势图 x 轴分类完全一致，避免标记落到错误时间；无告警时返回空数组。
+ */
+export function healthAlarmOverlay(
+  points: HealthTrendPoint[],
+  labels: string[],
+  alarms: Alarm[],
+  maxPoints = 12
+): HealthAlarmOverlay {
+  if (points.length === 0 || labels.length !== points.length) {
+    return { points: [], areas: [], markerCount: 0, areaCount: 0 }
+  }
+  const spans: Array<[number, number]> = []
+  const markers: Array<{ index: number; alarm: Alarm }> = []
+  for (const alarm of alarms) {
+    const start = nearestIndex(points, alarm.firstTs || alarm.lastTs)
+    const end = nearestIndex(points, alarm.lastTs || alarm.firstTs)
+    if (start < 0 || end < 0) continue
+    const left = Math.min(start, end)
+    const right = Math.max(start, end)
+    if (right > left) spans.push([left, right])
+    // 同一桶只放一个标记，避免密集告警把趋势图覆盖。
+    if (!markers.some((item) => item.index === left)) markers.push({ index: left, alarm })
+  }
+  spans.sort((a, b) => a[0] - b[0])
+  const merged: Array<[number, number]> = []
+  for (const span of spans) {
+    const last = merged[merged.length - 1]
+    if (last && span[0] <= last[1] + 1) last[1] = Math.max(last[1], span[1])
+    else merged.push([span[0], span[1]])
+  }
+  markers.sort((a, b) => a.index - b.index)
+  return {
+    points: markers.slice(0, maxPoints).map(({ index, alarm }) => ({
+      coord: [labels[index], points[index].score] as [string, number],
+      value: Math.max(1, alarm.occurrenceCount),
+      name: alarm.paramCode || '告警'
+    })),
+    areas: merged
+      .slice(0, 6)
+      .map(([start, end]) => [
+        { xAxis: labels[start], name: '告警区间' },
+        { xAxis: labels[end] }
+      ]),
+    markerCount: markers.length,
+    areaCount: merged.length
+  }
+}
+
+/** 环比昨日：仅当上一窗口真实返回时才给差值，避免把缺失数据当成 0。 */
+export function alarmDelta(current: number, previous: number, hasPrevious: boolean): number | null {
+  if (!hasPrevious) return null
+  return current - previous
 }
