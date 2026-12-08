@@ -289,7 +289,7 @@
 
 <PageHeader
   title="知识库"
-  subtitle="最小 CRUD + Top5 检索：只检索选中库，webEnabled 固定 false；软删文档/切片不可再检索，引用可回原文。"
+  subtitle="知识库、文档与检索引用。"
   eyebrow="AI 助手"
 >
   <button type="button" class="btn btn-sm" onclick={() => loadKbs()} disabled={kbLoading}>刷新</button>
@@ -417,7 +417,7 @@
             {/each}
             {#if !kbs?.items.length}<span class="cell-muted">暂无知识库</span>{/if}
           </div>
-          <div class="field-hint">不勾选=全部可见库；勾选后只检索选中库。webEnabled 始终为 false。</div>
+          <div class="field-hint">不勾选=全部可见库；勾选后只检索选中库，联网检索固定关闭。</div>
         </div>
 
         {#if searchError}

@@ -303,7 +303,7 @@
 
 <PageHeader
   title="智能问答"
-  subtitle="知识库多选、引用只能来自本次检索 Top5、联网检索固定关闭；会话仅本人可见，消息列表最新优先分页。"
+  subtitle="知识库问答与引用回原文。"
   eyebrow="AI 助手"
 >
   <span class="badge badge-gray" data-testid="qa-web-disabled">联网检索：已关闭</span>
@@ -381,7 +381,7 @@
         <EmptyState
           icon="✦"
           title="问点什么吧"
-          description="例如「轴承温度高怎么处理」。系统只检索选中的知识库，并强制 webEnabled=false。"
+          description="例如「轴承温度高怎么处理」。仅检索选中知识库，联网检索固定关闭。"
         />
       {:else if msgLoading && messages.length === 0}
         <LoadingState label="正在加载消息历史…" rows={4} />
@@ -408,7 +408,7 @@
                 <span class="badge {message.role === 'USER' ? 'badge-blue' : aiStatusClass(message.status || 'OK')}">
                   {message.role === 'USER' ? '我' : aiStatusLabels[message.status || 'OK']}
                 </span>
-                {#if message.source}<span class="cell-muted">{aiSourceLabels[message.source] || message.source}</span>{/if}
+                {#if message.source}<span class="cell-muted">{aiSourceLabels[message.source] || '其他来源'}</span>{/if}
                 
                 <span class="cell-muted">{formatDateTime(message.createdAt)}</span>
               </div>
@@ -517,7 +517,7 @@
         </div>
       {/if}
       <div class="field-hint">
-        仅检索选中库（{selectedKbs.length ? selectedKbs.join(', ') : '全部可见库'}）；引用只允许本次命中 chunkId，越界会剔除或降级；会话正文仅本人可读。
+        仅检索选中知识库；引用来自本次检索结果，可点击查看原文；会话仅本人可见。
       </div>
     </form>
   </section>
@@ -545,5 +545,5 @@
   }
   .kb-option { align-items: center; }
   .kb-name { font-weight: 500; }
-  .kb-code { font-size: 11px; }
+  .kb-code { font-size: var(--font-size-xs); }
 </style>

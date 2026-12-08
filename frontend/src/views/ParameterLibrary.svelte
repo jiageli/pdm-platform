@@ -229,7 +229,7 @@
 
 <PageHeader
   title="参数库"
-  subtitle="参数编码全局唯一；引用数来自测点、传感器参数与关联型号，引用数 > 0 时删除返回 409 REFERENCED。"
+  subtitle="参数、单位与被引用情况。"
   eyebrow="主数据"
 >
   {#if can('parameter:write')}

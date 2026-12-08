@@ -94,6 +94,31 @@ if 'DEMO-KB' not in codes:
             call('POST',f'/api/v1/knowledge-bases/{kid}/documents',{'sourceId':src,'title':title,'content':content},T)
 print('演示数据完成')
 PY
+
+# ---- 健康账本故事（U-04/U-05/V-04）----
+# 写入 -23h/-20h/-16h/-8h 四个时点，使 /health/trend?range=24h 在全新库也有 24 个桶。
+HEALTH_OK=0; CONTAINER="${PDM_MYSQL_CONTAINER:-pdm-mysql}"
+if [ -z "${PDM_DB_ROOT_PASSWORD:-}" ] && [ -f deploy/.env ]; then
+  PDM_DB_ROOT_PASSWORD=$(grep -E '^PDM_DB_ROOT_PASSWORD=' deploy/.env | cut -d= -f2- || true)
+fi
+if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$CONTAINER" && [ -n "${PDM_DB_ROOT_PASSWORD:-}" ]; then
+  mkdir -p artifacts/ui
+  docker exec -i "$CONTAINER" mysql -uroot -p"${PDM_DB_ROOT_PASSWORD}" pdm 2>/dev/null <<'SQL' && HEALTH_OK=1
+DELETE FROM health_changes WHERE dedup_key LIKE 'DEMO:STORY:%';
+INSERT INTO health_changes (equipment_id,org_id,delta,score_before,score_after,reason_type,reason_id,dedup_key,note,created_at)
+SELECT e.id,e.org_id,0,100,100,'DEMO','DEMO-S0','DEMO:STORY:0','演示：基线采样', NOW() - INTERVAL 23 HOUR FROM equipments e WHERE e.code='DEMO-PUMP-001' LIMIT 1;
+INSERT INTO health_changes (equipment_id,org_id,delta,score_before,score_after,reason_type,reason_id,dedup_key,note,created_at)
+SELECT e.id,e.org_id,-18,100,82,'DEMO','DEMO-S1','DEMO:STORY:1','演示：振动逐步上升', NOW() - INTERVAL 20 HOUR FROM equipments e WHERE e.code='DEMO-PUMP-001' LIMIT 1;
+INSERT INTO health_changes (equipment_id,org_id,delta,score_before,score_after,reason_type,reason_id,dedup_key,note,created_at)
+SELECT e.id,e.org_id,-18,82,64,'DEMO','DEMO-S2','DEMO:STORY:2','演示：告警触发扣分', NOW() - INTERVAL 16 HOUR FROM equipments e WHERE e.code='DEMO-PUMP-001' LIMIT 1;
+INSERT INTO health_changes (equipment_id,org_id,delta,score_before,score_after,reason_type,reason_id,dedup_key,note,created_at)
+SELECT e.id,e.org_id,7,64,71,'DEMO','DEMO-S3','DEMO:STORY:3','演示：处理完成回补', NOW() - INTERVAL 8 HOUR FROM equipments e WHERE e.code='DEMO-PUMP-001' LIMIT 1;
+UPDATE health_scores hs JOIN equipments e ON e.id=hs.equipment_id SET hs.score=71, hs.level='AT_RISK', hs.updated_at=NOW() WHERE e.code='DEMO-PUMP-001';
+SQL
+  docker exec -i "$CONTAINER" mysql -uroot -p"${PDM_DB_ROOT_PASSWORD}" -N -B pdm -e "SELECT COUNT(*) FROM health_changes WHERE dedup_key LIKE 'DEMO:STORY:%'" 2>/dev/null > artifacts/ui/u05-db.txt
+fi
+[ "$HEALTH_OK" = "1" ] && echo "健康账本故事已写入（-23h/-20h/-16h/-8h）" || echo "健康账本故事跳过（无 DB 访问）"
+
 rc=$?
 [ $rc -eq 0 ] && echo 0 > "$OUT/u13.exit" || echo 1 > "$OUT/u13.exit"
 echo "u13.exit=$(cat "$OUT/u13.exit")"

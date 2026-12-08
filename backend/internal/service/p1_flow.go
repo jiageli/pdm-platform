@@ -239,7 +239,7 @@ func (s *Service) UpdateFault(ctx context.Context, p *auth.Principal, rawID stri
 		return model.FaultEvent{}, model.FieldError("version", "REQUIRED", "version 必须提供")
 	}
 	if in.Status != "" && !validEnum(in.Status, []string{model.FaultStatusConfirmed, model.FaultStatusHandling, model.FaultStatusIgnored}) {
-		return model.FaultEvent{}, model.FieldError("status", "ENUM", "status 只能是 CONFIRMED/HANDLING/IGNORED")
+		return model.FaultEvent{}, model.FieldError("status", "ENUM", "状态仅支持「已确认」「处理中」「已忽略」")
 	}
 	if in.Severity != "" && !severityValid(in.Severity) {
 		return model.FaultEvent{}, model.FieldError("severity", "ENUM", "severity 不合法")
@@ -268,7 +268,7 @@ func (s *Service) UpdateFault(ctx context.Context, p *auth.Principal, rawID stri
 		next := cur
 		if in.Status != "" && in.Status != cur.Status {
 			if !validFaultTransition(cur.Status, in.Status) {
-				return model.InvalidTransition(fmt.Sprintf("故障状态不能从 %s 迁移到 %s", cur.Status, in.Status))
+				return model.InvalidTransition(fmt.Sprintf("故障状态不能从「%s」迁移到「%s」", statusLabel(cur.Status), statusLabel(in.Status)))
 			}
 			next.Status = in.Status
 		}
@@ -359,7 +359,7 @@ func (s *Service) CloseFault(ctx context.Context, p *auth.Principal, rawID strin
 			return nil
 		}
 		if cur.Status != model.FaultStatusHandling {
-			return model.InvalidTransition(fmt.Sprintf("故障状态 %s 不能直接关闭，必须先进入 HANDLING", cur.Status))
+			return model.InvalidTransition(fmt.Sprintf("故障状态「%s」不能直接关闭，必须先进入「处理中」", statusLabel(cur.Status)))
 		}
 		if cur.Version != in.Version {
 			return model.VersionConflict(cur.Version, in.Version)
@@ -417,7 +417,7 @@ func (s *Service) CreateFaultFromAlarm(ctx context.Context, p *auth.Principal, r
 		return model.FaultEvent{}, aerr
 	}
 	if alarm.Status != model.AlarmStatusOpen {
-		return model.FaultEvent{}, model.InvalidTransition("只有 OPEN 告警可以转故障")
+		return model.FaultEvent{}, model.InvalidTransition("只有「待处理」告警可以转故障")
 	}
 	if in.Severity != "" && !severityValid(in.Severity) {
 		return model.FaultEvent{}, model.FieldError("severity", "ENUM", "severity 不合法")
@@ -432,7 +432,7 @@ func (s *Service) CreateFaultFromAlarm(ctx context.Context, p *auth.Principal, r
 	}
 	name := strings.TrimSpace(in.FaultName)
 	if name == "" {
-		name = fmt.Sprintf("%s告警（%s）", alarm.Level, alarm.ParamCode)
+		name = fmt.Sprintf("%s告警（%s）", levelLabel(alarm.Level), alarm.ParamCode)
 	}
 	now := time.Now().UTC()
 	out := model.FaultEvent{
@@ -440,7 +440,7 @@ func (s *Service) CreateFaultFromAlarm(ctx context.Context, p *auth.Principal, r
 		Source: model.FaultSourceAlarm, SourceID: alarm.ID.String(), AlarmID: &alarm.ID,
 		FaultCode: code, FaultName: name, Confidence: 1, ConfidenceLabel: model.ConfidenceConfirmed,
 		Severity: sev, Status: model.FaultStatusConfirmed, Description: in.Description,
-		Evidence:      model.StringList{fmt.Sprintf("告警 #%s %s %s", alarm.ID.String(), alarm.Level, alarm.ParamCode)},
+		Evidence:      model.StringList{fmt.Sprintf("告警 #%s %s %s", alarm.ID.String(), levelLabel(alarm.Level), alarm.ParamCode)},
 		MechanismMode: model.MechanismModeModel, ModelVersion: "alarm-rule-v1",
 		OccurredAt: alarm.FirstTS, Version: 1, CreatedBy: p.UserID, CreatedAt: now, UpdatedAt: now,
 	}

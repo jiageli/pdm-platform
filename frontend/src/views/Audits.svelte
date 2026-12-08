@@ -128,7 +128,7 @@
 
 <PageHeader
   title="审计日志"
-  subtitle="所有写操作在同一事务写入只追加审计；记录操作、对象、前后值、操作人与时间。管理员可查全部，设备管理员限本组织范围。"
+  subtitle="写操作留痕、前后值与追踪。"
   eyebrow="治理"
 >
   <button type="button" class="btn btn-sm" onclick={load} disabled={loading}>刷新</button>

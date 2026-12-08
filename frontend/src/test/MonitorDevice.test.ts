@@ -113,7 +113,7 @@ describe('设备监测详情', () => {
     expect(row).toHaveClass('row-offline')
     expect(within(row).getByText('—（已置灰）')).toBeInTheDocument()
     expect(screen.getByTestId('quality-table')).toHaveTextContent('离线')
-    expect(screen.getByTestId('quality-table')).toHaveTextContent('req-q-1')
+    expect(screen.getByTestId('quality-table')).not.toHaveTextContent('req-q-1')
   })
 
   it('监测详情同样展示全员可见的模型熔断 banner', async () => {
@@ -122,7 +122,8 @@ describe('设备监测详情', () => {
     render(MonitorDevice, { props: { id: '2' } })
 
     const banner = await screen.findByTestId('model-circuit-banner')
-    expect(banner).toHaveTextContent('HALF_OPEN')
-    expect(banner).toHaveTextContent('半开单探')
+    expect(banner).toHaveTextContent('恢复探测')
+    expect(banner).toHaveTextContent('正在自动探测')
+    expect(banner).not.toHaveTextContent('HALF_OPEN')
   })
 })

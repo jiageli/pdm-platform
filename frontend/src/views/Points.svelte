@@ -246,7 +246,7 @@
 
 <PageHeader
   title="测点与阈值"
-  subtitle="测点编码在同一设备内唯一；传感器与参数必须匹配且设备一致。speedHz 为空时 diagnosisEligible=false，仅做趋势展示。"
+  subtitle="测点编码、传感器与参数绑定。"
   eyebrow="主数据"
 >
   {#if can('point:write')}

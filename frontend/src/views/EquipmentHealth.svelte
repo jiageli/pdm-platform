@@ -55,7 +55,7 @@
     RESTORE: '回补'
   }
 
-  // 统一台账：Σdelta + 100 必须对账到 score（openapi HealthDeduction/HealthSnapshot）。
+  // 扣分明细合计需与当前健康分对账一致。
   const deductionTotal = $derived(
     report?.deductionTotal ??
       (report?.deductions || []).reduce((sum, item) => sum + item.delta, 0)
@@ -116,7 +116,7 @@
 
 <PageHeader
   title="设备健康度"
-  subtitle={`设备 #${id} 当前快照、近 ${windowDays} 日扣分明细与 Top3 故障；健康诊断报告由规则聚合生成，不调用 LLM。`}
+  subtitle={`近 ${windowDays} 日健康分与扣分明细`}
   eyebrow="业务闭环"
 >
   <button type="button" class="btn btn-sm" onclick={() => navigate(`/equipments/${id}`)}>返回设备</button>
@@ -140,13 +140,13 @@
     <div class="stat-card">
       <div class="stat-label">健康等级</div>
       <div class="stat-value"><span class="badge {levelClass}" style="font-size: var(--font-size-xs)">{healthStatusLabels[snapshot.level] || snapshot.level}</span></div>
-      <div class="stat-foot">同 dedupKey 同日只扣一次</div>
+      <div class="stat-foot">同类事件同日只扣一次</div>
     </div>
     <div class="stat-card">
       <div class="stat-label">近 {windowDays} 日净变化</div>
       <div class="stat-value" data-testid="health-deduction-total">{deductionTotal > 0 ? '+' : ''}{deductionTotal}</div>
       <div class="stat-foot">
-        Σdelta + 100 = {report?.score ?? snapshot.score} ·
+        当前健康分 {report?.score ?? snapshot.score} ·
         <span data-testid="health-reconcile">{scoreReconciled ? '对账一致' : '存在未入明细调整'}</span>
         · {(report?.deductions || []).length} 条记录
       </div>
@@ -162,17 +162,17 @@
     <div class="detail-main">
       <TrendChart
         title="健康度趋势"
-        subtitle="来自 /health-history 分页记录（scoreAfter）；图表只展示当前页样本"
+        subtitle="按时间顺序展示健康分变化"
         series={healthSeries}
         emptyTitle="暂无健康分变化"
-        emptyHint="故障/隐患扣分与关闭回补会写入 health_changes；至少 1 条记录后展示趋势。"
+        emptyHint="故障或隐患扣分、关闭回补后自动展示趋势。"
       />
 
       <section class="card">
         <header class="card-header">
           <div>
             <div class="card-title">健康分变化历史</div>
-            <div class="card-subtle">分页查询 health_changes，不加载全量数据</div>
+            <div class="card-subtle">按时间倒序分页展示</div>
           </div>
           <select class="select" style="width:130px" bind:value={size} onchange={() => { page = 1; loadHistory() }}>
             <option value={10}>10 条/页</option>
@@ -187,7 +187,7 @@
         {:else if history}
           <div class="table-wrap">
             <table class="data-table" data-testid="health-history-table">
-              <thead><tr><th>时间</th><th>原因</th><th>变化</th><th>before → after</th><th>说明</th></tr></thead>
+              <thead><tr><th>时间</th><th>原因</th><th>变化</th><th>变更前 → 变更后</th><th>说明</th></tr></thead>
               <tbody>
                 {#each history.items as item (item.id)}
                   <tr>
@@ -224,15 +224,15 @@
               <div class="health-row" data-testid="health-deduction-row">
                 <span>
                   <span class="badge {sourceTypeClass[item.sourceType] || 'badge-gray'}">{sourceTypeLabels[item.sourceType] || item.sourceType}</span>
-                  {item.reason || item.ruleCode}
+                  {item.reason || '系统自动判定'}
                   <div class="cell-muted" style="font-size: var(--font-size-xs)">{kindLabels[item.kind] || item.kind}{#if item.restored} · 已回补{/if} · {item.sourceId || item.reasonId || '—'}</div>
                 </span>
                 <span class="badge {item.delta >= 0 ? 'badge-green' : 'badge-red'}" data-testid="health-deduction-delta">{item.delta >= 0 ? '+' : ''}{item.delta}</span>
               </div>
-              <div class="cell-muted" style="font-size: var(--font-size-xs);margin:-4px 0 6px">{formatDateTime(item.occurredAt)} · {item.ruleCode}</div>
+              <div class="cell-muted" style="font-size: var(--font-size-xs);margin:-4px 0 6px">{formatDateTime(item.occurredAt)}</div>
             {/each}
             {#if report.deductions.length > 10}
-              <div class="field-hint">共 {report.deductions.length} 条，仅展示最近 10 条；完整明细见 /health 与 /health-history。</div>
+              <div class="field-hint">共 {report.deductions.length} 条，仅展示最近 10 条。</div>
             {/if}
           {/if}
         </div>
@@ -275,16 +275,16 @@
 
   {#if snapshot.deductions?.length}
     <section class="card" style="margin-top:14px">
-      <header class="card-header"><div class="card-title">快照扣分明细</div><span class="card-subtle">来自 /health 快照</span></header>
+      <header class="card-header"><div class="card-title">快照扣分明细</div><span class="card-subtle">当前健康快照</span></header>
       <div class="card-pad">
         <div class="health-row"><span class="health-label">最近计算</span><span>{formatDateTime(snapshot.lastCalculatedAt)}</span></div>
         <div class="health-row"><span class="health-label">同日去重</span><span>{snapshot.sameDayDedup ? '是' : '否'}</span></div>
-        <div class="health-row"><span class="health-label">Σdelta + 100</span><span>{snapshot.deductionTotal > 0 ? '+' : ''}{snapshot.deductionTotal} + 100 = {snapshot.score} · {snapshot.scoreReconciled ? '对账一致' : '存在未入明细调整'}</span></div>
+        <div class="health-row"><span class="health-label">扣分合计</span><span>{snapshot.deductionTotal > 0 ? '+' : ''}{snapshot.deductionTotal} · 当前 {snapshot.score} · {snapshot.scoreReconciled ? '对账一致' : '存在未入明细调整'}</span></div>
         {#each snapshot.deductions.slice(0, 20) as item, index (`snapshot-${item.sourceType}-${item.sourceId || item.reasonId || item.ruleCode}-${index}`)}
           <div class="health-row">
             <span>
               <span class="badge {sourceTypeClass[item.sourceType] || 'badge-gray'}">{sourceTypeLabels[item.sourceType] || item.sourceType}</span>
-              {item.reason || item.ruleCode}
+              {item.reason || '系统自动判定'}
               <div class="cell-muted" style="font-size: var(--font-size-xs)">{kindLabels[item.kind] || item.kind}{#if item.restored} · 已回补{/if} · {item.sourceId || item.reasonId || '—'}</div>
             </span>
             <span class="badge {item.delta >= 0 ? 'badge-green' : 'badge-red'}">{item.delta >= 0 ? '+' : ''}{item.delta}</span>

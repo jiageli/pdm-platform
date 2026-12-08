@@ -284,7 +284,7 @@
 
 <PageHeader
   title="运行总览"
-  subtitle={`欢迎，${$auth.user?.displayName || '用户'}。设备在线状态、健康度与告警按当前账号的数据范围实时汇总。`}
+  subtitle={`欢迎，${$auth.user?.displayName || '用户'}。近 24 小时运行态势。`}
   eyebrow="总览"
 >
   <span class="live-chip" class:live-on={Boolean(overview && !monitorError)}><span class="live-dot" aria-hidden="true"></span>实时刷新</span>
@@ -364,13 +364,13 @@
     <div class="detail-main">
       <ChartPanel
         title="健康度趋势"
-        subtitle="按小时聚合健康度历史账本，空桶不补造"
+        subtitle="近 24 小时按小时聚合"
         option={healthOption}
         loading={chartsLoading}
         error={trendError}
         empty={!chartsLoading && !trendError && trendPoints.length === 0}
         emptyTitle="暂无历史数据"
-        emptyHint="健康度账本写入后自动展示近 24 小时趋势；不使用当前值补点。"
+        emptyHint="有健康度变更后自动展示近 24 小时趋势；不使用当前值补点。"
         ariaLabel="健康度趋势图"
         summary={summaryText}
         onretry={loadCharts}

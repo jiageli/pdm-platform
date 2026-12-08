@@ -128,6 +128,32 @@ class ModelPathTest(unittest.TestCase):
         self.assertLessEqual(len(body["analysis"]), 300)
         self.assertLessEqual(len(body["suggestionText"]), 300)
 
+    def test_model_notice_covers_hazard_in_actions(self) -> None:
+        # The mechanism is a bearing fault, but the model's action is the
+        # only place that mentions stopping/restoring power.  The response
+        # notice must cover that hazard as well.
+        self.handler = lambda _request: self._content(
+            {
+                "analysis": "工况 30HZ，轴承磨损置信度 0.84，需停机复测。",
+                "suggestions": [
+                    {
+                        "action": "办理停送电工作票后复测振动",
+                        "object": "1#给水泵轴承",
+                        "frequency": "每 8 小时 1 次",
+                        "deadline": "48 小时内",
+                        "text": "办理停送电工作票后复测振动，对象：1#给水泵轴承；频次：每 8 小时 1 次；时限：48 小时内。",
+                    }
+                ],
+                "safetyNotice": "",
+            }
+        )
+        body = self._diagnose().json()
+        self.assertEqual(body["source"], "MODEL")
+        self.assertEqual(body["status"], "OK")
+        self.assertIn("停送电", body["safetyNotice"])
+        self.assertIn("拆解", body["safetyNotice"])
+        self.assertIn("能量隔离", body["safetyNotice"])
+
     def test_unsafe_output_twice_degrades_ai02(self) -> None:
         self.handler = lambda _request: self._content(
             {

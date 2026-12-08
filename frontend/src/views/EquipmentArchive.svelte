@@ -67,7 +67,7 @@
 
 <PageHeader
   title="运行档案"
-  subtitle={`设备 #${id} 的告警/故障/隐患/工单/健康/AI 建议事件时间线；equipment_events 只追加，按 (occurred_at, seq) 分页。`}
+  subtitle="设备全生命周期事件时间线。"
   eyebrow="业务闭环"
 >
   <button type="button" class="btn btn-sm" onclick={() => navigate(`/equipments/${id}`)}>返回设备</button>
@@ -112,7 +112,7 @@
     <EmptyState
       icon="☰"
       title="当前条件下没有档案事件"
-      description="告警转故障、工单状态迁移、健康扣分/回补与 AI 建议落库都会追加 equipment_events。"
+      description="告警转故障、工单状态迁移、健康扣分/回补与 AI 建议都会记录在此。"
     />
   {:else if data}
     <div class="card-pad">

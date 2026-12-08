@@ -58,7 +58,7 @@
   let seriesLoading = $state(false)
   let seriesError = $state<unknown>(null)
 
-  // P0-B 最新值：3 s 轮询 /telemetry/latest。
+  // 最新测点值：3 秒轮询刷新。
   let latest = $state<TelemetryLatestItem[]>([])
   let latestError = $state<unknown>(null)
   let latestId: ReturnType<typeof setInterval> | null = null
@@ -74,11 +74,10 @@
   const selectedPoint = $derived(points.find((point) => point.id === selectedPointId) || null)
   const pointById = $derived(new Map(points.map((point) => [point.id, point])))
   const activeThresholds = $derived(thresholds.filter((threshold) => threshold.enabled !== false))
-  const thresholdValues = $derived(activeThresholds.map((threshold) => threshold.value))
   const abnormal = $derived(
     abnormalWindowByThresholds(
       (series?.samples || []).map((sample) => ({ ...sample, value: sample.value })),
-      thresholdValues,
+      activeThresholds,
       2
     )
   )
@@ -283,7 +282,7 @@
 
 <PageHeader
   title={equipment ? `${equipment.name}` : '设备详情'}
-  subtitle={equipment ? `设备编号 ${equipment.code} · 组织 ${equipment.orgName || equipment.orgId} · version ${equipment.version}` : '加载中…'}
+  subtitle="设备档案、健康分与运行趋势"
   eyebrow="主数据"
 >
   <button type="button" class="btn btn-sm" onclick={() => navigate('/equipments')}>返回列表</button>
@@ -407,7 +406,7 @@
           <EmptyState
             icon="⌁"
             title="暂无最新值"
-            description="设备尚未接入 1 Hz 上报，或当前账号没有 telemetry:read 权限。"
+            description="设备尚未开始上报，或当前账号没有监测数据权限。"
           />
         {:else}
           <div class="table-wrap">
@@ -502,7 +501,7 @@
             {:else}
               <TrendChart
                 title={`${selectedPoint?.pointCode || '测点'} 趋势`}
-                subtitle={series ? `${series.paramCode || selectedPoint?.paramCode || ''} · ${series.unit || selectedPoint?.unit || ''} · ${range === '1h' ? '近 1 小时' : range === '24h' ? '近 24 小时' : '近 7 天'}` : '按测点查询；无数据时展示空态，不伪造时序'}
+                subtitle="测点趋势、阈值参考线与异常区间"
                 series={trendSeries}
                 thresholds={activeThresholds}
                 loading={seriesLoading}
@@ -552,7 +551,7 @@
           </div>
           <div class="timeline-note" style="margin-top:12px">
             <span aria-hidden="true">ⓘ</span>
-            <span>编辑、删除与恢复均会写入审计：before/after、操作人、IP 与 requestId。删除被测点/传感器引用时返回 409 REFERENCED。</span>
+            <span>编辑、删除与恢复均会留痕；设备被测点或传感器引用时不能删除，请先解除关联。</span>
           </div>
         </div>
       </section>

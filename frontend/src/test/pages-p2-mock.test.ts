@@ -92,14 +92,14 @@ describe('P2 页面流程（真实 HTTP mock）', () => {
     expect(window.localStorage.getItem('pdm_token')).toBeTruthy()
   })
 
-  it('流程 2：/integration 展示 mock 状态 → 手动探活 OPEN → CLOSED', async () => {
+  it('流程 2：/integration 展示演示模式 → 手动探活恢复 → 熔断关闭', async () => {
     await injectCircuitOpen()
     setSession(admin)
     window.history.replaceState({}, '', '/integration')
     render(App)
 
     const banner = await screen.findByTestId('integration-mock-banner')
-    expect(banner).toHaveTextContent('mock，未对接真实系统')
+    expect(banner).toHaveTextContent('演示模式：尚未接入真实系统')
     await waitFor(() => expect(screen.getByTestId('integration-circuit')).toHaveTextContent('熔断中'))
 
     const user = userEvent.setup()
@@ -134,8 +134,9 @@ describe('P2 页面流程（真实 HTTP mock）', () => {
     render(App)
 
     const banner = await screen.findByTestId('model-circuit-banner')
-    expect(banner).toHaveTextContent('OPEN')
-    expect(banner).toHaveTextContent('PENDING')
+    expect(banner).toHaveTextContent('熔断中')
+    expect(banner).toHaveTextContent('任务保留待处理')
+    expect(banner).not.toHaveTextContent('OPEN')
     expect(screen.queryByTestId('model-circuit-detail')).not.toBeInTheDocument()
     // 等 Monitor 首次拉取完成再结束，避免卸载后仍有在途 XHR 触发 teardown ECONNRESET。
     expect(await screen.findByTestId('empty-state')).toBeInTheDocument()

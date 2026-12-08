@@ -221,6 +221,56 @@ class ContractTest(unittest.TestCase):
         self.assertFalse(body["llmCalled"])
         self.assertIn("仅记录", body["analysis"])
 
+    def test_ai02_no_fault_analysis_has_no_stub_jargon(self) -> None:
+        response = self.client.post(
+            "/v1/diagnose",
+            json={
+                "equipmentName": "1#给水泵",
+                "condition": "30HZ",
+                "telemetry": [
+                    {"paramCode": "VIB", "value": 20, "thresholdValue": 80}
+                ],
+            },
+        )
+        body = response.json()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body["status"], "NO_MECHANISM")
+        self.assertEqual(body["source"], "RULES")
+        self.assertIn(body["citationMode"], {"KB", "GENERAL"})
+        lowered = body["analysis"].lower()
+        for term in ("stub", "mock", "桩", "规则桩"):
+            self.assertNotIn(term, lowered)
+
+    def test_ai02_notice_uses_action_hazard(self) -> None:
+        # Winding diagnosis only names "绕组故障"; the electrical hazard
+        # appears in the suggested test action, so the notice must still
+        # include the power isolation requirement.
+        response = self.client.post(
+            "/v1/diagnose",
+            json={
+                "equipmentName": "1#给水泵",
+                "condition": "30HZ",
+                "mechanism": {
+                    "mode": "MODEL",
+                    "modelVersion": "mech-v9",
+                    "condition": "30HZ",
+                    "faults": [
+                        {
+                            "faultCode": "WINDING_FAULT",
+                            "name": "绕组故障",
+                            "probability": 0.88,
+                        }
+                    ],
+                },
+            },
+        )
+        body = response.json()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body["source"], "RULES")
+        self.assertIn("电气预防性试验", body["suggestionText"])
+        self.assertIn("停送电", body["safetyNotice"])
+        self.assertIn("能量隔离", body["safetyNotice"])
+
     def test_ai02_blocks_unsafe_input(self) -> None:
         response = self.client.post(
             "/v1/diagnose",

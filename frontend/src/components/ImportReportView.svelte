@@ -50,10 +50,10 @@
           <thead>
             <tr>
               <th>行号</th>
-              <th>Sheet</th>
+              <th>工作表</th>
               <th>字段</th>
               <th>值</th>
-              <th>错误码</th>
+              <th>校验码</th>
               <th>说明</th>
             </tr>
           </thead>
@@ -64,7 +64,7 @@
                 <td>{row.sheet || '—'}</td>
                 <td class="cell-strong">{row.field}</td>
                 <td class="cell-mono">{row.value ?? '—'}</td>
-                <td><span class="badge badge-red">{row.errorCode}</span></td>
+                <td><details><summary class="cell-muted">查看</summary><span class="cell-mono">{row.errorCode}</span></details></td>
                 <td>{row.message}</td>
               </tr>
             {/each}
@@ -72,7 +72,7 @@
         </table>
       </div>
     {:else}
-      <div class="info-banner">全部行通过校验，可进入提交阶段。提交为单事务且按 batchNo 幂等。</div>
+      <div class="info-banner">全部行通过校验，可进入提交阶段。提交为单事务，同一批次重复提交不重复入库。</div>
     {/if}
   </div>
 </section>

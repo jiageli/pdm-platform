@@ -58,6 +58,53 @@ export const sensorStatusLabels: Record<SensorStatus, string> = {
   ENABLED: '启用',
   DISABLED: '停用'
 }
+/** 传感器类型自由文本的展示映射；未登记类型统一显示「其他」，避免英文直出。 */
+export const sensorTypeLabels: Record<string, string> = {
+  VIBRATION: '振动',
+  TEMPERATURE: '温度',
+  PRESSURE: '压力',
+  SPEED: '转速',
+  CURRENT: '电流',
+  VOLTAGE: '电压',
+  FLOW: '流量',
+  DISPLACEMENT: '位移',
+  OTHER: '其他'
+}
+
+export function sensorTypeLabel(value?: string | null): string {
+  if (!value) return '—'
+  // 已中文化的自定义类型原样展示；英文/编码类型走词表，未知值不直出英文。
+  if (/[\u4e00-\u9fa5]/.test(value)) return value
+  return sensorTypeLabels[value.toUpperCase()] || '其他'
+}
+
+export const hazardSourceLabels: Record<string, string> = {
+  FAULT: '故障转换',
+  INSPECTION: '巡检发现',
+  MANUAL: '人工上报',
+  ALARM: '告警转换'
+}
+
+export function hazardSourceLabel(value?: string | null): string {
+  if (!value) return '—'
+  return hazardSourceLabels[value.toUpperCase()] || '其他来源'
+}
+
+export const importStatusLabels: Record<string, string> = {
+  VALIDATED: '已校验',
+  COMMITTED: '已提交',
+  FAILED: '校验失败'
+}
+
+export function importStatusLabel(value?: string | null): string {
+  if (!value) return '—'
+  return importStatusLabels[value.toUpperCase()] || '处理中'
+}
+
+/** 系统管理页模式：业务措辞统一为演示/生产。 */
+export function platformModeLabel(mock?: boolean | null): string {
+  return mock ? '演示模式' : '生产模式'
+}
 
 export const pointStatusLabels: Record<PointStatus, string> = {
   ENABLED: '启用',

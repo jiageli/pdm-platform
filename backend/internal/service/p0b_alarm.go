@@ -124,7 +124,7 @@ func (s *Service) HandleAlarm(ctx context.Context, p *auth.Principal, rawID stri
 		return model.AlarmHandleResult{}, aerr
 	}
 	if in.Status != "" && in.Status != model.AlarmStatusHandled {
-		return model.AlarmHandleResult{}, model.FieldError("status", "ENUM", "status 只能是 HANDLED")
+		return model.AlarmHandleResult{}, model.FieldError("status", "ENUM", "状态仅支持「已处理」")
 	}
 	note := strings.TrimSpace(in.Note)
 	if note == "" || len([]rune(note)) > 512 {

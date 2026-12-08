@@ -72,17 +72,16 @@
   {/if}
 </div>
 
-<Modal open={open} title={active ? `引用原文 · ${active.sourceId}` : '引用原文'} size="wide" onclose={() => (open = false)}>
+<Modal open={open} title="引用原文" size="wide" onclose={() => (open = false)}>
   {#if loading}
-    <LoadingState label="正在按 chunkId 回查原文…" rows={4} />
+    <LoadingState label="正在查看原文…" rows={4} />
   {:else if error}
     <ErrorState {error} title="引用原文加载失败" onretry={retry} />
   {:else if doc}
     <div class="kv-grid">
-      <div class="kv"><div class="kv-label">sourceId</div><div class="kv-value cell-mono">{doc.sourceId}</div></div>
+      <div class="kv"><div class="kv-label">来源</div><div class="kv-value">{doc.sourceId}</div></div>
       <div class="kv"><div class="kv-label">标题</div><div class="kv-value">{doc.title}</div></div>
-      <div class="kv"><div class="kv-label">文档 ID</div><div class="kv-value cell-mono">{doc.id}</div></div>
-      <div class="kv"><div class="kv-label">切片 ID</div><div class="kv-value cell-mono">{active?.chunkId || '—'}</div></div>
+      <div class="kv"><div class="kv-label">文档编号</div><div class="kv-value cell-mono">{doc.id}</div></div>
     </div>
     {#if active?.snippet}
       <div class="info-banner" style="margin-top:12px">

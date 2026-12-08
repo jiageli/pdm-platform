@@ -39,7 +39,7 @@ if [ "$RUNTIME" = "1" ] && { [ -z "$ONLY" ] || [ "$ONLY" = "u05" ] || [ "$ONLY" 
         N=$(printf '%s' "$R" | python3 -c "import json,sys;d=json.load(sys.stdin);print(len(d.get('points') or []))" 2>/dev/null || echo 0)
         HAS=$(printf '%s' "$R" | python3 -c "import json,sys;d=json.load(sys.stdin);print('1' if d.get('hasData') else '0')" 2>/dev/null || echo 0)
         { echo "$R" | head -c 2000; } > "$OUT/u05.log"
-        if [ "${N:-0}" -ge 8 ] && [ "$HAS" = "1" ]; then pass u05; else fail u05 "points=$N hasData=$HAS"; fi
+        if [ "${N:-0}" -ge 24 ] && [ "$HAS" = "1" ]; then pass u05; else fail u05 "points=$N hasData=$HAS（要求 >=24）"; fi
       fi
       # u09 8 步真实动线
       if [ -z "$ONLY" ] || [ "$ONLY" = "u09" ]; then
@@ -60,11 +60,67 @@ print(pick[0]['id'] if pick else '')
         DID=$(curl -s -m 60 -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "{\"equipmentId\":\"$DEVID\"}" "$BASE/api/v1/ai/diagnoses" | python3 -c "import json,sys;print(json.load(sys.stdin).get('diagnosisId',''))" 2>/dev/null)
         CODE=$(curl -s -m 90 -o "$OUT/u09-advice.json" -w '%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "{\"diagnosisId\":\"$DID\"}" "$BASE/api/v1/ai/advices"); echo "advices -> $CODE (diagnosis=$DID)" | tee -a "$OUT/u09.log"; [ "$CODE" = "200" ] || ok=0
         CODE=$(curl -s -m 60 -o "$OUT/u09-qa.json" -w '%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"question":"轴承温度高怎么处理？"}' "$BASE/api/v1/ai/qa"); echo "qa -> $CODE" | tee -a "$OUT/u09.log"; [ "$CODE" = "200" ] || ok=0
-        [ "$ok" = "1" ] && pass u09 || fail u09 "动线存在非 200"
+        T=$(curl -s -m 10 -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/equipments?page=1&size=1" | python3 -c "import json,sys;print(json.load(sys.stdin).get('total',0))" 2>/dev/null || echo 0)
+        A=$(curl -s -m 10 -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/alarms?page=1&size=1" | python3 -c "import json,sys;print(json.load(sys.stdin).get('total',0))" 2>/dev/null || echo 0)
+        echo "equipments.total=$T alarms.total=$A" | tee -a "$OUT/u09.log"
+        [ "${T:-0}" -gt 0 ] && [ "${A:-0}" -gt 0 ] || ok=0
+        [ "$ok" = "1" ] && pass u09 || fail u09 "动线存在非 200 或数据为空"
       fi
     fi
   fi
 fi
+# ---- 扩展项（u04/u06/u07/u08/u10/u11/u12/u14）----
+if [ "$RUNTIME" = "1" ] && [ -n "$PW" ]; then
+  TOKEN=$(curl -s -m 10 -X POST -H 'Content-Type: application/json' -d "{\"username\":\"admin\",\"password\":\"$PW\"}" "$BASE/api/v1/auth/login" | python3 -c "import json,sys;print(json.load(sys.stdin).get('token',''))" 2>/dev/null)
+fi
+TL=${TOKEN:-}
+[ -z "$ONLY" -o "$ONLY" = "u04" ] && {
+  R=$(curl -s -m 20 -H "Authorization: Bearer $TL" "$BASE/api/v1/health/trend?range=24h" 2>/dev/null)
+  printf '%s' "$R" > "$OUT/u04.log"
+  python3 - "$R" > /dev/null <<'PY2' && pass u04 || fail u04 "趋势点不足或方差过小"
+import json,sys,statistics
+d=json.loads(sys.argv[1]); pts=d.get('points') or []
+scores=[float(p.get('score') or 0) for p in pts]
+assert len(pts)>=8, 'points<8'
+assert statistics.pstdev(scores)>0.5, 'flat'
+PY2
+}
+[ -z "$ONLY" -o "$ONLY" = "u06" ] && {
+  DEVID=$(curl -s -m 15 -H "Authorization: Bearer $TL" "$BASE/api/v1/equipments?page=1&size=100" 2>/dev/null | python3 -c "
+import json,sys;items=json.load(sys.stdin).get('items') or [];print(items[0]['id'] if items else '')" 2>/dev/null)
+  PID=$(curl -s -m 15 -H "Authorization: Bearer $TL" "$BASE/api/v1/points?page=1&size=100" 2>/dev/null | python3 -c "
+import json,sys;items=json.load(sys.stdin).get('items') or [];print(items[0]['pointCode'] if items else '')" 2>/dev/null)
+  R=$(curl -s -m 20 -H "Authorization: Bearer $TL" "$BASE/api/v1/equipments/$DEVID/series?point=$PID&range=24h" 2>/dev/null)
+  printf '%s' "$R" > "$OUT/u06.log"
+  N=$(printf '%s' "$R" | python3 -c "import json,sys;print(len(json.load(sys.stdin).get('samples') or []))" 2>/dev/null || echo 0)
+  [ "${N:-0}" -ge 10 ] && pass u06 || fail u06 "samples=$N"
+}
+[ -z "$ONLY" -o "$ONLY" = "u07" ] && {
+  if grep -q "iconGlyph" frontend/src/components/AppShell.svelte && grep -q "flex: 0 0 18px" frontend/src/app.css; then pass u07; else fail u07 "图标映射或定宽缺失"; fi
+}
+[ -z "$ONLY" -o "$ONLY" = "u08" ] && {
+  miss=""
+  for v in EquipmentList Alarms Faults Hazards WorkOrders Knowledge Import Thresholds; do
+    f=frontend/src/views/$v.svelte; [ -f "$f" ] || continue
+    grep -q "LoadingState" "$f" && grep -q "ErrorState" "$f" && grep -q "EmptyState" "$f" || miss="$miss $v"
+  done
+  [ -z "$miss" ] && pass u08 || fail u08 "缺态:$miss"
+}
+[ -z "$ONLY" -o "$ONLY" = "u10" ] && {
+  if [ -f docs/ui-spec.md ] && grep -q "UI-V" docs/ui-spec.md; then pass u10; else fail u10 "缺设计令牌规范"; fi
+}
+[ -z "$ONLY" -o "$ONLY" = "u11" ] && {
+  if [ -f docs/ui-spec.md ] && [ "$(grep -c '^## ' docs/ui-spec.md)" -ge 7 ]; then pass u11; else fail u11 "ui-spec 章数不足"; fi
+}
+[ -z "$ONLY" -o "$ONLY" = "u12" ] && {
+  if [ -f ui-report.md ] && grep -q "ui-spec" ui-report.md; then pass u12; else fail u12 "ui-report 缺对齐表"; fi
+}
+[ -z "$ONLY" -o "$ONLY" = "u14" ] && {
+  n=$(ls artifacts/ui/before/*.png artifacts/ui/after/*.png 2>/dev/null | wc -l)
+  [ "${n:-0}" -ge 2 ] && pass u14 || fail u14 "截图不足($n)"
+}
+
 rc=0; for f in "$OUT"/u*.exit; do [ -e "$f" ] || continue; [ "$(cat "$f")" = "0" ] || rc=1; done
 echo "ui-check 汇总: $(ls "$OUT"/u*.exit 2>/dev/null | wc -l) 项，结果 rc=$rc"
 exit $rc
+

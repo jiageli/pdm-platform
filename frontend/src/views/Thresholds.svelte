@@ -5,6 +5,7 @@
   import type { Point, Threshold, ThresholdSet } from '../api/types'
   import ErrorState from '../components/ErrorState.svelte'
   import LoadingState from '../components/LoadingState.svelte'
+  import EmptyState from '../components/EmptyState.svelte'
   import PageHeader from '../components/PageHeader.svelte'
   import ThresholdEditor from '../components/ThresholdEditor.svelte'
   import TrendChart from '../components/TrendChart.svelte'
@@ -91,7 +92,7 @@
 
 <PageHeader
   title={point ? `四级阈值 · ${point.pointCode}` : '四级阈值'}
-  subtitle="每个测点必须恰好四级：预警 / 报警 / 严重 / 停机。方向、比较符、上下限、持续点数与顺序均由服务端再次校验。"
+  subtitle="四级阈值配置，服务端二次校验。"
   eyebrow="主数据"
 >
   <button type="button" class="btn btn-sm" onclick={() => navigate('/points')}>返回测点</button>
@@ -103,7 +104,9 @@
   {/if}
 </PageHeader>
 
-{#if loading}
+{#if !point && !loading && !error}
+  <div class="card"><EmptyState title="请选择测点" description="从上方选择测点后配置四级阈值" /></div>
+{:else if loading}
   <LoadingState label="正在加载测点与阈值…" rows={5} />
 {:else if error}
   <div class="card"><ErrorState error={error} title="阈值加载失败" onretry={load} /></div>

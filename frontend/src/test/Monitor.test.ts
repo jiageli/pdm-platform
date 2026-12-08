@@ -138,7 +138,7 @@ describe('在线监测列表', () => {
     spy.mockRestore()
   })
 
-  it('模型熔断 OPEN 时监测页对 VIEWER 也展示 banner（P2-F5）', async () => {
+  it('模型熔断时监测页对 VIEWER 也展示中文 banner', async () => {
     setTestAuth({ roles: ['VIEWER'], permissions: ['monitor:read'] })
     vi.mocked(getModelStatus).mockResolvedValue({
       ...modelClosed,
@@ -148,9 +148,10 @@ describe('在线监测列表', () => {
     render(Monitor)
 
     const banner = await screen.findByTestId('model-circuit-banner')
-    expect(banner).toHaveTextContent('OPEN')
-    expect(banner).toHaveTextContent('PENDING')
-    expect(banner).toHaveTextContent('mock')
+    expect(banner).toHaveTextContent('熔断中')
+    expect(banner).toHaveTextContent('任务保留待处理')
+    expect(banner).not.toHaveTextContent('OPEN')
+    expect(banner).not.toHaveTextContent('mock')
     // VIEWER 无 integration:read，banner 不展示跳转按钮，但熔断提示本身必须可见。
     expect(screen.queryByTestId('model-circuit-detail')).not.toBeInTheDocument()
   })

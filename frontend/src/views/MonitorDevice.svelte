@@ -85,10 +85,10 @@
 
 <PageHeader
   title={device ? device.name : '设备监测详情'}
-  subtitle={device ? `设备编号 ${device.code} · 组织 ${device.orgId} · ${conditionLabels[device.condition] || device.condition}` : '加载中…'}
+  subtitle="设备运行状态与测点数据"
   eyebrow="监测"
 >
-  <span class="live-chip" class:live-on={!polling}><span class="live-dot" aria-hidden="true"></span>{polling ? '刷新中…' : '3 s 自动刷新'}</span>
+  <span class="live-chip" class:live-on={!polling}><span class="live-dot" aria-hidden="true"></span>{polling ? '刷新中…' : '自动刷新'}</span>
   <button type="button" class="btn btn-sm" onclick={() => navigate('/monitor')}>返回监测列表</button>
   <button type="button" class="btn btn-sm" onclick={() => load()} disabled={loading || polling}>刷新</button>
   {#if device && can('alarm:read')}
@@ -237,7 +237,6 @@
               <th>测点</th>
               <th>发生时间</th>
               <th>详情</th>
-              <th>requestId</th>
             </tr>
           </thead>
           <tbody>
@@ -247,7 +246,6 @@
                 <td class="cell-mono">{event.pointId || '设备级'}</td>
                 <td class="cell-muted">{formatDateTime(event.ts)}</td>
                 <td class="cell-muted" style="max-width:360px;word-break:break-word">{detailText(event.detail)}</td>
-                <td class="cell-mono" style="font-size: var(--font-size-xs)">{event.requestId || '—'}</td>
               </tr>
             {/each}
           </tbody>

@@ -191,8 +191,8 @@
 <PageHeader
   title={editing ? `编辑设备 ${form.code || ''}` : '新增设备'}
   subtitle={editing
-    ? '设备编号创建后禁止修改；健康状态由健康度服务写入，本表单不提交该字段。保存使用 version 乐观锁。'
-    : '设备编号全局唯一（含软删记录），创建后不可修改；健康状态默认 HEALTHY 且只读。'}
+    ? '修改设备档案，保存后立即生效。'
+    : '新建设备档案，编号创建后不可修改。'}
   eyebrow="主数据"
 >
   <button type="button" class="btn btn-sm" onclick={() => navigate(editing ? `/equipments/${id}` : '/equipments')}>返回</button>

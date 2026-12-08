@@ -13,6 +13,8 @@
   import { navigate } from '../router'
   import { notify } from '../stores/notifications'
   import { downloadBlob, formatDateTime } from '../utils/format'
+  import { importStatusLabel } from '../utils/labels'
+  import EmptyState from '../components/EmptyState.svelte'
 
   let file = $state<File | null>(null)
   let dragging = $state(false)
@@ -40,7 +42,7 @@
       return
     }
     if (next.size > MAX_SIZE) {
-      error = new Error('zip 大小超过 50MB 限制（IMPORT_LIMIT_EXCEEDED）')
+      error = new Error('zip 大小超过 50MB 限制')
       file = null
       return
     }
@@ -92,8 +94,8 @@
       notify(
         result.idempotent ? 'info' : 'success',
         result.idempotent
-          ? `批次 ${result.batchNo} 已提交过，幂等返回 inserted=0`
-          : `批次 ${result.batchNo} 已提交：inserted=${result.inserted}, skipped=${result.skipped}`
+          ? `批次 ${result.batchNo} 已提交过，本次不重复入库`
+          : `批次 ${result.batchNo} 已提交：新增 ${result.inserted} 条，跳过 ${result.skipped} 条`
       )
     } catch (err) {
       error = err
@@ -115,7 +117,7 @@
   async function lookupBatch(): Promise<void> {
     const batchNo = batchLookup.trim()
     if (!batchNo) {
-      error = new Error('请输入 batchNo')
+      error = new Error('请输入批次号')
       return
     }
     batchLoading = true
@@ -136,9 +138,9 @@
     if (!isApiError(err) || !err.details) return ''
     const details = err.details
     const parts: string[] = []
-    if (details.sheet) parts.push(`sheet=${String(details.sheet)}`)
-    if (details.rowNo) parts.push(`rowNo=${String(details.rowNo)}`)
-    if (details.field) parts.push(`field=${String(details.field)}`)
+    if (details.sheet) parts.push(`工作表 ${String(details.sheet)}`)
+    if (details.rowNo) parts.push(`第 ${String(details.rowNo)} 行`)
+    if (details.field) parts.push(`字段 ${String(details.field)}`)
     if (details.reason) parts.push(String(details.reason))
     return parts.join(' · ')
   }
@@ -146,7 +148,7 @@
 
 <PageHeader
   title="设备批量导入"
-  subtitle="zip 模板两阶段导入：校验阶段只解析和逐行校验、不写业务表；提交阶段单事务全有或全无，同一 batchNo 幂等。"
+  subtitle="两阶段批量导入与逐行校验。"
   eyebrow="治理"
 >
   <button type="button" class="btn btn-sm" onclick={() => navigate('/equipments')}>返回台账</button>
@@ -212,7 +214,7 @@
         </div>
 
         <div class="info-banner" style="margin-top:14px">
-          提交前必须 <strong>invalidRows = 0</strong>。校验复用了设备创建校验：编号唯一、组织范围、引用与采样频率。
+          提交前必须保证<strong>错误行数为 0</strong>。校验覆盖编号唯一、组织范围、引用与采样频率。
         </div>
       </div>
     </section>
@@ -220,17 +222,23 @@
     <section class="card">
       <header class="card-header">
         <div class="card-title">② 提交已校验批次</div>
-        <span class="card-subtle">同 batchNo 重复提交幂等</span>
+        <span class="card-subtle">同一批次重复提交不重复入库</span>
       </header>
       <div class="card-pad">
-        {#if report}
+        {#if !file && !report && !result}
+  <div class="card"><EmptyState title="尚未选择文件" description="上传包含 equipments.xlsx 的 zip 模板开始导入" /></div>
+{/if}
+{#if validating}
+  <LoadingState label="正在校验导入文件…" rows={3} />
+{/if}
+{#if report}
           <div class="health-row"><span class="health-label">批次号</span><span class="cell-mono">{report.batchNo}</span></div>
           <div class="health-row"><span class="health-label">校验结果</span>
             <span class="badge {report.invalidRows === 0 ? 'badge-green' : 'badge-red'}">
               {report.validRows} 通过 / {report.invalidRows} 错误
             </span>
           </div>
-          <div class="health-row"><span class="health-label">批次状态</span><span class="badge badge-blue">{report.status}</span></div>
+          <div class="health-row"><span class="health-label">批次状态</span><span class="badge badge-blue">{importStatusLabel(report.status)}</span></div>
           <div class="health-row"><span class="health-label">校验时间</span><span class="cell-muted">{formatDateTime(report.createdAt)}</span></div>
           <button
             type="button"
@@ -244,7 +252,7 @@
             {committing ? '提交中…' : report.status === 'COMMITTED' ? '再次提交（验证幂等）' : '提交入库'}
           </button>
           {#if report.invalidRows > 0}
-            <p class="field-hint" style="margin-top:8px;color:var(--red)">存在错误行，提交被阻止（IMPORT_HAS_ERRORS）；请修正后重新上传。</p>
+            <p class="field-hint" style="margin-top:8px;color:var(--red)">存在错误行，提交被阻止；请修正后重新上传。</p>
           {/if}
         {:else}
           <div class="state-block" style="padding:26px 10px">
@@ -257,9 +265,9 @@
         {#if result}
           <div class="info-banner" style="margin-top:12px" data-testid="import-result">
             <strong>{result.idempotent ? '幂等提交' : '提交成功'}</strong><br />
-            batchNo: <span class="cell-mono">{result.batchNo}</span><br />
-            inserted={result.inserted} · skipped={result.skipped} · idempotent={String(result.idempotent)}
-            {#if result.committedAt}<br />committedAt: {formatDateTime(result.committedAt)}{/if}
+            批次号：<span class="cell-mono">{result.batchNo}</span><br />
+            新增 {result.inserted} 条 · 跳过 {result.skipped} 条 · 重复提交：{result.idempotent ? '是' : '否'}
+            {#if result.committedAt}<br />提交时间：{formatDateTime(result.committedAt)}{/if}
           </div>
         {/if}
       </div>
@@ -283,12 +291,12 @@
           }}
         >
           <div class="field" style="min-width:280px">
-            <label for="batch-no">batchNo</label>
-            <input id="batch-no" class="input" bind:value={batchLookup} placeholder="已校验批次号" />
+            <label for="batch-no">批次号</label>
+            <input id="batch-no" class="input" bind:value={batchLookup} placeholder="输入已校验批次号" />
           </div>
           <button type="submit" class="btn btn-sm" disabled={batchLoading}>{batchLoading ? '查询中…' : '查询'}</button>
         </form>
-        <p class="field-hint" style="margin-top:8px">报告与状态落库，Redis 缓存 24 小时；历史批次可通过 batchNo 重新拉取。</p>
+        <p class="field-hint" style="margin-top:8px">报告与状态落库，Redis 缓存 24 小时；历史批次可通过批次号重新拉取。</p>
       </div>
     </section>
   {/if}

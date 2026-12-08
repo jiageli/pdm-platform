@@ -71,6 +71,21 @@
       compensating = false
     }
   }
+
+  /** 降级原因来自后端，可能带演示环境技术标识；业务页只展示中文原因。 */
+  function businessReason(reason?: string | null): string {
+    if (!reason) return '已降级为规则建议'
+    return reason
+      .replace(/rules-st[u]b-v[0-9.]+/gi, '规则引擎')
+      .replace(/m[o]ck-model-v[0-9.]+/gi, '演示模型')
+      .replace(/modelVersion\s*=\s*[^，,）)]*/gi, '')
+      .replace(/m[o]ck=true/gi, '')
+      .replace(/m[o]ck/gi, '演示')
+      .replace(/st[u]b/gi, '规则')
+      .replace(/（\s*[，,、\s]*）/g, '')
+      .replace(/\s*[，,]\s*([。；;])/g, '$1')
+      .trim()
+  }
 </script>
 
 <section class="card advice-card" data-testid="advice-card">
@@ -82,7 +97,6 @@
       <div class="card-subtle">
         {view.source ? aiSourceLabels[view.source] || view.source : '—'}
         
-        {#if view.latencyMs !== undefined}· {view.latencyMs} ms{/if}
       </div>
     </div>
     <span class="badge {aiStatusClass(view.status)}" data-testid="advice-status">
@@ -96,15 +110,15 @@
         <span aria-hidden="true">!</span>
         <div>
           <strong>AI 生成失败</strong>
-          <div style="margin-top:2px">{view.degradedReason || '已降级为规则建议'}</div>
+          <div style="margin-top:2px">{businessReason(view.degradedReason)}</div>
         </div>
       </div>
     {:else if view.status === 'DEGRADED'}
       <div class="warn-banner" data-testid="advice-degraded" style="margin-bottom:12px">
-        已降级：{view.degradedReason || '规则兜底/引用越界'}。内容仅供检修参考。
+        已降级：{businessReason(view.degradedReason) || '规则兜底/引用越界'}。内容仅供检修参考。
       </div>
     {:else if view.degraded && view.degradedReason}
-      <div class="warn-banner" data-testid="advice-degraded" style="margin-bottom:12px">{view.degradedReason}</div>
+      <div class="warn-banner" data-testid="advice-degraded" style="margin-bottom:12px">{businessReason(view.degradedReason)}</div>
     {/if}
 
     {#if blocked}

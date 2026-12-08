@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { changedKeys, jsonLines, lineMatchesKey } from '../utils/diff'
+  import { auditFieldLabel, changedKeys, jsonLines, lineMatchesKey } from '../utils/diff'
 
   let {
     before,
@@ -20,7 +20,7 @@
 
 <div data-testid="audit-diff">
   {#if keys.length}
-    <p class="field-hint" style="margin-bottom:8px">变更字段：{keys.join('、')}</p>
+    <p class="field-hint" style="margin-bottom:8px">变更字段：{keys.map(auditFieldLabel).join('、')}</p>
   {/if}
   <div class="diff-grid">
     <div class="diff-panel">

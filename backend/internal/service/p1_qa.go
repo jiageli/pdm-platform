@@ -238,8 +238,8 @@ func (s *Service) callQA(ctx context.Context, question string, kbCodes []string,
 			}
 			answer := strings.TrimSpace(res.Answer)
 			if answer != "" {
-				if bad, ok := ai.CitationIDsAllowed(answer, allowedSources); !ok {
-					fb := s.extractiveFallback(hits, "AI 生成失败：CITATION_OUT_OF_SCOPE（引用越界 "+bad+"），已返回知识库摘录")
+				if _, ok := ai.CitationIDsAllowed(answer, allowedSources); !ok {
+					fb := s.extractiveFallback(hits, "引用来源超出知识库范围，已返回知识库摘录")
 					fb.llmCalled = res.LlmCalled
 					fb.reasonCode = "CITATION_OUT_OF_SCOPE"
 					return fb
@@ -265,7 +265,7 @@ func (s *Service) callQA(ctx context.Context, question string, kbCodes []string,
 					// 模型给了回答但没有可用的本次命中引用：保留回答（标注为无引用），
 					// 不用知识库摘录整条替换，避免出现"问答不可用"的观感。
 					return qaGenerated{status: model.AiStatusOK, source: model.AiSourceModel,
-						answer: answer + "（本次回答未带可引用片段，仅供参考）",
+						answer:       answer + "（本次回答未带可引用片段，仅供参考）",
 						citationMode: model.CitationModeGeneral, llmCalled: res.LlmCalled,
 						modelVersion: res.ModelVersion, safetyNotice: res.SafetyNotice}
 				}
@@ -317,13 +317,13 @@ func (s *Service) callQA(ctx context.Context, question string, kbCodes []string,
 					llmCalled: res.LlmCalled}
 			}
 		}
-		fb := s.extractiveFallback(hits, "AI 生成失败：LLM_UNAVAILABLE，已返回知识库摘录")
+		fb := s.extractiveFallback(hits, "AI 生成失败：AI 服务暂不可用，已返回知识库摘录")
 		// The backend->AI HTTP call failed before an llmCalled flag was
 		// observed; never assert a request was sent without evidence.
 		fb.llmCalled = false
 		return fb
 	}
-	return s.extractiveFallback(hits, "AI 生成失败：LLM_NOT_CONFIGURED，已返回知识库摘录")
+	return s.extractiveFallback(hits, "AI 生成失败：AI 服务未配置，已返回知识库摘录")
 }
 
 func (s *Service) extractiveFallback(hits []model.KnowledgeHit, reason string) qaGenerated {

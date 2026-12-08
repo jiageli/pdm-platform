@@ -58,13 +58,13 @@ describe('集成状态页', () => {
     vi.mocked(probeModel).mockReset()
   })
 
-  it('展示 mock 横幅、SSO/平台模式、outbox 与 imageDigest', async () => {
+  it('展示演示模式横幅、SSO/平台模式、出站与镜像证据', async () => {
     vi.mocked(getIntegrationStatus).mockResolvedValue(payload())
     render(IntegrationStatus)
 
-    expect(await screen.findByTestId('integration-mock-banner')).toHaveTextContent('mock，未对接真实系统')
+    expect(await screen.findByTestId('integration-mock-banner')).toHaveTextContent('演示模式：尚未接入真实系统')
     const summary = screen.getByTestId('integration-summary')
-    expect(summary).toHaveTextContent('mock')
+    expect(summary).toHaveTextContent('演示模式')
     expect(summary).toHaveTextContent('熔断中')
 
     const platform = screen.getByTestId('integration-platform-card')

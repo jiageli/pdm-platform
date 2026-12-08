@@ -146,7 +146,7 @@
 | `suggestions` / `suggestionText` | 编号建议合计 ≤300 字；每条含动作+对象+频次/时限 |
 | 置信度 | `≥0.75 CONFIRMED/确认`；`0.60~0.75 SUSPECTED/疑似观察`；`<0.60 RECORDED/仅记录` |
 | 调用大模型条件 | 工况已知且有 `probability≥0.60` 的机理候选；否则不调用，返回规则/通用建议 |
-| 安全提示 | 涉停送电/电气、拆解、高空/吊装、受限空间自动追加对应提示；始终附基础能量隔离提示 |
+| 安全提示 | 涉停送电/电气、拆解、高空/吊装、受限空间自动追加对应提示；始终附基础能量隔离提示。危险类别同时从机理证据、分析正文和建议动作中识别，建议动作提到电气试验也会补电气隔离提示 |
 | 引用 | 有命中 `citationMode=KB` 且每条带 `sourceId`；无命中 `citationMode=GENERAL`，分析标注「通用建议」 |
 | 模型失败 | `source=RULES`、`status=DEGRADED`、`degradedReason` 含「AI 生成失败」、`retryable=true`，返回规则建议 |
 | 模型未配置 | `status=DEGRADED`、`degradedReasonCode=LLM_UNAVAILABLE`、`llmCalled=false`、`retryable=true` |
@@ -319,8 +319,8 @@ PYTHONNOUSERSITE=1 python3 -m unittest discover -s tests -v
 无命中「不知道」、`NO_MECHANISM/FAILED` 真实状态、`webEnabled` 拒绝、密钥与用户原文不入响应/日志。
 单元测试中的模型路径使用 `httpx.MockTransport`；真实端点证据由独立 C-14 脚本在进程级
 HTTP 上执行，并与 mock 分列，不在自动化测试中依赖外网。
-2026-12 本仓库实测（P2 回归）：`pytest -q` = 109 passed, 0 skipped；
-`unittest discover` = 109 tests OK。新增 `tests/test_p2_ai_requirements.py` 固定
+2026-12 本仓库实测（P2 回归）：`pytest -q` = 112 passed, 0 skipped；
+`unittest discover` = 112 tests OK。新增 `tests/test_p2_ai_requirements.py` 固定
 P2 的 Qwen 主/DeepSeek 备路由、10 s/2 次重试/熔断、remote 机理成功与 stub 标注、
 AI-02 300 字与动作字段、AI-03 引用、四类安全提示和有界知识库加载；
 `tests/test_p2_ai_contract.py` 固定 `PDM_MODEL_MODE` 兼容、mock/版本标注、
