@@ -55,6 +55,23 @@
   let docBusy = $state(false)
   let docFormError = $state<unknown>(null)
 
+  async function uploadDoc(event: Event): Promise<void> {
+    const input = event.currentTarget as HTMLInputElement
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file) return
+    const text = await file.text()
+    const base = file.name.replace(/\.[^.]+$/, '').toUpperCase().replace(/[^A-Z0-9]+/g, '-').slice(0, 40)
+    docForm = {
+      sourceId: `KB-${base || 'DOC'}-${Date.now().toString().slice(-4)}`,
+      title: file.name.replace(/\.[^.]+$/, ''),
+      content: text.slice(0, 20000)
+    }
+    docEditing = false
+    docFormError = null
+    docModalOpen = true
+  }
+
   let confirmOpen = $state(false)
   let confirmKind = $state<'kb' | 'doc' | ''>('')
   let confirmTarget = $state<{ id: string; label: string } | null>(null)
@@ -192,7 +209,11 @@
     event.preventDefault()
     if (!selectedKbId) return
     if (!docEditing && (!docForm.sourceId.trim() || !docForm.title.trim() || !docForm.content.trim())) {
-      docFormError = new Error('sourceId、标题、正文必填')
+      docFormError = new Error('来源编号、标题、正文均为必填')
+      return
+    }
+    if (!docEditing && !/^KB-[A-Z0-9][A-Z0-9-]{1,63}$/.test(docForm.sourceId.trim())) {
+      docFormError = new Error('来源编号格式应为 KB-XXXX（大写字母/数字/短横线，2–64 位）')
       return
     }
     docBusy = true
@@ -342,6 +363,10 @@
           <div class="card-subtle">content 上限 200k 字符；新增/更新在事务内切片（320 字 / 64 重叠）</div>
         </div>
         {#if selectedKb && can('knowledge:write')}
+          <label class="btn btn-sm" style="cursor:pointer;margin-right:6px">
+            上传文档
+            <input id="upload-input" type="file" accept=".txt,.md,.markdown,text/plain" style="display:none" onchange={uploadDoc} data-testid="upload-doc" />
+          </label>
           <button type="button" class="btn btn-sm btn-primary" onclick={openDocCreate} data-testid="create-doc">新增文档</button>
         {/if}
       </header>
@@ -357,14 +382,12 @@
         {:else}
           <div class="table-wrap">
             <table class="data-table" data-testid="kb-doc-table">
-              <thead><tr><th>sourceId</th><th>标题</th><th>正文长度</th><th>切片</th><th>更新时间</th><th style="width:120px">操作</th></tr></thead>
+              <thead><tr><th>标题</th><th>来源编号</th><th>更新时间</th><th style="width:160px">操作</th></tr></thead>
               <tbody>
                 {#each docs.items as doc (doc.id)}
                   <tr data-testid="kb-doc-row">
-                    <td class="cell-mono">{doc.sourceId}</td>
                     <td>{doc.title}</td>
-                    <td>{doc.contentLength ?? '—'}</td>
-                    <td>{doc.chunkCount ?? '—'}</td>
+                    <td class="cell-mono">{doc.sourceId}</td>
                     <td class="cell-muted">{formatDateTime(doc.updatedAt)}</td>
                     <td>
                       <div class="cell-actions">
