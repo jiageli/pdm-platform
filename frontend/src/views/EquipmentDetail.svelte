@@ -25,7 +25,7 @@
   import PageHeader from '../components/PageHeader.svelte'
   import TrendChart from '../components/TrendChart.svelte'
   import { navigate } from '../router'
-  import { abnormalWindow } from '../utils/chartData'
+  import { abnormalWindowByThresholds } from '../utils/chartData'
   import { seriesMaxPoints } from '../utils/series'
   import { can } from '../stores/auth'
   import { notify } from '../stores/notifications'
@@ -35,7 +35,6 @@
     formatDate,
     formatDateTime,
     formatNumber,
-    abnormalWindowByThresholds,
     healthStatusLabels,
     thresholdLevelLabels
   } from '../utils/format'
