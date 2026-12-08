@@ -11,12 +11,13 @@ import (
 )
 
 // healthTrendSpecs fixes the bucket width and point cap per supported range.
-// The resulting counters are 12/24/28, always <= the contract maximum of 168.
+// The resulting counters are 120/12/24/28, always <= the contract maximum of 168.
 var healthTrendSpecs = map[string]struct {
 	Label   string
 	Bucket  time.Duration
 	Buckets int
 }{
+	"2h":  {Label: "1m", Bucket: time.Minute, Buckets: 120},
 	"6h":  {Label: "30m", Bucket: 30 * time.Minute, Buckets: 12},
 	"24h": {Label: "1h", Bucket: time.Hour, Buckets: 24},
 	"7d":  {Label: "6h", Bucket: 6 * time.Hour, Buckets: 28},
@@ -48,7 +49,7 @@ func (s *Service) HealthTrend(ctx context.Context, p *auth.Principal, rawRange s
 	}
 	spec, ok := healthTrendSpecs[rangeLabel]
 	if !ok {
-		return model.HealthTrendResponse{}, model.FieldError("range", "ENUM", "range 仅支持 6h、24h、7d")
+		return model.HealthTrendResponse{}, model.FieldError("range", "ENUM", "range 仅支持 2h、6h、24h、7d")
 	}
 	sc, err := s.scopeFor(ctx, p)
 	if err != nil {
