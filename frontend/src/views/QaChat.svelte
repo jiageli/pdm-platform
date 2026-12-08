@@ -59,6 +59,21 @@
   const currentSession = $derived((sessions?.items || []).find((item) => item.id === selectedId) || null)
   const hasEarlier = $derived(messages.length < msgTotal)
 
+
+  function reasonLabel(reason?: string | null): string {
+    if (!reason) return ''
+    if (reason.startsWith('AI')) return reason // 已是中文描述
+    const map: Record<string, string> = {
+      LLM_UNAVAILABLE: 'AI 服务暂不可用',
+      LLM_TIMEOUT: 'AI 服务响应超时',
+      CITATION_OUT_OF_SCOPE: '引用不在本次检索范围内',
+      SAFETY_CHECK_FAILED: '内容含危险操作已被拦截',
+      NO_HIT: '知识库未命中相关内容',
+      MECHANISM_REQUIRED: '缺少机理结论，请先完成诊断'
+    }
+    return map[reason] || 'AI 生成受限'
+  }
+
   async function loadSessions(nextPage = 1, append = false): Promise<void> {
     sessionsLoading = true
     sessionsError = null
@@ -419,12 +434,12 @@
                 {#if message.degraded || message.status === 'DEGRADED' || message.status === 'FAILED'}
                   <div class="warn-banner" style="margin:8px 0" data-testid="qa-degraded">
                     {message.status === 'FAILED' ? 'AI 生成失败' : '已降级'}
-                    {#if message.degradedReason}：{message.degradedReason}{/if}
+                    {#if message.degradedReason}：{reasonLabel(message.degradedReason)}{/if}
                   </div>
                 {/if}
                 {#if message.status === 'BLOCKED'}
                   <div class="error-banner" style="margin:8px 0" data-testid="qa-blocked">
-                    安全拦截：{message.degradedReason || '未输出危险操作步骤'}
+                    安全拦截：{reasonLabel(message.degradedReason) || '未输出危险操作步骤'}
                   </div>
                 {/if}
                 <CitationViewer citations={message.citations || []} mode={message.citations?.length ? 'KB' : 'GENERAL'} />

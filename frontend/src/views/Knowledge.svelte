@@ -390,7 +390,7 @@
           <div class="card-title">Top5 检索</div>
           <div class="card-subtle">只检索选中的知识库；不联网；无命中明确返回 0 条，不调用 LLM</div>
         </div>
-        <span class="badge badge-gray">webStatus=DISABLED</span>
+        <span class="badge badge-gray">联网检索：已关闭</span>
       </header>
       <div class="card-pad">
         <form class="filter-bar" onsubmit={submitSearch}>
