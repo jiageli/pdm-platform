@@ -93,6 +93,67 @@ func TestP1CloseRequiresHandling(t *testing.T) {
 	}
 }
 
+// TestP1FaultChainDedupsAndRestoresOnce covers S2b: two faults with the same
+// equipment/fault-code/day share one deduction key, so the second fault adds no
+// score change and closing it cannot over-restore. The chain is restored once.
+func TestP1FaultChainDedupsAndRestoresOnce(t *testing.T) {
+	e := newTestEnv(t)
+	eq := e.mustCreateEquipment(t, "CHAIN-DEDUP-EQ", "2")
+	createFault := func() string {
+		code, fault := e.request(t, http.MethodPost, "/api/v1/faults", e.tokens["admin"],
+			map[string]any{"equipmentId": eq, "faultCode": "CHAIN-F", "faultName": "同链故障"})
+		if code != 201 {
+			t.Fatalf("fault create: %d %v", code, fault)
+		}
+		return fault["id"].(string)
+	}
+	firstID := createFault()
+	secondID := createFault()
+
+	code, snap := e.request(t, http.MethodGet, "/api/v1/equipments/"+eq+"/health", e.tokens["admin"], nil)
+	if code != 200 || snap["score"].(float64) != 70 {
+		t.Fatalf("same-chain second fault deducted twice: %d %v", code, snap)
+	}
+	var changes int64
+	if err := e.store.DB.Table("health_changes").Where("equipment_id = ?", eq).Count(&changes).Error; err != nil {
+		t.Fatal(err)
+	}
+	if changes != 1 {
+		t.Fatalf("health_changes rows=%d want 1 (one deduction per chain/day)", changes)
+	}
+
+	closeFault := func(id string) {
+		for i, status := range []string{"CONFIRMED", "HANDLING"} {
+			code, body := e.request(t, http.MethodPut, "/api/v1/faults/"+id, e.tokens["admin"],
+				map[string]any{"version": i + 1, "status": status})
+			if code != 200 {
+				t.Fatalf("fault %s transition %s: %d %v", id, status, code, body)
+			}
+		}
+		code, body := e.request(t, http.MethodPost, "/api/v1/faults/"+id+"/close", e.tokens["admin"],
+			map[string]any{"version": 3, "closeNote": "处理完成"})
+		if code != 200 || body["status"] != "CLOSED" {
+			t.Fatalf("fault %s close: %d %v", id, code, body)
+		}
+	}
+	closeFault(firstID)
+	code, snap = e.request(t, http.MethodGet, "/api/v1/equipments/"+eq+"/health", e.tokens["admin"], nil)
+	if code != 200 || snap["score"].(float64) != 100 {
+		t.Fatalf("chain restore did not return to 100: %d %v", code, snap)
+	}
+	closeFault(secondID)
+	code, snap = e.request(t, http.MethodGet, "/api/v1/equipments/"+eq+"/health", e.tokens["admin"], nil)
+	if code != 200 || snap["score"].(float64) != 100 {
+		t.Fatalf("second close over-restored beyond 100: %d %v", code, snap)
+	}
+	if err := e.store.DB.Table("health_changes").Where("equipment_id = ?", eq).Count(&changes).Error; err != nil {
+		t.Fatal(err)
+	}
+	if changes != 2 {
+		t.Fatalf("health_changes rows=%d want 2 (one deduct + one restore)", changes)
+	}
+}
+
 // TestP1HealthLedgerMergesAlarmAndFault covers R3-3/N-11: an alarm deduction
 // from P0-B and a P1 fault deduction both appear, and sum to the score.
 func TestP1HealthLedgerMergesAlarmAndFault(t *testing.T) {

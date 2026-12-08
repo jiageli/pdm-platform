@@ -196,7 +196,7 @@ func (s *Service) CreateFault(ctx context.Context, p *auth.Principal, in model.F
 			}
 			return err
 		}
-		if _, err := s.applyHealthDelta(tx, eq, -30, "FAULT", out.ID.String(), "FAULT:"+out.ID.String()+":DEDUCT", "故障扣分", now); err != nil {
+		if _, err := s.applyHealthChainDelta(tx, eq, -30, "FAULT", out.ID.String(), "FAULT", out.FaultCode, "故障扣分", now); err != nil {
 			return err
 		}
 		if err := s.writeEquipmentEvent(tx, eq, model.ArchiveFault, "FAULT", out.ID.String(), "故障上报："+out.FaultName, out.Description, now); err != nil {
@@ -373,7 +373,7 @@ func (s *Service) CloseFault(ctx context.Context, p *auth.Principal, rawID strin
 		if err := tx.Save(&cur).Error; err != nil {
 			return err
 		}
-		if _, err := s.applyHealthDelta(tx, eq, 30, "FAULT_RESTORE", cur.ID.String(), "FAULT:"+cur.ID.String()+":RESTORE", "故障关闭回补", now); err != nil {
+		if _, err := s.restoreHealthChainDelta(tx, eq, 30, "FAULT_RESTORE", cur.ID.String(), "FAULT", s.faultChainParam(tx, cur), "故障关闭回补", cur.CreatedAt, now); err != nil {
 			return err
 		}
 		if err := s.writeEquipmentEvent(tx, eq, model.ArchiveFault, "FAULT", cur.ID.String()+":CLOSE", "故障关闭："+cur.FaultName, in.CloseNote, now); err != nil {
@@ -459,7 +459,7 @@ func (s *Service) CreateFaultFromAlarm(ctx context.Context, p *auth.Principal, r
 			}
 			return err
 		}
-		if _, err := s.applyHealthDelta(tx, eq, -30, "FAULT", out.ID.String(), "FAULT:"+out.ID.String()+":DEDUCT", "故障扣分", now); err != nil {
+		if _, err := s.applyHealthChainDelta(tx, eq, -30, "FAULT", out.ID.String(), "FAULT", s.faultChainParam(tx, out), "故障扣分", now); err != nil {
 			return err
 		}
 		if err := s.writeEquipmentEvent(tx, eq, model.ArchiveFault, "FAULT", out.ID.String(), "告警转故障："+out.FaultName, out.Description, now); err != nil {

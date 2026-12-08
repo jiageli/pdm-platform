@@ -11,6 +11,7 @@ import (
 	"math"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -556,24 +557,65 @@ func (i *Ingestor) evaluateAlarm(ctx context.Context, deviceID model.ID, c candi
 		if err := tx.Create(&row).Error; err != nil {
 			return err
 		}
+		// S2b: merge the deduction by 设备+来源类型+测点/参数+UTC 日 so an alarm
+		// escalation tops up the level difference once instead of deducting the
+		// whole amount again. The alarm suppression key above still includes the
+		// level because escalation is a distinct alarm row/event.
+		pointOrParam := c.point.PointCode
+		if strings.TrimSpace(pointOrParam) == "" {
+			pointOrParam = c.point.ParamCode
+		}
+		deductionKey := alarm.DeductionKey(deviceID.String(), model.AlarmTypeThreshold, pointOrParam, c.ts)
+		statDate := model.Date(c.ts.UTC().Format("2006-01-02"))
 		applied := false
-		deduction := model.HealthDeduction{
-			EquipmentID: deviceID, DedupKey: dedup, StatDate: model.Date(c.ts.UTC().Format("2006-01-02")),
-			RuleCode: level, Delta: delta, AlarmID: row.ID, Restored: false, CreatedAt: now,
-		}
-		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&deduction)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected > 0 {
-			applied = true
+		var existingDeduction model.HealthDeduction
+		err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("equipment_id = ? AND dedup_key = ? AND stat_date = ?", deviceID, deductionKey, statDate).
+			First(&existingDeduction).Error
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			deduction := model.HealthDeduction{
+				EquipmentID: deviceID, DedupKey: deductionKey, StatDate: statDate,
+				RuleCode: level, Delta: delta, AlarmID: row.ID, Restored: false, CreatedAt: now,
+			}
+			if err := tx.Create(&deduction).Error; err != nil {
+				return err
+			}
 			if err := i.applyHealth(tx, deviceID, delta, now); err != nil {
 				return err
 			}
-			if err := tx.Model(&model.Alarm{}).Where("id = ?", row.ID).Update("deduction_applied", applied).Error; err != nil {
+			applied = true
+		case err != nil:
+			return err
+		case existingDeduction.Restored:
+			// The chain was fully restored before; a new escalation is a new
+			// active deduction and must apply the full level amount.
+			if err := tx.Model(&model.HealthDeduction{}).Where("id = ?", existingDeduction.ID).Updates(map[string]any{
+				"delta": delta, "rule_code": level, "alarm_id": row.ID, "restored": false,
+			}).Error; err != nil {
 				return err
 			}
-			row.DeductionApplied = applied
+			if err := i.applyHealth(tx, deviceID, delta, now); err != nil {
+				return err
+			}
+			applied = true
+		case delta < existingDeduction.Delta:
+			diff := delta - existingDeduction.Delta
+			if err := tx.Model(&model.HealthDeduction{}).Where("id = ?", existingDeduction.ID).Updates(map[string]any{
+				"delta": delta, "rule_code": level, "alarm_id": row.ID,
+			}).Error; err != nil {
+				return err
+			}
+			if err := i.applyHealth(tx, deviceID, diff, now); err != nil {
+				return err
+			}
+			applied = true
+		}
+		if applied {
+			if err := tx.Model(&model.Alarm{}).Where("id = ?", row.ID).Update("deduction_applied", true).Error; err != nil {
+				return err
+			}
+			row.DeductionApplied = true
 		}
 		prevHighest := 0
 		var prev []model.Alarm

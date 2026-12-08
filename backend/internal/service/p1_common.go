@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/jiageli/pdm-platform/backend/internal/alarm"
 	"github.com/jiageli/pdm-platform/backend/internal/auth"
 	"github.com/jiageli/pdm-platform/backend/internal/model"
 	"github.com/jiageli/pdm-platform/backend/internal/service/health"
@@ -188,6 +189,82 @@ func (s *Service) applyHealthDelta(tx *gorm.DB, eq model.Equipment, delta int, r
 		return false, err
 	}
 	return true, nil
+}
+
+// healthChainBaseKey implements the S2b merge identity for the P1 ledger:
+// 设备+来源类型+FaultCode/测点参数+UTC 日. Levels and business ids are not part
+// of the key, so a diagnosis and the fault row created from the same alarm can
+// only deduct once per day.
+func healthChainBaseKey(equipmentID model.ID, sourceType, pointOrParam string, at time.Time) string {
+	return alarm.DeductionKey(equipmentID.String(), sourceType, pointOrParam, at)
+}
+
+// applyHealthChainDelta writes one chain-level deduction per UTC day. A replay
+// or a second source (alarm -> fault -> diagnosis) hits the unique dedup_key
+// and adds no score change.
+func (s *Service) applyHealthChainDelta(tx *gorm.DB, eq model.Equipment, delta int, reasonType, reasonID, sourceType, pointOrParam, note string, now time.Time) (bool, error) {
+	key := healthChainBaseKey(eq.ID, sourceType, pointOrParam, now) + ":DEDUCT"
+	return s.applyHealthDelta(tx, eq, delta, reasonType, reasonID, key, note, now)
+}
+
+// restoreHealthChainDelta restores at most the amount actually deducted for the
+// chain, once. It never invents a +30 restore for an event that was deduped,
+// and it finds legacy FAULT:<id>:DEDUCT rows so pre-change data still closes.
+func (s *Service) restoreHealthChainDelta(tx *gorm.DB, eq model.Equipment, maxDelta int, reasonType, reasonID, sourceType, pointOrParam, note string, deductedAt, now time.Time) (bool, error) {
+	base := healthChainBaseKey(eq.ID, sourceType, pointOrParam, deductedAt)
+	deductKey := base + ":DEDUCT"
+	restoreKey := base + ":RESTORE"
+	var applied int
+	if err := tx.Model(&model.HealthChange{}).Where("equipment_id = ? AND dedup_key = ?", eq.ID, deductKey).
+		Select("COALESCE(-SUM(delta),0)").Scan(&applied).Error; err != nil {
+		return false, err
+	}
+	if applied == 0 {
+		legacyPrefix := sourceType
+		if sourceType == "HIDDEN" {
+			legacyPrefix = "HAZARD"
+		}
+		legacyDeduct := legacyPrefix + ":" + reasonID + ":DEDUCT"
+		if err := tx.Model(&model.HealthChange{}).Where("equipment_id = ? AND dedup_key = ?", eq.ID, legacyDeduct).
+			Select("COALESCE(-SUM(delta),0)").Scan(&applied).Error; err != nil {
+			return false, err
+		}
+		if applied > 0 {
+			deductKey = legacyDeduct
+			restoreKey = strings.TrimSuffix(legacyDeduct, ":DEDUCT") + ":RESTORE"
+		}
+	}
+	if applied <= 0 {
+		return false, nil
+	}
+	var restored int64
+	if err := tx.Model(&model.HealthChange{}).Where("equipment_id = ? AND dedup_key = ?", eq.ID, restoreKey).Count(&restored).Error; err != nil {
+		return false, err
+	}
+	if restored > 0 {
+		return false, nil
+	}
+	amount := maxDelta
+	if amount > applied {
+		amount = applied
+	}
+	if amount <= 0 {
+		return false, nil
+	}
+	return s.applyHealthDelta(tx, eq, amount, reasonType, reasonID, restoreKey, note, now)
+}
+
+// faultChainParam returns the stable chain parameter for a fault: the linked
+// alarm's parameter when present, otherwise the fault code. Restores use the
+// same value so they can find the original deduction.
+func (s *Service) faultChainParam(tx *gorm.DB, f model.FaultEvent) string {
+	if f.AlarmID != nil {
+		var a model.Alarm
+		if err := tx.Where("id = ?", *f.AlarmID).First(&a).Error; err == nil && strings.TrimSpace(a.ParamCode) != "" {
+			return a.ParamCode
+		}
+	}
+	return f.FaultCode
 }
 
 func (s *Service) writeEquipmentEvent(tx *gorm.DB, eq model.Equipment, eventType, refType, refID, title, summary string, occurredAt time.Time) error {

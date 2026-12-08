@@ -513,7 +513,7 @@ func (s *Service) TransitionWorkOrder(ctx context.Context, p *auth.Principal, ra
 				if err := tx.Save(f).Error; err != nil {
 					return err
 				}
-				if _, err := s.applyHealthDelta(tx, eq, 30, "FAULT_RESTORE", f.ID.String(), "FAULT:"+f.ID.String()+":RESTORE", "故障关闭回补", now); err != nil {
+				if _, err := s.restoreHealthChainDelta(tx, eq, 30, "FAULT_RESTORE", f.ID.String(), "FAULT", s.faultChainParam(tx, *f), "故障关闭回补", f.CreatedAt, now); err != nil {
 					return err
 				}
 				if err := s.writeEquipmentEvent(tx, eq, model.ArchiveFault, "FAULT", f.ID.String()+":CLOSE", "故障关闭："+f.FaultName, next.CloseNote, now); err != nil {
@@ -536,7 +536,7 @@ func (s *Service) TransitionWorkOrder(ctx context.Context, p *auth.Principal, ra
 				if err := tx.Save(h).Error; err != nil {
 					return err
 				}
-				if _, err := s.applyHealthDelta(tx, eq, 15, "HIDDEN_RESTORE", h.ID.String(), "HAZARD:"+h.ID.String()+":RESTORE", "隐患关闭回补", now); err != nil {
+				if _, err := s.restoreHealthChainDelta(tx, eq, 15, "HIDDEN_RESTORE", h.ID.String(), "HIDDEN", h.Title, "隐患关闭回补", h.CreatedAt, now); err != nil {
 					return err
 				}
 				if err := s.writeEquipmentEvent(tx, eq, model.ArchiveHazard, "HAZARD", h.ID.String()+":CLOSE", "隐患关闭："+h.Title, next.CloseNote, now); err != nil {
