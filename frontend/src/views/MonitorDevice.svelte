@@ -7,6 +7,12 @@
   import ErrorState from '../components/ErrorState.svelte'
   import LoadingState from '../components/LoadingState.svelte'
   import ModelCircuitBanner from '../components/ModelCircuitBanner.svelte'
+  import TrendChart from '../components/TrendChart.svelte'
+  import Modal from '../components/Modal.svelte'
+  import { getSeries } from '../api/telemetry'
+  import { listPoints, getThresholds } from '../api/points'
+  import { listAlarms } from '../api/alarms'
+  import type { Alarm, Threshold, ThresholdSet } from '../api/types'
   import PageHeader from '../components/PageHeader.svelte'
   import { navigate } from '../router'
   import { can } from '../stores/auth'
@@ -33,6 +39,77 @@
   let polling = $state(false)
   let requestSeq = 0
   let pollId: ReturnType<typeof setInterval> | null = null
+  let activeParam = $state('')
+  let series = $state<Array<{ time: string; value: number }>>([])
+  let seriesLoading = $state(false)
+  let seriesError = $state<unknown>(null)
+  let thresholds = $state<Threshold[]>([])
+  let pointIdByCode = $state<Record<string, string>>({})
+  let alarmOpen = $state(false)
+  let alarms = $state<Alarm[]>([])
+  let alarmsLoading = $state(false)
+  const paramTabs = $derived(Array.from(new Set((device?.points || []).map((p) => p.paramCode).filter(Boolean))))
+
+  async function loadPointIndex(): Promise<void> {
+    if (!device) return
+    try {
+      const page = await listPoints({ equipmentId: device.id, page: 1, size: 100 } as never)
+      const map: Record<string, string> = {}
+      for (const item of page.items) map[item.pointCode] = item.id
+      pointIdByCode = map
+    } catch {
+      pointIdByCode = {}
+    }
+  }
+
+  async function loadSeries(param: string): Promise<void> {
+    if (!device || !param) return
+    const point = (device.points || []).find((p) => p.paramCode === param)
+    if (!point) return
+    activeParam = param
+    seriesLoading = true
+    seriesError = null
+    try {
+      const res = await getSeries(device.id, { point: point.pointCode, range: '24h' } as never)
+      series = (res.samples || []).map((sample) => ({ time: String(sample.ts), value: Number(sample.value) }))
+      const pid = pointIdByCode[point.pointCode]
+      if (pid) {
+        const set: ThresholdSet = await getThresholds(pid)
+        thresholds = (set.levels || []) as Threshold[]
+      } else {
+        thresholds = []
+      }
+    } catch (err) {
+      series = []
+      thresholds = []
+      seriesError = err
+    } finally {
+      seriesLoading = false
+    }
+  }
+
+  async function openAlarms(): Promise<void> {
+    if (!device) return
+    alarmOpen = true
+    alarmsLoading = true
+    try {
+      const page = await listAlarms({ deviceId: device.id, page: 1, size: 10 } as never)
+      alarms = page.items
+    } catch {
+      alarms = []
+    } finally {
+      alarmsLoading = false
+    }
+  }
+
+  let bootTrend = false
+  async function bootTrendOnce(): Promise<void> {
+    if (bootTrend || !device) return
+    bootTrend = true
+    await loadPointIndex()
+    const first = (device.points || [])[0]?.paramCode
+    if (first) await loadSeries(first)
+  }
 
   async function load(silent = false): Promise<void> {
     const seq = ++requestSeq
@@ -42,6 +119,7 @@
     try {
       const next = await getMonitorDevice(id)
       if (seq !== requestSeq) return
+    void bootTrendOnce()
       device = next
       if (can('telemetry:read')) {
         try {
@@ -61,7 +139,10 @@
     }
   }
 
-  onMount(() => {
+  onMount(async () => {
+    await loadPointIndex()
+    const first = (device?.points || [])[0]?.paramCode
+    if (first) await loadSeries(first)
     void load()
     pollId = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return
@@ -153,6 +234,34 @@
     {#if device.speedHz !== null && device.speedHz !== undefined} · 采集频率 {formatNumber(device.speedHz, ' Hz')}{/if}
   </div>
 
+  <section class="card" style="margin-top:14px" data-testid="monitor-trend">
+    <header class="card-header">
+      <div>
+        <div class="card-title">参数趋势</div>
+        <div class="card-subtle">近 24 小时；含阈值参考线与告警区间</div>
+      </div>
+      <div class="param-tabs">
+        {#each paramTabs as param (param)}
+          <button type="button" class="btn btn-sm" class:btn-primary={activeParam === param} onclick={() => loadSeries(param)}>{param}</button>
+        {/each}
+      </div>
+    </header>
+    <div class="card-pad">
+      {#if seriesError}
+        <ErrorState error={seriesError} title="趋势加载失败" onretry={() => loadSeries(activeParam)} />
+      {:else}
+        <TrendChart
+          title={activeParam ? `${activeParam} 趋势` : '参数趋势'}
+          subtitle="数据来自服务端时序，无数据时不留空线"
+          series={[{ name: activeParam || '测点', data: series }]}
+          {thresholds}
+          loading={seriesLoading}
+          height={260}
+        />
+      {/if}
+    </div>
+  </section>
+
   <section class="card" style="margin-top:14px">
     <header class="card-header">
       <div>
@@ -207,7 +316,7 @@
                   </span>
                 </td>
                 <td>
-                  {#if point.alarmFlag}<span class="badge badge-red">有告警</span>{:else}<span class="badge badge-gray">无</span>{/if}
+                  {#if point.alarmFlag}<button type="button" class="btn-link" onclick={() => openAlarms()} title="查看告警详情"><span class="badge badge-red">有告警</span></button>{:else}<span class="badge badge-gray">无</span>{/if}
                 </td>
                 <td class="cell-muted">{formatDateTime(point.lastSeenAt)}</td>
               </tr>
@@ -254,3 +363,30 @@
     {/if}
   </section>
 {/if}
+
+<Modal open={alarmOpen} title="设备告警详情" size="wide" onclose={() => (alarmOpen = false)}>
+  {#if alarmsLoading}
+    <LoadingState label="正在加载告警…" rows={3} />
+  {:else if alarms.length === 0}
+    <EmptyState icon="⚠" title="暂无告警" description="该设备当前没有告警记录。" />
+  {:else}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>等级</th><th>类型</th><th>参数</th><th>值 / 阈值</th><th>时间</th><th>状态</th></tr></thead>
+        <tbody>
+          {#each alarms as alarm (alarm.id)}
+            <tr>
+              <td><span class="badge {alarmLevelClass(alarm.level)}">{alarmLevelLabels[alarm.level]}</span></td>
+              <td>{alarm.type}</td>
+              <td class="cell-mono">{alarm.paramCode}</td>
+              <td>{formatNumber(alarm.value, '')} / {formatNumber(alarm.thresholdValue, '')}</td>
+              <td class="cell-muted">{formatDateTime(alarm.firstTs)}</td>
+              <td class="cell-muted">{alarm.status === 'OPEN' ? '待处理' : '已处理'}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+    <div class="card-pad"><button type="button" class="btn btn-sm" onclick={() => navigate(`/alarms?deviceId=${device?.id}`)}>进入告警中心</button></div>
+  {/if}
+</Modal>
