@@ -339,7 +339,7 @@
     <div class="detail-main">
       <section class="card">
         <header class="card-header">
-          <div class="card-title">① 基本字段</div>
+          <div class="card-title">① 基础信息</div>
           <div style="display:flex;gap:6px">
             <span class="badge badge-teal">{equipmentTypeLabels[equipment.type] || equipment.type}</span>
             <span class="badge {statusClass(equipment.status)}">{equipmentStatusLabels[equipment.status] || equipment.status}</span>
@@ -359,17 +359,34 @@
       </section>
 
       <section class="card">
-        <header class="card-header"><div class="card-title">② 归属 / ③ 运行 / ④ 管理</div></header>
+        <header class="card-header"><div class="card-title">② 使用信息</div></header>
         <div class="card-pad">
           <div class="kv-grid">
-            <div class="kv"><div class="kv-label">所属组织</div><div class="kv-value">{equipment.orgName || equipment.orgId}（{equipment.orgId}）</div></div>
+            <div class="kv"><div class="kv-label">所属组织</div><div class="kv-value">{equipment.orgName || equipment.orgId}</div></div>
             <div class="kv"><div class="kv-label">安装位置</div><div class="kv-value">{equipment.location || '—'}</div></div>
             <div class="kv"><div class="kv-label">产线 / 工艺线</div><div class="kv-value">{equipment.line || '—'}</div></div>
             <div class="kv"><div class="kv-label">运行状态</div><div class="kv-value">{equipmentStatusLabels[equipment.status] || equipment.status}</div></div>
+            <div class="kv"><div class="kv-label">负责人</div><div class="kv-value">—</div></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <header class="card-header"><div class="card-title">③ 技术参数</div></header>
+        <div class="card-pad">
+          <div class="kv-grid">
             <div class="kv"><div class="kv-label">额定功率</div><div class="kv-value">{formatNumber(equipment.ratedPowerKw, ' kW')}</div></div>
             <div class="kv"><div class="kv-label">额定转速</div><div class="kv-value">{formatNumber(equipment.ratedSpeedRpm, ' rpm')}</div></div>
             <div class="kv"><div class="kv-label">额定电压</div><div class="kv-value">{formatNumber(equipment.ratedVoltageV, ' V')}</div></div>
             <div class="kv"><div class="kv-label">额定电流</div><div class="kv-value">{formatNumber(equipment.ratedCurrentA, ' A')}</div></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <header class="card-header"><div class="card-title">④ 补充信息</div></header>
+        <div class="card-pad">
+          <div class="kv-grid">
             <div class="kv span-2">
               <div class="kv-label">标签</div>
               <div class="kv-value">
@@ -386,9 +403,29 @@
       </section>
 
       <section class="card">
+        <header class="card-header"><div class="card-title">⑤ 设备资料</div></header>
+        <div class="card-pad">
+          <div class="field-hint">设备说明书、安装手册等资料由后端附件服务托管；当前版本后端未提供附件接口，资料请在「运行档案」中以事件形式登记（含说明与文件编号）。</div>
+          <button type="button" class="btn btn-sm" style="margin-top:8px" onclick={() => navigate(`/equipments/${id}/archive`)}>前往运行档案登记</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <header class="card-header"><div class="card-title">⑥ 快捷入口</div></header>
+        <div class="card-pad">
+          <div class="cell-actions">
+            <button type="button" class="btn btn-sm" onclick={() => navigate(`/monitor/devices/${id}`)}>在线监测</button>
+            <button type="button" class="btn btn-sm" onclick={() => navigate(`/equipments/${id}/health`)}>健康诊断</button>
+            <button type="button" class="btn btn-sm" onclick={() => navigate(`/equipments/${id}/archive`)}>运行档案</button>
+            <button type="button" class="btn btn-sm" onclick={() => navigate(`/alarms?deviceId=${id}`)}>查看告警</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
         <header class="card-header">
           <div>
-            <div class="card-title">测点最新值</div>
+            <div class="card-title">⑦ 测点最新值</div>
             <div class="card-subtle">自动刷新最新值；乱序旧点不覆盖，离线测点置灰</div>
           </div>
           {#if latestError}
@@ -517,7 +554,7 @@
 
       <section class="card">
         <header class="card-header">
-          <div class="card-title">健康度趋势</div>
+          <div class="card-title">⑧ 健康度趋势</div>
           <span class="card-subtle">设备健康快照</span>
         </header>
         <div class="chart-empty" data-testid="health-trend-empty">
